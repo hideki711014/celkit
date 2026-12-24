@@ -25,6 +25,7 @@
               "tukue":   {"items": ["tukue"], "views": 2, "front": true},   2 か所から描く。人の手前に置く写しも作る
               "wan":     {"items": ["wan"], "round": true, "front": true},  丸い物。1 枚を、カメラと一緒に回して使う
               "akari":   {"items": ["akari"], "card": true}          切り抜いた 1 枚を、いつもカメラへ向けて立てる（つるした明かりなど）
+                                                                     only・card・round はどれか 1 つ。front は、どれとも一緒に書ける
             }
           }
         }
@@ -117,6 +118,17 @@ def check(rooms: dict, S: dict, cuts: list) -> None:
         for p, k in prefixes(R):
             if not any(n.startswith(p) for n in names):
                 raise SystemExit(f"rooms の {r}: {k} の {p} で始まる名前の物が、previz の set にありません（ある物: {'・'.join(names)}）")
+
+
+def geo_of(v: dict) -> dict:
+    """絵を描く所と範囲（これが変わると、もう描いた絵は合わない）"""
+    return {k: v[k] for k in ("at", "lon", "h", "center", "wide", "z", "eye", "aim", "rot", "lens", "shift") if k in v}
+
+
+def same_geo(a: dict, b: dict) -> bool:
+    if a.keys() != b.keys():
+        return False
+    return all(np.allclose(np.ravel(a[k]).astype(float), np.ravel(b[k]).astype(float), rtol=1e-3, atol=2e-3) for k in a)
 
 
 def pictures(plan: dict) -> list[tuple[str, str, dict]]:
@@ -233,8 +245,10 @@ def report(name: str, plan: dict, R: dict) -> None:
             tip = f"{it} の、部屋の絵から見えない面が写る。parts に \"{it}\": {{\"items\": [\"{it}\"], \"only\": \"back\"}} を足す"
         c, i = max(g["by"], key=g["by"].get)
         print(f"    {it}: 画面の {m * 100:.1f}%（いちばん多いのは {c} の {i} コマ目） → {tip}")
+    if large:
+        print('    （人の手前を通る物には "front": true も書く。only・views・round・card のどれとも一緒に書ける）')
     if thin:
-        print(f"  {name}: 細い筋になる所（動画で見て、気になる物だけ parts に足す）: "
+        print(f"  {name}: 細い筋になる所（動画で、カメラが止まる・ゆっくりになる所から見て、気になる物だけ parts に足す）: "
               + "・".join(f"{it} {m * 100:.1f}%" for m, it, _s, _g in thin))
 
 
@@ -395,6 +409,8 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     # 3. 貼って、1 コマずつ写す
     sp = bgd / "plates_room.json"
     old = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
+    dp = bgd / "room_drawn.json"             # 部屋の絵を、どの parts を外した下絵で描いたか
+    drawn = json.loads(dp.read_text(encoding="utf-8")) if dp.exists() else {}
     pics, want = {}, []
     for r, R in use.items():
         pics[r], rough = {}, []
@@ -413,6 +429,32 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
                 if kind == "card" and Image.open(p).mode not in ("RGBA", "LA"):
                     raise SystemExit(f"{p.name} は、透明な地の PNG か、緑の地の絵（{r}_{n}_green.png。緑の物は _magenta.png）にする")
             pics[r][n] = str(p)
+        old_ones = []                        # 描いたあとで、描く所や範囲が変わった絵（そのまま貼ると、ゆがむ・ずれる）
+        for n, kind, v in pictures(plans[r]):
+            p = find(bg_dir, f"{r}_{n}")
+            if p is None:
+                continue
+            g, d = geo_of(v), drawn.get(f"{r}_{n}")
+            if not d or d["sig"] != _file_sig(p):
+                drawn[f"{r}_{n}"] = {"sig": _file_sig(p), "geo": g}
+            elif not same_geo(d["geo"], g):
+                old_ones.append(n)
+        if old_ones:
+            print(f"  ⚠ {r}: 描いたあとで、描く所や範囲が変わった絵があります（{'・'.join(old_ones)}）。前の絵のまま貼ると、ゆがむ・ずれる。"
+                  "新しい下絵で描き直すか、カメラ・部屋の形・parts を描いたときに戻す"
+                  f"（--nb3 なら --redo {' '.join(f'{r}_{n}' for n in old_ones)} も付ける）")
+        painted = find(bg_dir, f"{r}_room")
+        if painted:                          # 部屋の絵を描いたあとで parts を変えると、その物が部屋の絵に残る（か、足りない）
+            out = sorted({i for P in (R.get("parts") or {}).values() if P.get("only") != "back" for i in P["items"]})
+            d = drawn.get(r)
+            if not d or d["sig"] != _file_sig(painted):
+                drawn[r] = {"sig": _file_sig(painted), "out": out}
+            elif d["out"] != out:
+                more, less = [i for i in out if i not in d["out"]], [i for i in d["out"] if i not in out]
+                print(f"  ⚠ {r}: {painted.name} は、parts を変える前の下絵で描いた絵です。"
+                      + (f"{'・'.join(more)} が部屋の絵に残っていて、別に描いた絵と二重になります。" if more else "")
+                      + (f"{'・'.join(less)} が部屋の絵にありません。" if less else "")
+                      + f"新しい下絵 {bgd / f'{r}_room_layout.png'} で、部屋の絵も描き直す（--nb3 なら --redo {r}_room も付ける）")
         if rough:
             print(f"  {r}: まだ描いていない絵（{'・'.join(rough)}）は、下絵のまま貼る")
             print(f"    次: 下絵（{bgd / f'{r}_<絵>_layout.png'}）の形のとおりに描いて、{bg_dir / f'{r}_<絵>.png'} に置き、もう一度 --bg を動かす"
@@ -425,6 +467,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             if old.get(c) != s or not (bgd / c / "0000.png").exists():
                 want.append(c)
                 old[c] = s
+    dp.write_text(json.dumps(drawn, ensure_ascii=False, indent=1), encoding="utf-8")
     if want:
         print(f"[previz --bg] 絵を部屋の形に貼って、コマごとに写す（{'・'.join(want)}）")
         go = {r: R for r, R in use.items() if set(R["cuts"]) & set(want)}

@@ -174,6 +174,16 @@ class Pictures:
             return self._cached(f"cel_{f}", [p], key).convert("RGBA")
         return self._keep(("cel", f), make)
 
+    def check_cel(self, f: str) -> None:
+        """透明でも緑の地でもない絵を、書き出す前に知らせる（小さくして見て、怪しいときだけ元の大きさで見る）"""
+        im = Image.open(self.path(f))
+        if self._has_alpha(im):
+            return
+        from .greenkey import key_green
+        s = im.convert("RGB").resize((min(240, im.width), max(1, min(240, im.width) * im.height // im.width)), Image.NEAREST)
+        if key_green(np.asarray(s))[1].min() > 0.5:
+            self.cel(f)
+
     def arms(self, f: str, cel_f: str) -> Image.Image:
         """腕の所だけ残した、元の絵（RGBA）"""
         p, c = self.path(f), self.path(cel_f)
@@ -506,6 +516,10 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
         mk = scene / "make_art.py"
         raise SystemExit("絵がありません:\n" + "\n".join(f"  {n}: {scene / 'art' / f}" for n, f in lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
                          + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.exists() else "\n  絵の場所は、場面の art/ からの場所で書きます"))
+    for f in dict.fromkeys(next((L["file"].replace("{}", x) for k, x in enumerate(c.sheets.get(L["name"], [""]))
+                                 if x not in NONE and k not in c.cover), None) for c in cuts for L in c.layers if "book" not in L):
+        if f:
+            pics.check_cel(f)                # 層ごとに、はじめの 1 枚
     sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx", [])] + [s.get("file") for s in cfg.get("sound", [])], scene, "film の ")
     work = scene / "build" / "film"
     work.mkdir(parents=True, exist_ok=True)
