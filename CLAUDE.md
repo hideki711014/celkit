@@ -79,6 +79,8 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    spacing taken from the previz/stick-figure guide, keys A and B given as
    the two ends (`"ends": [A, B]` on a `draw.moves` sheet: celkit pastes the approved key drawings into the end cells
    of the guide and places only the drawings between; see docs/reference.ja.md「原画のあとの中割り」).
+   The pasting needs the marks file next to the guide (`<guide>.json`: head and foot positions per cell; `celkit/walk3d.py` writes it).
+   With a guide you drew yourself and no marks file, paste the two keys into the end cells yourself first; celkit says so when it did not paste.
    For a Mixamo previz, set `previz.inbetween.step` (2 = on twos, 3 = on threes) and run `PY -m celkit previz <scene> --inbetween`
    (free guide sheets), `--inbetween --nb3 --dry` (free kit), then `--inbetween --nb3` (paid, 4K, one sheet per pair of keys).
    For a background that follows the previz cameras, describe the place as boxes in `previz.set` and run

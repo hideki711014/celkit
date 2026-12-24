@@ -1261,6 +1261,8 @@ async function main() {
       tag = new THREE.Mesh(new THREE.PlaneGeometry(900 * k * 0.8, 110 * k * 0.8), new THREE.MeshBasicMaterial({ map: texFromCanvas(c), transparent: true, opacity: 0, depthWrite: false }));
       tag.position.set(main.position.x, main.position.y + (fh / 2) * k + 70 * k, 0.01);
       tag.renderOrder = 1000;
+      const mg = document.createElement("canvas").getContext("2d"); mg.font = '700 64px "Yu Gothic UI", sans-serif';
+      tag.userData = { home: tag.position.clone(), w: Math.min(900, mg.measureText(trText(L, "label")).width) * k * 0.8, h: 74 * k * 0.8 };   // 字だけの幅と高さ
       group.add(tag);
     }
     // [t, 名前, コマ数, 何枚目から]（4 つ目は繰り返しの絵だけ。並んで歩く 2 人の歩みをずらす）
@@ -1360,8 +1362,7 @@ async function main() {
   {
     const order = [...layers].sort((a, b) => b.depth - a.depth);
     const fr = order.reduce((best, L, i) => (Math.abs(L.depth - focus) < Math.abs(order[best].depth - focus) ? i : best), 0);
-    const gap = view.spreadGap || 3;
-    order.forEach((L, i) => { L.even = Math.max(1, focus + (fr - i) * gap); });
+    order.forEach((L, i) => { L.even = (gap) => Math.max(1, focus + (fr - i) * gap); });
   }
 
   // ---------- 動き（層ごとの x・y・scale・opacity・rot） ----------
@@ -1666,14 +1667,34 @@ async function main() {
     hg.restore();
   }
 
+  // 名札が、右上の小窓（本編のカメラの絵）の下に隠れるときだけ、小窓の左へよける
+  function clearPip(L, seg) {
+    const T0 = L.tag.userData, pw = Math.round(W * (seg.pip || 0.34)), left = W - pw - 36 - 24, bottom = 36 + Math.round((pw * H) / W) + 50;
+    L.tag.position.copy(T0.home);
+    L.group.updateMatrixWorld(true); camera.updateMatrixWorld();
+    const p = L.group.localToWorld(T0.home.clone()), s = L.group.getWorldScale(new THREE.Vector3()).x;
+    const dist = -p.clone().applyMatrix4(camera.matrixWorldInverse).z;
+    if (dist <= 0.01) return;
+    const px = H / (2 * dist * Math.tan((camera.fov * Math.PI) / 360)), q = p.clone().project(camera);   // px: その奥行きの 1 が、画面で何 px か
+    const x = ((q.x + 1) / 2) * W, y = ((1 - q.y) / 2) * H, hw = (T0.w * s * px) / 2, hh = (T0.h * s * px) / 2;
+    const near = Math.min(1, Math.max(0, (bottom + 40 - (y - hh)) / 40));   // 小窓の高さに入るほど 1（急にとばないように）
+    const over = Math.min(x + hw - left, x - hw - 20) * near;   // 左のはしからは出さない
+    if (over <= 0) return;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+    L.tag.position.copy(L.group.worldToLocal(p.add(right.multiplyScalar(-over / px))));
+  }
+
   // ---------- 1 コマを作る ----------
+  const NEAR = 0.001;   // ポーズの時刻を丸めて書いても（67 コマ目 = 2.7917 秒）、そのコマから替わるように見る幅（秒）
   // 層の動き・ポーズ・口と目（spread: 分解して見る度合い）
   // seg・u: 説明のパートの中なら、そのパートと中の秒（reveal: 層を 1 枚ずつ出す）
+  const spreadGap = view.spreadGap || 3;   // 説明のパートの中に spreadGap を書けば、そのパートだけ替わる
   function placeLayers(t, f, spread, seg = null, u = 0, dimOK = true) {
+    const gap = (seg && seg.spreadGap) || spreadGap;
     for (const L of layers) {
       const A = anim[L.spec.id] || {};
       const dx = animValue(A.x, t, 0), dy = animValue(A.y, t, 0);
-      const dd = L.depth + (L.even - L.depth) * spread;
+      const dd = L.depth + (L.even(gap) - L.depth) * spread;
       const ratio = dd / L.depth;
       // reveal に無い層は出さない。ある層は、その秒から fade 秒で、上から置くように（drop px 上から下りながら）出す
       let rv = 1;
@@ -1704,7 +1725,7 @@ async function main() {
       // ポーズ（その時刻のセルだけ見せる）
       let cur = L.meshes._ ? "_" : Object.keys(L.meshes)[0];
       if (L.yawLive) cur = L.yawLive(t);
-      else if (L.poseKeys) { cur = L.poseKeys[0].v; for (const pk of L.poseKeys) if (pk.t <= t) cur = pk.v; }
+      else if (L.poseKeys) { cur = L.poseKeys[0].v; for (const pk of L.poseKeys) if (pk.t <= t + NEAR) cur = pk.v; }
       if (checkPose && checkPose.cel && L.meshes[checkPose.cel]) cur = checkPose.cel;   // 部品を調べるとき
       for (const [name, m] of Object.entries(L.meshes)) { m.visible = name === cur; m.material.opacity = op; }
       // 網で曲げる（見えているポーズの網だけ動かす）
@@ -1885,7 +1906,7 @@ async function main() {
       const S = Cs.src;
       let cur = S.meshes._ ? "_" : Object.keys(S.meshes)[0];
       if (S.yawLive) cur = S.yawLive(t);
-      else if (S.poseKeys) { cur = S.poseKeys[0].v; for (const pk of S.poseKeys) if (pk.t <= t) cur = pk.v; }
+      else if (S.poseKeys) { cur = S.poseKeys[0].v; for (const pk of S.poseKeys) if (pk.t <= t + NEAR) cur = pk.v; }
       Cs.bind(cur);
     }
     for (const L of layers) {
@@ -1930,6 +1951,8 @@ async function main() {
       const hi = fresh ? (fresh.has(L.spec.id) ? 1 : 0.3) : 1;
       L.frameLine.material.opacity = L.spec.type === "glow" ? 0 : lab * 0.9 * on * hi;   // 光の層には絵のふちが無いので枠を出さない
       if (L.tag) { L.tag.material.opacity = lab * on * (o.seg && o.seg.revealSteps ? (fresh && fresh.size === 1 && fresh.has(L.spec.id) ? 1 : 0) : 1); L.tag.quaternion.copy(camera.quaternion); L.tag.quaternion.premultiply(L.group.quaternion.clone().invert()); }
+      if (L.tag && L.tag.material.opacity > 0 && o.seg && o.seg.frustum && !(o.seg.frustumUntil !== undefined && o.u >= o.seg.frustumUntil)) clearPip(L, o.seg);
+      else if (L.tag) L.tag.position.copy(L.tag.userData.home);
     }
 
     // フラッシュ

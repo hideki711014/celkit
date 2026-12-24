@@ -323,6 +323,8 @@ def register(new: np.ndarray, ref: np.ndarray, lock: np.ndarray | None = None) -
     if M is None:
         return {"ok": False, "matches": len(good), "inliers": 0}
     s = float(np.hypot(M[0, 0], M[1, 0]))
+    if not np.isfinite(M).all() or s * new.shape[1] / ref.shape[1] < 0.1:   # 合う点が足りず、絵が点につぶれた
+        return {"ok": False, "matches": len(good), "inliers": int(inl.sum())}
     rot = float(np.degrees(np.arctan2(M[1, 0], M[0, 0])))
     # size: 絵の中の人物の大きさの変わり方（描けた絵と見本の画素数の違いは除く。描ける大きさは道具が決めるため）
     size = s * new.shape[1] / ref.shape[1]
@@ -485,7 +487,7 @@ def _lock_head(img: np.ndarray, base: np.ndarray, opt) -> dict:
 
 def _warn(R: dict) -> str:
     if not R.get("ok"):
-        return "重ねられなかった（対応点が足りない）"
+        return "重ねられなかった（合う点が足りない。模様の少ない平らな絵で起きやすい）"
     bad = []
     if R["inliers"] < 25:
         bad.append(f"合う点が少ない（{R['inliers']}）")
@@ -1779,7 +1781,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             if M.get("ends") and not (art / "src" / "draw" / "raw" / f"{P['name']}_{job.pose}.png").exists():
                 if g.with_suffix(".json").exists():
                     g = _ends_guide(art, P, M)   # はしのます目に、了承した原画を貼った下絵
-                # .json のない下絵（顔の向きの、原画をゆがめた下書きなど）は、はしの原画をもう貼ってあるものとして、そのまま渡す
+                else:   # .json のない下絵（顔の向きの、原画をゆがめた下書きなど）は、はしの原画をもう貼ってあるものとして、そのまま渡す
+                    print(f"      {P['name']}_{job.pose}: 下絵の {g.with_suffix('.json').name} がないので、はしの原画は貼らずに渡します"
+                          f"（{g.name} の最初と最後のます目に、原画 {'・'.join(M['ends'])} を自分で貼っておく）")
             ins.append(g)
         for r in M["refs"]:   # 見本に足す絵（原画の紙など）
             if not (art / r).exists():
@@ -1975,7 +1979,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                               + (f"  色の直し RGB {R['figs'][0]['color']}" if R["figs"][0]["color"] else ""))
                         for e in R.get("ends", []):   # 紙のはしの絵（描き直された原画）と、了承した原画の重なり
                             print(f"      はしの {e['name']}: 原画との重なり {e['iou']:.2f}、頭の横 {e['dx']:+.0f} px、"
-                                  f"てっぺん {e['dtop']:+d} px、背 {e['h']:.3f} 倍")
+                                  f"てっぺん {e['dtop']:+d} px、背 {e['h']:.3f} 倍"
+                                  + (f'  ⚠ 大きさが原画と違う。この紙に "ref": "{job.move["ends"][0]}" を書いて --redo {key} --place'
+                                     if abs(e["h"] - 1) > 0.04 and job.move.get("ref") != job.move["ends"][0] else ""))
                     else:
                         fails += 1
                         print(f"  ✗ {key}: {R['why']}（src/draw/raw/ に描けた紙はある。--redo {key} で描き直す）")
@@ -2021,7 +2027,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                           + (f" 色の直し RGB {R['color']}" if R.get("color") else "") + (f"  ⚠ {w}" if w else ""))
                 else:
                     fails += 1
-                    print(f"  ✗ {key}: {w}（src/draw/raw/ に描けた絵はある。lock を見直すか、--redo で描き直す）")
+                    print(f"  ✗ {key}: {w}（src/draw/raw/ に描けた絵はある）\n"
+                          "      lock（動かない所）を広げるか、足もとで合わせる「動きの紙」（draw.moves の align: \"feet\"。合う点を使わない）で描く。"
+                          "描かせた絵なら --redo で描き直す")
                 old = log.get(key, {}) if not getattr(job, "fresh", True) else {}  # 置き直しだけなら、描かせた時の指示を残す
                 log[key] = {"kind": job.kind, "refs": old.get("refs", job.refs), "prompt": old.get("prompt", job.prompt),
                             **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in R.items() if k != "M"},
@@ -2040,7 +2048,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
 
 def check(scene_dir: str) -> None:
     """描けた中割りの割りを測って出す（描かない）。中割りごとに、前後の絵（描かせた見本）の間のどこにいるか（割り）と、
-    はじめから終わりまでのどこにいるか（位置）。組ごとに、続けて見せる絵どうしの跳びの大きさ。"""
+    はじめから終わりまでのどこにいるか（位置）。組ごとに、続けて見せる絵どうしの跳びの大きさ。
+    動きの紙（draw.moves）は、割りのねらいが下絵にあるので、続けて見せる絵どうしの跳びだけを出す。"""
+    said = False
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     logp = art / "src" / "draw" / "draw.json"
@@ -2052,7 +2062,19 @@ def check(scene_dir: str) -> None:
             f = art / P["cels"][pose] if pose in P["cels"] else drawn_file(art, P, pose)
             return _imread(f) if f.exists() else None
 
+        for M in _move_specs(P["draw"]):
+            said = True
+            names = _move_cells(M)
+            ims = [img(n) for n in names]
+            yet = [n for n, i in zip(names, ims) if i is None]
+            if yet:
+                print(f"  {P['name']}: 動きの紙 {M['name']} はまだそろっていない（{'、'.join(yet)}）")
+                continue
+            print(f"  {P['name']}: 動きの紙 {M['name']}（{' → '.join(names)}）")
+            j = jumps(ims, box) if len(ims) > 2 else []
+            print("    跳び   " + (" ".join(f"{v * 100:3.0f}%" for v in j) + "（となりの絵との変わり方。合わせて 100%）" if j else "測れるほど変わっていない"))
         for C in _cycle_specs(P["draw"]):
+            said = True
             mv = cycle_moves(art, P, C)
             if mv is None:
                 print(f"  {P['name']}: {C['name']} はまだ全部そろっていない")
@@ -2064,6 +2086,7 @@ def check(scene_dir: str) -> None:
                 print(f"    {n}: 地面に届いている足 {mv['feet'][i]}  → {nxt} で踏んでいる足が {m}"
                       + ("（測れず平均）" if mv["moves"] and i in mv["guessed"] else ""))
         for B in _between_specs(P["draw"]):
+            said = True
             A, Z = img(B["a"]), img(B["b"])
             if A is None or Z is None:
                 continue
@@ -2095,3 +2118,5 @@ def check(scene_dir: str) -> None:
                     want = np.diff([0.0] + [float(s.rsplit("@", 1)[1]) / 1000 for s in B["shown"]] + [1.0])
                     print("    跳び   " + " ".join(f"{v * 100:3.0f}%" for v in j))
                     print("    ねらい " + " ".join(f"{v * 100:3.0f}%" for v in want))
+    if not said:
+        print("  測る物がありません（poses[].draw に between・moves・cycles がない）")

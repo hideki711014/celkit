@@ -288,10 +288,11 @@ def copy_voice(P: Project) -> None:
 # ---- 5. 重ねる ----
 
 def wrap_sub(text: str, per_line: int) -> str:
-    """長い字幕は、真ん中にいちばん近い句読点（。、！？ と空白）のあとで 2 行に分ける。"""
-    if len(text) <= per_line:
+    """per_line 字より長い字幕は、真ん中にいちばん近い句読点（。、！？ と空白）のあとで 2 行に分ける。"""
+    if len(text) <= per_line or "<br>" in text:
         return text
     cut = [i + 1 for i, c in enumerate(text[:-1]) if c in "。、！？ "]
+    cut = [i for i in cut if min(i, len(text) - i) >= len(text) * 0.2]   # 「先生、」だけの行にはしない（2 行の長さをそろえる）
     if not cut:
         return text
     k = min(cut, key=lambda i: abs(i - len(text) / 2))
@@ -431,15 +432,21 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
                 sub = ""
                 if si is not None:
                     S = P.lines[si]
-                    sub = wrap_sub(S.get("subtitle") or S["text"], L["per"])
-                    if L["names"]:
+
+                    def tagged(s: str) -> str:   # 二人以上なら、話す人の名前を頭に
+                        if not L["names"]:
+                            return s
                         nm, c = names[S["who"]]
-                        sub = f'<span class="who" style="background:{c}">{nm}</span>{sub}'
+                        return f'<span class="who" style="background:{c}">{nm}</span>{s}'
+                    sub = tagged(wrap_sub(S.get("subtitle") or S["text"], L["per"]))
                 body = slides.html(name, k, L) if slides else ""
                 png = seg_dir / f"seg_{len(cache):03d}.png"
                 page.set_content(f'<html><head><meta charset="utf-8"><style>{css}</style></head><body><div id="f">'
                                  f'{body}<div id="sub">{sub}</div></div></body></html>')
                 page.wait_for_timeout(40)
+                if si is not None and "<br>" not in sub:   # 1 行に入らず、はしで折れた字幕も、句読点か真ん中で分ける
+                    page.evaluate("""(two) => { const e = document.getElementById('sub'), px = parseFloat(getComputedStyle(e).lineHeight);
+                        if (e.offsetHeight > px * 1.7) { e.innerHTML = two; e.style.textWrap = 'balance'; } }""", tagged(wrap_sub(S.get("subtitle") or S["text"], 0)))
                 page.locator("#f").screenshot(path=str(png), omit_background=slides is None)
                 cache[st] = png
             prev, start = st, f

@@ -868,10 +868,18 @@ export function enforceHold(keys, hold, pin) {
       const runs = runsOf();
       const r = runs.findIndex(([a, b]) => b - a < hold && pinned(a, b) && !stuck.has(a));
       if (r < 0) break;
-      const [a, b, k] = runs[r], L = runs[r - 1], R = runs[r + 1];
-      const lenL = L && !pinned(L[0], L[1]) ? L[1] - L[0] : -1, lenR = R && !pinned(R[0], R[1]) ? R[1] - R[0] : -1;
-      if (lenL < 0 && lenR < 0) { stuck.add(a); continue; }
-      const f = lenL >= lenR ? a - 1 : b;   // 長いほうの隣（同じなら前）の 1 コマを閉じ口に
+      const [a, b, k] = runs[r];
+      const room = (q) => (runs[q] && !pinned(runs[q][0], runs[q][1]) ? runs[q][1] - runs[q][0] : -1);   // 閉じ口でない口の長さ
+      const lenL = room(r - 1), lenR = room(r + 1), giveL = lenL === hold ? -1 : lenL, giveR = lenR === hold ? -1 : lenR;
+      let f;
+      if (giveL > 0 || giveR > 0) f = giveL >= giveR ? a - 1 : b;   // 長いほうの隣（同じなら前）の 1 コマを閉じ口に
+      else {
+        // 隣がちょうど hold コマなら、もらうと口が消える。隣を 1 コマずらして、向こうの長い口からもらう。なければ短いまま
+        const farL = lenL === hold ? room(r - 2) : -1, farR = lenR === hold ? room(r + 2) : -1;
+        if (Math.max(farL, farR) <= hold) { stuck.add(a); continue; }
+        if (farL >= farR) { f = a - 1; keys[runs[r - 1][0] - 1] = runs[r - 1][2]; }
+        else { f = b; keys[runs[r + 1][1]] = runs[r + 1][2]; }
+      }
       keys[f] = k; pin[f] = true;
     }
   }

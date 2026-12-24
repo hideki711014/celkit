@@ -140,7 +140,47 @@ my-scene/
 | `python -m celkit live <folder>` | **experimental:** talk with Gemini Live by voice or text while the character's face and body move on the spot (see "A character that talks live" below; paid; `--fake` shows the motion without connecting. [reference](docs/reference.ja.md#その場で動かすcelkit-live), Japanese) |
 | `python -m celkit vowels <folder>` | build the samples `live` uses to choose mouth shapes, from lines spoken in the same voice (same section) |
 
-`python -m celkit --help` lists all options.
+The quickest start is to copy `make_art.py`, `scene.json` and `art/art.json` from `examples/hello` into your own folder and change them:
+
+```bash
+mkdir -p my-scene/art
+cp examples/hello/make_art.py   my-scene/make_art.py
+cp examples/hello/scene.json    my-scene/scene.json
+cp examples/hello/art/art.json  my-scene/art/art.json
+python my-scene/make_art.py             # draws the artwork; or put your own pictures in my-scene/art/src
+python -m celkit art      my-scene
+python -m celkit voice    my-scene
+python -m celkit lipsync  my-scene
+python -m celkit stills   my-scene --at 0 2 4
+```
+
+The settings people look for first (search for these names in the reference; it is in Japanese, but the JSON is the same):
+
+| Setting in `scene.json` | What it does |
+|---|---|
+| `"tail": 8` | seconds after the last line; with no lines, this is the length of the scene |
+| `layers[]`: `id`, `cel`, `depth`, `overscan`, `blur`, `label` | one picture at a distance from the camera, listed from back to front. `overscan` enlarges it so its edges stay off screen |
+| `"frameFit": "height"` | for artwork wider than the screen: fit by height, so a long pan has room |
+| `camera[]`: `t`, `x`, `y`, `zoom`, `orbit`, `tilt`, `ease` | camera keys. `x` + is right and **`y` + is down** (in pixels); `ease` is `linear`, `in`, `out`, `inOut` (default) or `step` |
+| `anim[]`: `layer`, `prop`, `keys` | move one layer; `prop` is `x`, `y`, `scale`, `opacity`, `rot` or `swing` |
+| a layer with `"type": "particles"` | snow, steam or dust. `area` is `[left, top, width, height]` in pixels |
+| a layer with `"type": "glow"` | soft light: `at`, `color`, `rings: [[radius, strength], ...]` |
+
+An English making-of: put English text in the layers' `label`, then add this to `scene.json` and run `python -m celkit render my-scene --view making`:
+
+```jsonc
+"views": { "making": {
+  "lang": "en", "spreadGap": 0.8,                                  // distance between the spread-out layers (default 3; smaller when there are many)
+  "after": [ {
+    "title": "Layers", "dur": 9, "play": [0, 6], "pipLabel": "Camera view",
+    "camera": [{ "t": 0, "orbit": 40, "tilt": 10, "zoom": 0.5, "x": 80 }, { "t": 6.5, "orbit": 40, "tilt": 10, "zoom": 0.5, "x": 80 }, { "t": 8, "orbit": 0, "tilt": 0, "zoom": 1, "x": 0 }],
+    "spread": [[0, 1], [6.5, 1], [8, 0]], "frustum": true, "frustumUntil": 6.5,
+    "reveal": [[0.5, "sky"], [2, "hills"], [3.5, "tree"]],          // the ids of your layers, from back to front
+    "lines": [[0.5, "Each layer is one flat drawing"], [4, "The camera moves, the layers stay"]]
+  } ] } }
+```
+
+`python -m celkit --help` lists all options. **The messages celkit prints, `--help` and the buttons in `play` are in Japanese only.**
 The full reference for `scene.json`, `art.json`, the making-of views (`views.*.after`), walk cycles, swaying, scrolling window scenery and more is in
 [docs/reference.ja.md](docs/reference.ja.md) (Japanese).
 

@@ -140,6 +140,10 @@ my-scene/
 | `python -m celkit live <フォルダ>` | **試作。** Gemini Live と声や文字で話しながら、キャラの顔と体をその場で動かす（下の「その場で話すキャラ」。お金がかかる。`--fake` はつながずに動きだけを見る。[説明書](docs/reference.ja.md#その場で動かすcelkit-live)） |
 | `python -m celkit vowels <フォルダ>` | `live` の口の形に使う見本を、同じ声の台詞から作る（同じ所） |
 
+はじめは、見本 `examples/hello` の `make_art.py`・`scene.json`・`art/art.json` を自分のフォルダに写して、絵と数字を入れかえるのが早道です。
+手順は [docs/reference.ja.md](docs/reference.ja.md#見本を写して自分の場面を始める) の「見本を写して、自分の場面を始める」、
+自分で描いたキャラに話させる小さな例は、その次の「自分で描いたキャラを話させる」にあります。
+
 `python -m celkit --help` で、オプションの一覧が出ます。
 `scene.json` と `art.json` の書き方、メイキングの撮り方（`views` の `after`）、歩き・揺れ・窓の外を流す仕組みなどは
 [docs/reference.ja.md](docs/reference.ja.md) にまとめています。どう見せると伝わるかは [docs/making.ja.md](docs/making.ja.md)（作り方の手引き）へ。

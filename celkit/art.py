@@ -150,18 +150,25 @@ def split_parts(img: Image.Image, count: int) -> list[Image.Image]:
     a = ndimage.binary_closing(a, iterations=3)
     lab, n = ndimage.label(a)
     objs = ndimage.find_objects(lab)
-    comps = []
+    comps, small = [], 0
     for i, sl in enumerate(objs):
         size = int((lab[sl] == i + 1).sum())
         if size < 80:
+            small += size > 12
             continue
         comps.append((sl[1].start, sl[1].stop, sl[0].start, sl[0].stop))
     if len(comps) < count:
-        raise SystemExit(f"部品が {len(comps)} 個しか見つかりません（{count} 個ほしい）")
+        raise SystemExit(f"部品が {len(comps)} 個しか見つかりません（{count} 個ほしい）"
+                         + (f"。小さな点 {small} 個は数えていません" if small else ""))
     comps.sort()
+    notes = [f"小さな点 {small} 個は、ごみとして数えていません"] if small else []
     # 横方向のすき間で count 組に分ける
     gaps = [(comps[i + 1][0] - max(c[1] for c in comps[: i + 1]), i) for i in range(len(comps) - 1)]
-    cuts = sorted(i for _, i in sorted(gaps, reverse=True)[: count - 1])
+    order = sorted(gaps, reverse=True)
+    cuts = sorted(i for _, i in order[: count - 1])
+    if 1 < count < len(comps) and order[count - 2][0] < order[count - 1][0] * 1.3:   # 組の間と、組の中（左右の目の間）の広さが近い
+        notes.append(f"組と組の間（{order[count - 2][0]} px）が、組の中のすき間（{order[count - 1][0]} px）とあまり変わりません。"
+                     "左右の目などが別の組に分かれていないか確かめて、組の間をもっと広くあける")
     groups, start = [], 0
     for c in cuts + [len(comps) - 1]:
         groups.append(comps[start : c + 1])
@@ -180,6 +187,8 @@ def split_parts(img: Image.Image, count: int) -> list[Image.Image]:
         canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         canvas.paste(piece, ((W - piece.width) // 2, (H - piece.height) // 2))
         out.append(canvas)
+    for n in notes:
+        print(f"  ⚠ {n}")
     return out
 
 
@@ -1653,8 +1662,12 @@ def run(scene_dir: str) -> None:
     for s in spec.get("sheets", []):
         im = cut(art / s["src"], "green", clean=False)
         pieces = split_parts(im, len(s["parts"]))
+        blank = s.get("empty", [])   # 何も出さない差し替え（赤くない頬・汗のない顔など）。絵はいらない
+        both = [n for n in blank if n in s["parts"]]
+        if both:
+            raise SystemExit(f"sheets の {s['name']}: {'・'.join(both)} が parts と empty の両方にあります")
         files = {}
-        for name, p in zip(s["parts"], pieces):
+        for name, p in [*zip(s["parts"], pieces), *((n, Image.new("RGBA", pieces[0].size, (0, 0, 0, 0))) for n in blank)]:
             flip = s.get("flip", {}).get(name)
             if flip == "v":
                 p = p.transpose(Image.FLIP_TOP_BOTTOM)
@@ -1664,6 +1677,6 @@ def run(scene_dir: str) -> None:
             p.save(art / f)
             files[name] = f
         index["parts"][s["name"]] = {"files": files, "size": [pieces[0].width, pieces[0].height]}
-        print(f"  {s['name']}: {len(pieces)} 枚 {pieces[0].width}x{pieces[0].height}")
+        print(f"  {s['name']}: {len(pieces)} 枚 {pieces[0].width}x{pieces[0].height}" + (f"、何も出さない {'・'.join(blank)}" if blank else ""))
 
     (art / "cels" / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")

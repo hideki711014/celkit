@@ -24,7 +24,8 @@ art/art.json の "film":
                                                           毎コマ替わるなら "src/previz/bg/c1_front/{i:04d}.png"（透明度つきの PNG）
         {"name": "ball", "file": "src/cels/ball.png", "width": 0.05,
          "path": [[0, 0.5, 0.6], [21, 0.5, 0.6], [32, 0.5, -0.1, 0.05, 200]]}
-                                               動かす小道具。[コマ, 横, 縦, 幅, 右回りの角度] をまっすぐつなぐ（幅と角度は省ける）
+                                               動かす小道具。[コマ, 横, 縦, 幅, 右回りの角度] をまっすぐつなぐ（横・縦は絵の真ん中。
+                                               幅と角度は省ける。省くと前のキーと同じ、はじめのキーなら層の width と 0 度）
       ],
       "zoom": [[0, 1], [2, 1.4], [10, 1.4], [14, 1]],     寄り引き [コマ, 倍]（間はなめらかに）
       "zoom_at": [0.44, 0.5],                             寄る所（画面の横・縦 0〜1。既定は真ん中）
@@ -92,8 +93,9 @@ def _smooth(u: float) -> float:
     return u * u * (3 - 2 * u)
 
 
-def _keys(ks, i: float, ease: bool = False) -> list[float]:
-    """[[コマ, 値, ...], ...] のコマ i の値。間はまっすぐ（ease ならなめらかに）。省いた値は前のものを使う"""
+def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
+    """[[コマ, 値, ...], ...] のコマ i の値。間はまっすぐ（ease ならなめらかに）。省いた値は前のものを使う。
+    はじめのキーで省いた値は base のもの（path の幅と角度なら、層の width と angle）"""
     full, last = [], None
     for k in sorted(ks, key=lambda r: r[0]):
         v = [float(x) for x in k[1:]]
@@ -102,7 +104,7 @@ def _keys(ks, i: float, ease: bool = False) -> list[float]:
         full.append((float(k[0]), v))
         last = v
     m = max(len(v) for _, v in full)
-    full = [(f, v + [None] * (m - len(v))) for f, v in full]
+    full = [(f, v + [base[j] if j < len(base) else None for j in range(len(v), m)]) for f, v in full]
     if i <= full[0][0]:
         return full[0][1]
     for (f0, a), (f1, b) in zip(full, full[1:]):
@@ -369,6 +371,11 @@ class Cut:
         f = b["file"].format(i=i) if "{" in b["file"] else b["file"]
         return f, self.p.rgb(f), float(b.get("width", 1.0)), b.get("at", (0.5, 0.5))
 
+    @staticmethod
+    def _path(L: dict, i: int) -> list[float]:
+        """動かす小道具の、コマ i の [横, 縦, 幅, 角度]"""
+        return _keys(L["path"], i, base=(None, None, float(L.get("width", 1.0)), float(L.get("angle", 0.0))))
+
     # ------------------------------------------------ 1 コマ
     def _state(self, i: int) -> tuple:
         """コマ i の絵を決めるもの全部。前のコマと同じなら、絵も同じ"""
@@ -377,7 +384,7 @@ class Cut:
         return (self.cover.get(i), self._zoom(i), i if "{" in f or any("{" in L.get("book", "") for L in self.layers) else None,
                 _keys(self.spec["bg_gain"], i, ease=True)[0] if self.spec.get("bg_gain") else None,
                 tuple(s[i] for s in self.sheets.values()),
-                tuple(tuple(_keys(L["path"], i)) for L in self.layers if L.get("path")),
+                tuple(tuple(self._path(L, i)) for L in self.layers if L.get("path")),
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
                 tuple(((i - a) // int(e.get("every", 2))) % len(fs) if a <= i < z else None for a, z, fs, e in self.lines),
@@ -424,7 +431,7 @@ class Cut:
             im = self.p.cel(fn)
             at, width, ang = L.get("at", (0.5, 0.5)), float(L.get("width", 1.0)), float(L.get("angle", 0.0))
             if L.get("path"):
-                v = _keys(L["path"], i)
+                v = self._path(L, i)
                 at = (v[0], v[1])
                 width = v[2] if len(v) > 2 and v[2] is not None else width
                 ang = v[3] if len(v) > 3 and v[3] is not None else ang

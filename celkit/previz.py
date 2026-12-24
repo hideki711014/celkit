@@ -226,7 +226,8 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
            "floor": cfg.get("floor", True), "props": cfg.get("props"),
            "set": cfg.get("set") if cfg.get("show_set") else None}
     if not job["character"]:
-        raise SystemExit("previz の character（人の FBX）がありません")
+        raise SystemExit("previz の character（人の FBX）がありません。部屋を回り込むカメラ（previz.bg.rooms）だけの場面は、"
+                         "python -m celkit previz <場面> --bg で撮ります")
     print(f"[previz] {len(cuts)} カット、{W}×{H}、{job['fps']} コマ/秒 → {out}")
     for c in cuts:
         print(f"  {c['name']}: 動きの {c['from']}〜{c['to']} 秒、カメラ {json.dumps(c['camera'], ensure_ascii=False)}"

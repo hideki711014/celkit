@@ -170,16 +170,21 @@ def looks_of(sc, who: str, T) -> list[tuple[float, str]]:
 
 
 def keys_of(sc, who: str, moods: dict, T) -> list[tuple[float, str, float]]:
-    """その人の気持ちのキー [(秒, 気持ち, 強さ)]。cast の mood と、台詞に付けた mood（台詞の lead 秒前）。"""
+    """その人の気持ちのキー [(秒, 気持ち, 強さ)]。cast の mood と、台詞に付けた mood（台詞の lead 秒前）。
+    頭の台詞の mood が 0 秒より前から始まるときは、cast の「はじめの気持ち」に消されないように、そのすぐあとに始める。"""
     out = []
     for k in sc.cast.get(who, {}).get("mood", []):
         name, amt = _mood_of(k[1:])
         entry(moods, name)
         out.append((T(k[0]), name, amt))
+    first = list(out)
     for i, L in enumerate(sc.lines):
         if L.get("who") == who and L.get("mood"):
             name, amt = _mood_of(L["mood"])
-            out.append((T(f"L{L.get('i', i)}.start") - entry(moods, name)["lead"], name, amt))
+            t = T(f"L{L.get('i', i)}.start") - entry(moods, name)["lead"]
+            if t < 0:
+                t = max([t] + [k[0] for k in first if k[0] <= 0])
+            out.append((t, name, amt))
     return sorted(out, key=lambda k: k[0])
 
 

@@ -147,26 +147,38 @@ def _runs(keys: list[str]) -> list[tuple[int, int, str]]:
 def enforce_hold(keys: list[str], hold: int, pin: list[bool] | None = None) -> list[str]:
     """hold コマに満たない口を、長いほうの隣にまとめる。
     pin（コマごとに、文字から取った閉じ口か）があれば、閉じ口はまとめない。hold コマに満たない閉じ口は、
-    閉じ口でない隣のうち長いほう（同じなら前）の 1 コマをもらってのばす（両隣とも閉じ口なら、そのまま）。
+    閉じ口でない隣のうち長いほう（同じなら前）の 1 コマをもらってのばす。
+    隣がちょうど hold コマのときは、もらうと残りが短すぎて口が消える（早口の「ぱ」「ま」の あ）ので、隣の口を 1 コマ
+    ずらして、その向こうの長い口からもらう。もらえる所がなければ、閉じ口は短いまま見せる。
     player/live.js の enforceHold と同じ決まり。"""
     keys = keys[:]
     pin = list(pin) if pin else [False] * len(keys)
     pinned = lambda a, b: any(pin[a:b])
     stuck: set[int] = set()
+
+    def room(runs, q):   # 閉じ口でない口の長さ（ない・閉じ口なら -1）
+        return runs[q][1] - runs[q][0] if 0 <= q < len(runs) and not pinned(runs[q][0], runs[q][1]) else -1
     for _ in range(10000):
         runs = _runs(keys)
         r = next((r for r, (a, b, _k) in enumerate(runs) if b - a < hold and pinned(a, b) and a not in stuck), -1)
         if r < 0:
             break
         a, b, k = runs[r]
-        L = runs[r - 1] if r > 0 else None
-        R = runs[r + 1] if r + 1 < len(runs) else None
-        lenL = L[1] - L[0] if L and not pinned(L[0], L[1]) else -1
-        lenR = R[1] - R[0] if R and not pinned(R[0], R[1]) else -1
-        if lenL < 0 and lenR < 0:
-            stuck.add(a)
-            continue
-        f = a - 1 if lenL >= lenR else b   # 長いほうの隣（同じなら前）の 1 コマを閉じ口に
+        lenL, lenR = room(runs, r - 1), room(runs, r + 1)
+        giveL, giveR = (-1 if n == hold else n for n in (lenL, lenR))
+        if giveL > 0 or giveR > 0:
+            f = a - 1 if giveL >= giveR else b   # 長いほうの隣（同じなら前）の 1 コマを閉じ口に
+        else:
+            farL = room(runs, r - 2) if lenL == hold else -1
+            farR = room(runs, r + 2) if lenR == hold else -1
+            if max(farL, farR) <= hold:
+                stuck.add(a)
+                continue
+            if farL >= farR:                     # 隣の口を 1 コマずらして、向こうの長い口からもらう
+                f, g, q = a - 1, runs[r - 1][0] - 1, runs[r - 1][2]
+            else:
+                f, g, q = b, runs[r + 1][1], runs[r + 1][2]
+            keys[g] = q
         keys[f] = k
         pin[f] = True
     for _ in range(10000):
