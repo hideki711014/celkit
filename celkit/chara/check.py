@@ -380,6 +380,18 @@ def _texel_lookup(table: dict, ids, u, v, default=False):
     return out
 
 
+def _line_max(fill):
+    """塗りの明るさ fill に対して、これより暗ければ線と見る明るさ"""
+    return np.minimum(0.62 * fill, fill - 25)
+
+
+def _fill_lum(lum: np.ndarray, part: np.ndarray, ys: np.ndarray, xs: np.ndarray, r: int = 7) -> np.ndarray:
+    """(ys, xs) のまわり r px の、同じ部品の画素の明るさを、明るい方から 1/4 の所で取る（線を除いた、塗りの明るさ）"""
+    dy, dx = (a.ravel() for a in np.mgrid[-r:r + 1, -r:r + 1])
+    L = np.pad(np.where(part, lum, np.nan), r, constant_values=np.nan)
+    return np.nanpercentile(L[ys[:, None] + dy + r, xs[:, None] + dx + r], 75, axis=1)
+
+
 def edge_lineless(fr: dict) -> np.ndarray:
     """見えている部品のふちのうち、下（奥の部品か背景）との色の差が大きいのに、その部品の側に線がない画素。"""
     ids = fr["o"][0].astype(np.int32)
@@ -409,7 +421,7 @@ def edge_lineless(fr: dict) -> np.ndarray:
         ma = ids == a
         minl = ndimage.minimum_filter(np.where(ma, lum, 255.0), size=2 * EDGE_R + 1)
         la = _lum(mean[int(a)])
-        has_line = minl < np.minimum(0.62 * la, la - 25)
+        has_line = minl < _line_max(la)
         # 部品が細い所（ふちから EDGE_R px より内側がない、2〜5 px の帯）は見ない: 上の部品のきわからはみ出たにじみで、線を描く幅がない
         thick = ndimage.maximum_filter(ndimage.distance_transform_edt(ma), size=2 * EDGE_R + 5) > EDGE_R + 0.5
         sel = edge & ma & thick
@@ -417,6 +429,9 @@ def edge_lineless(fr: dict) -> np.ndarray:
             s = sel & (lower == b)
             d = np.linalg.norm(mean[int(a)][s] - mean[int(b)][s], axis=1)
             hit = (d > EDGE_CONTRAST) & ~has_line[s]
+            if hit.any():                    # 線が太い・見えている幅がせまいと、まわりの平均に線の色が混ざる。塗りの色（明るい方から 1/4）と比べ直す
+                ys, xs = np.nonzero(s)
+                hit[hit] = ~(minl[s][hit] < _line_max(_fill_lum(lum, ma, ys[hit], xs[hit])))
             t = np.zeros_like(s)
             t[s] = hit
             out |= t
