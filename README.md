@@ -1,0 +1,303 @@
+# celkit — セルアニメの撮影台を、コードでなぞる
+
+[English](README.en.md)
+
+動画を作る AI を使わずに、昔のセルアニメと同じ作り方で短いアニメを撮るための道具です。
+
+- 絵を層（空・背景・人物・手前の物）に分けて、**本当に前後の距離をとって** 並べ、Three.js のカメラで撮ります。カメラが動くと、手前の層は大きく、奥の層は少しだけずれて見えます（昔の撮影台のマルチプレーンと同じ見え方）。
+- 台詞の声から 1 音ずつの時刻を取り、24 コマ/秒で口の絵を差し替えます（日本語）。
+- 場面ごとの違いは、すべて場面のフォルダの `scene.json` に書きます。同じ場面からは、何度書き出しても同じ映像になります。
+- 層を斜めから見せる「メイキング」も、同じ場面から書き出せます（層を 1 枚ずつ置いていく、光のあり・なしを比べる、など）。
+
+## できること
+
+- **層を奥行きに並べて撮る**: カメラの横移動・寄り・引き。層ごとに、ずらす・揺らす・網で曲げる（人の体のしなり）・雪などの粒・光のにじみを付けられます。
+- **繰り返しの絵**: 歩きなどの絵を回し、足の運びに合わせて背景を流します。電車の窓の外を流すこともできます。
+- **口と目**: 日本語の台詞は、声から 1 音ずつの時刻を取って口の絵を選びます。声の大きさだけで開け閉めする昔ながらの口パクもあり、こちらは言葉を選びません。まばたきや、時刻で顔を替えることもできます。
+- **気持ち**: 「疲れ」「照れ」のような気持ちを時刻や台詞に置くと、目と口の絵の選び方・変わる順番・頭と肩の位置・呼吸の速さと深さ・気持ちが変わったときの体の動き（ため息など）・声の口調を、気持ちの辞書（`celkit/moods.json`）から決めます。
+- **声と音**: 台詞の声は Gemini の音声合成・VOICEVOX・自分で用意した音のどれかで作ります。心の声、字幕、効果音や環境音を時刻に置いて混ぜることもできます。
+- **メイキング**: 層を斜めから見せる、1 枚ずつ置いていく、光のあり・なしを左右で比べる、カメラに写る絵を小窓で見せる、を同じ場面から撮れます。
+- **絵を描かせる**: 原画と中割りを画像 AI に描かせられます（`celkit draw`。使わなくてもかまいません）。
+- **大げさな表現**: 溜め・おばけ・当たって沈む・集中線・黒コマ・反転・寄り引きを、絵の差し替えの表（どの絵を何コマ見せるか）と一緒に書いて、カットをつないだ 1 本にします（`celkit film`。描いた絵と背景だけで動き、Blender は要りません）。机の前に座る人の、足は机の下・腕は机の上、も 1 枚の絵のまま重ねられます。
+- **解説動画の話し手**: 作ったキャラを、解説の画面や用意した動画の下の角に置いて、一人で話させたり、二人で掛け合いをさせたりできます（`celkit narrate`）。キャラは一度作れば、台詞と後ろの中身を入れかえて、ほかの解説動画にも使えます。
+- **見直し**: ブラウザで開いて時刻を動かしながら見る（`play`）、決めた時刻のコマを一覧画像にする（`stills`）。
+- **同じものが出る**: 同じ場面からは、置き場所を変えても 1 バイトも違わない mp4 が出ます（試験で確かめました）。
+- 画面の大きさとコマ数は `scene.json` の `size`・`fps` で変えられます（既定は 1920×1080、24 コマ/秒）。
+
+## できないこと・制限
+
+- **絵を自動で動かす道具ではありません。** 絵は自分で描くか、画像 AI に 1 枚ずつ描かせます。動きは、絵の差し替えと層の動き（ずらす・曲げる）で作ります。全身が大きく動き続ける場面（走る・踊るなど）は苦手です。
+- **試したのは Windows 11 だけです。** macOS と Linux は試していません（Linux で日本語の字体がないと、メイキングの説明の字が出ないかもしれません）。
+- **Python**: 見本は 3.11・3.12・3.13 で最後まで動くことを確かめました。日本語の口パクの部品（pyopenjtalk）は、**Python 3.10 と 3.11 にしか入りません**。
+- **ネットが要ります**: 撮るときと見るときに、Three.js をネット（cdn.jsdelivr.net）から読みます。はじめての時は、撮影用のブラウザ（Chromium）と、口パクの辞書（約 23MB、GitHub から）も取ってきます。
+- **書き出しには時間がかかります**: 1 コマずつブラウザで撮るので、見本（8 秒）で 30〜40 秒、メイキングつき（22 秒）で 1〜2 分ほどです。mp4 は画質を優先して大きめです（見本の本編 8 秒で約 20MB、メイキングつき 22 秒で約 58MB）。
+- **口パクの時刻取りは日本語だけです。** ほかの言葉は、声の大きさで開け閉めする方式（`"lipsync": {"mode": "level"}`）を使ってください。
+- `scene.json` の詳しい説明は日本語だけです（[docs/reference.ja.md](docs/reference.ja.md)）。
+
+## Claude Code で試す
+
+Claude Code が使えれば、ほかに何も入っていない PC でも、次のように頼むだけで見本を mp4 まで書き出せるようにしてあります。
+手順はリポジトリの [CLAUDE.md](CLAUDE.md) に書いてあり、Claude Code がそれを読んで進めます。
+
+> https://github.com/hideki711014/celkit を取り込んで、見本を動かしてみたい
+
+- Python がなければ、uv（Python を用意して仮想環境を作る道具）で Python 3.11 の環境を作ります（PC に 3.11 があればそれを使い、なければ取ってきます）。
+- ffmpeg がなくても、Python の部品に入っている ffmpeg を使います。
+- 途中で、Python の部品と撮影用のブラウザ（合わせて数百 MB）を取ってきます。書き出しには数分かかります。
+- 見本には台詞がないので、できる mp4 の音は無音です。
+- お金のかかる道具（声の生成・絵の生成）は、頼まない限り使いません。
+
+## 見本を動かす（5 分ほど）
+
+見本の場面 `examples/hello`（夕方の丘）は、絵をすべてコードで描くので、画像 AI も声の AI も要りません。
+
+```bash
+git clone https://github.com/hideki711014/celkit.git
+cd celkit
+python -m venv .venv                      # Python がないときは uv で: uv venv --seed --python 3.11 .venv
+.venv\Scripts\activate                   # Windows（macOS・Linux は source .venv/bin/activate）
+python -m pip install -e .
+python -m playwright install chromium     # 撮影に使うブラウザ（はじめての時だけ）
+python -m celkit doctor                   # 要るものが揃っているかを調べる（足りなければ直し方を出す）
+python -m celkit demo                     # 見本の絵を描いて、本編とメイキングを mp4 にする
+python -m celkit play examples/hello      # ブラウザで開いて、時刻を動かしながら見る（Ctrl+C で止める）
+```
+
+できるもの: `examples/hello/build/hello.mp4`（本編）と `examples/hello/build/hello_making.mp4`（層を 1 枚ずつ置くメイキングつき）。
+はじめの 1 回を速く見たいときは `python -m celkit demo --scale 0.5`（半分の大きさ）にします。
+
+`demo` は、次の 6 つを順に動かしています。1 つずつ動かしてもかまいません。
+
+```bash
+python examples/hello/make_art.py         # 見本の絵を描く
+python -m celkit art      examples/hello  # 絵をセルにする
+python -m celkit voice    examples/hello  # 台詞がないので、無音の音を作るだけ
+python -m celkit lipsync  examples/hello  # タイムシート（コマの表）を作る
+python -m celkit render   examples/hello                # 本編
+python -m celkit render   examples/hello --view making  # メイキングつき
+```
+
+- ffmpeg は、コマンドで動くものがあればそれを、なければ Python の部品（imageio-ffmpeg）に入っているものを使います。
+- `play` は `http://127.0.0.1:8765/` で開きます。番号を変えるときは `--port 8800`、ブラウザを開かないときは `--no-open` を付けます。
+
+## 台詞と口パク
+
+台詞のある場面では、声を作って（`voice`）、口のタイムシートを作ります（`lipsync`）。日本語の口パクには、追加の部品を入れます。
+
+```bash
+python -m pip install -e ".[lipsync]"     # Python 3.10・3.11 だけ（numpy は 2 より前の版になります）
+```
+
+- はじめて `lipsync` を動かすとき、pyopenjtalk が辞書（約 23MB）を GitHub から取ってきます。
+- **Windows では、Python の仮想環境を英字だけのパスに作ってください。** 辞書のパスに日本語があると開けません（空白は大丈夫です）。場面のフォルダは、日本語のパスでもかまいません。仮想環境を動かせないときは、辞書のフォルダ（`site-packages/pyopenjtalk/open_jtalk_dic_utf_8-1.11`）を英字だけのパスに写し、環境変数 `OPEN_JTALK_DICT_DIR` にそのパスを入れても動きます。
+- 声の大きさだけで口を開け閉めするなら（`"lipsync": {"mode": "level"}`）、追加の部品は要りません。日本語以外の台詞にも使えます。
+- 声は、台詞ごとに次のどれかで作ります。
+  - Gemini の音声合成（環境変数 `GEMINI_API_KEY` に鍵を入れる）
+  - VOICEVOX（手元で動かしておく）
+  - 自分で用意した音（台詞の `"file"`。場面のフォルダからの場所で書く）
+
+## 自分の場面を作る
+
+場面は 1 つのフォルダです。celkit のフォルダの外の、どこに置いてもかまいません。
+
+```
+my-scene/
+  scene.json        台詞・層・カメラ・動き・撮り方
+  art/art.json      絵をセルにする手順
+  art/src/          元の絵（緑の背景の絵、または透明な所を持つ PNG。緑の髪や服は、背景と一緒に抜けるので透明な PNG で）
+  build/            できたもの（声・タイムシート・mp4）
+```
+
+| コマンド | すること |
+|---|---|
+| `python -m celkit doctor` | 動かすのに要るものが揃っているかを調べる |
+| `python -m celkit demo [--scale 0.5]` | 見本を、絵を描くところから mp4 まで通す |
+| `python -m celkit art <場面>` | 絵の緑の背景を抜いてセルにし、口や目の表を 1 枚ずつに分ける |
+| `python -m celkit voice <場面>` | 台詞ごとに声を作って並べる（Gemini・VOICEVOX・用意した音） |
+| `python -m celkit lipsync <場面>` | 声から 1 音ずつの時刻を取り、口の絵を決める |
+| `python -m celkit render <場面> [--view making]` | 1 コマずつ撮って mp4 にする（`--from 秒 --to 秒` で一部だけ。別の名前の mp4 になる） |
+| `python -m celkit all <場面>` | art・voice・lipsync・render を順に |
+| `python -m celkit stills <場面> --at 2.5 4.0` | 決めた時刻のコマを一覧画像にする（見直し用） |
+| `python -m celkit play <場面 か 場面をまとめたフォルダ>` | ブラウザで開く（再生・時刻・分解して見る） |
+| `python -m celkit previz <場面>` | Mixamo の人と動きを Blender で写して、カットごとのプリビズ（3D の人形の下見）を作る。拍も測る |
+| `python -m celkit previz <場面> --keys` | プリビズの原画のコマを色分けした人形で写し、下絵の紙にする。`--nb3` で Nano Banana 3 に原画を描かせて、プリビズの枠に戻して置く（お金がかかる） |
+| `python -m celkit previz <場面> --inbetween` | 了承した原画の間（中割り）のコマを人形で写して下絵の紙にする。`--nb3` で Nano Banana 3 の 4K に描かせて、プリビズの枠に戻して置く（お金がかかる） |
+| `python -m celkit previz <場面> --bg` | 場所の形（previz.set）をプリビズと同じカメラで写して背景の下絵にする。`--nb3` で Nano Banana 3 が背景画を描き（お金がかかる）、もう一度 `--bg` で絵を形に映して 1 コマずつ写す。人のまわりを回るカメラにも使える（下の「カメラが人のまわりを回る場面」） |
+| `python -m celkit previz <場面> --finish` | 背景の写しに描いた絵を重ね、場面の光に合わせた人物の色・線の内側のふちの光・描いた形から作る床の影を入れて finish.mp4 にする（`--dry` でカットごとに 3 コマだけ） |
+| `python -m celkit previz <場面> --edit` | 描いた絵を露出の表で並べ、画面の揺れ・集中線・白コマ・黒コマなどを入れて、カットをつなぐ（プリビズから作った場面用） |
+| `python -m celkit film <場面> [--dry]` | 描いた絵と背景だけで、カットをつないで撮る（下の「大げさな表現の場面を撮る」） |
+| `python -m celkit voicecut <音のファイル>` | まとめて作った声を、台詞ごとの秒に分ける（決めたコマに置くため） |
+| `python -m celkit draw <場面>` | 原画と中割りを画像 AI に描かせる（下の「絵を描かせる」） |
+| `python -m celkit puppet <場面>` | 部品をコードで動かして、歩きなどの絵を描く |
+| `python -m celkit contact <mp4>` | 動画のコマを一覧画像にする（見直し用） |
+| `python -m celkit facecrops <場面>` | 顔を描き直すための元の絵を書き出す |
+| `python -m celkit cutout <場面>` | 緑の背景の絵を Nano Banana 3 で切り抜かせる（下の「Nano Banana 3 で切り抜く・口を描き直す」） |
+| `python -m celkit faces <場面>` | 口や目の所だけを Nano Banana 3 で描き直させる（同じ所） |
+| `python -m celkit split <場面>` | 1 枚の背景を Nano Banana 3 で奥から手前の層に分けさせる（同じ所） |
+| `python -m celkit narrate <フォルダ>` | 解説動画の話し手（下の「解説動画に話し手を入れる」） |
+| `python -m celkit lights <場面>` | 1 枚の背景と、灯りを 1 つずつ消した絵から、灯りごとの光の層を作る。場面の中で灯りを点けたり消したりできる（[説明書](docs/reference.ja.md#灯りを-1-つずつ点け消しするartjson-の-lights-と-celkit-lights層の-type-lights)） |
+| `python -m celkit chara new`・`files`・`prompts`・`pack`・`check` | **作りかけ。** 新しいキャラの部品の絵を場面に入れる。描いた絵から部品の型を作る道具は、まだない（下の「キャラを作る」）。`check` は、首を傾けたときなどに部品のすきまや切れ目が見えないかを点検する（[説明書](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara)） |
+| `python -m celkit live <フォルダ>` | **試作。** Gemini Live と声や文字で話しながら、キャラの顔と体をその場で動かす（下の「その場で話すキャラ」。お金がかかる。`--fake` はつながずに動きだけを見る。[説明書](docs/reference.ja.md#その場で動かすcelkit-live)） |
+| `python -m celkit vowels <フォルダ>` | `live` の口の形に使う見本を、同じ声の台詞から作る（同じ所） |
+
+`python -m celkit --help` で、オプションの一覧が出ます。
+`scene.json` と `art.json` の書き方、メイキングの撮り方（`views` の `after`）、歩き・揺れ・窓の外を流す仕組みなどは
+[docs/reference.ja.md](docs/reference.ja.md) にまとめています。どう見せると伝わるかは [docs/making.ja.md](docs/making.ja.md)（作り方の手引き）へ。
+
+## 大げさな表現の場面を撮る（`celkit film`）
+
+止めて溜める、1 コマだけのおばけ、当たって沈む、集中線、黒コマ、反転。絵の差し替えで見せる短い場面は、描いた絵と背景だけで撮れます。
+
+```bash
+python examples/oogesa/make_art.py      # 作例の絵を、コードで描く
+python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4（5 秒の場面。20 秒ほどで書き出し）
+```
+
+- 作例の中身は [examples/oogesa/art/art.json](examples/oogesa/art/art.json) の `"film"` に、全部書いてあります。数字を変えて、もう一度動かしてみてください。
+- 大きな明暗の切りかえを数えて、1 秒に 3 回を超えたら知らせます（強い点滅は、見る人の体に障ることがあるため）。
+- まとめて作った声は、`celkit voicecut` で台詞ごとに分け、声の立ち上がりを決めたコマに合わせて置けます。
+- くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「描いた絵と背景だけで撮る」。
+- 当たりの止め・集中線・けんかの煙玉・暗転と反転・画材の止め絵など、80〜90 年代のアニメの表現のコマ数と作り方、画像 AI への頼み方の文、
+  段ごとの点検表、よくある失敗の直し方は [docs/making.ja.md](docs/making.ja.md)（作り方の手引き）にまとめました。
+
+## カメラが人のまわりを回る場面（`celkit previz --bg` の `rooms`）
+
+カメラが半周しても、部屋の絵が二重にならないように、部屋を何枚かの絵に分けて描き、部屋の形に貼って回します。どこから見た絵が要るかは、celkit が決めます。
+
+```bash
+python -m celkit previz examples/mawari --bg   # 1. どこから見た絵が要るかを決めて、下絵を写す（Blender が要る。1 分ほど）
+python examples/mawari/make_art.py             # 2. その所から見た部屋と、子ぐまの絵を、コードで描く（1 分ほど）
+python -m celkit previz examples/mawari --bg   # 3. 絵を部屋の形に貼って、1 コマずつ写す
+python -m celkit film examples/mawari          # 4. 子ぐまと音を重ねる → examples/mawari/build/mawari.mp4
+```
+
+- 自分の作品では、2 の絵を画像 AI か人が描きます。`--bg --nb3 --dry` で、渡す絵と英語の文が出ます。
+- どの絵にも描けない所（二重に見える所）があれば、物の名前と直し方を知らせます。
+- 書き方は [docs/reference.ja.md](docs/reference.ja.md) の「部屋を回り込むカメラの背景」、考え方は [docs/making.ja.md](docs/making.ja.md) の「回り込み」。
+
+## 解説動画に話し手を入れる（`celkit narrate`）
+
+キャラの場面を 1 つ作っておくと、解説動画の下の角に置いて話させられます。一人でも、二人の掛け合いでもかまいません。
+
+作例 [examples/narration](examples/narration)（先生とあかりの「中割りってなに？」）は、声も入っているので、API の鍵がなくても、お金をかけずに mp4 まで作れます。
+
+```bash
+python -m pip install -e ".[lipsync]"            # 日本語の口パク（Python 3.10・3.11。上の「台詞と口パク」）
+python -m celkit narrate examples/narration/duo   # 二人の掛け合い → examples/narration/duo/build/duo.mp4（数分かかります）
+python -m celkit narrate examples/narration/solo  # 先生一人
+```
+
+自分の解説動画を作るときは:
+
+- 台本は 1 つのフォルダの `narration.json` に書きます（話す人・台詞・後ろに出す中身）。
+- 後ろには、用意した動画・1 枚の絵・HTML で作る解説の画面のどれかを置けます。動画に音があれば、声と混ぜます。
+- 口は声に合わせて動き、二人のときは話していない人が相手の方を向いたり、うなずいたりします。字幕には話す人の名前が付きます。
+- キャラは一度場面にすれば、台詞と後ろの中身を入れかえて、ほかの解説動画にも使えます。
+
+```bash
+python -m celkit narrate my-explainer             # 声 → 口パク → 人の書き出し → 重ねる → my-explainer/build/my-explainer.mp4
+python -m celkit narrate my-explainer --compose   # 字幕や後ろの中身だけ直したとき（声と人は作り直さない）
+```
+
+- 話し手にできるのは、口と目の絵を持つ celkit の場面の人です（作例の `examples/narration/teacher`・`akari` と同じ形。書き方は [docs/reference.ja.md](docs/reference.ja.md) の「解説動画のナレーション役」）。
+- 声は Gemini の音声合成（お金がかかります）・VOICEVOX・用意した音のどれかで作ります。
+- 字幕は日本語の字体（BIZ UDPゴシック・游ゴシック・ヒラギノ角ゴ・Noto Sans CJK JP のどれか）で出します。
+
+## その場で話すキャラ（`celkit live`）
+
+**試作です。** ブラウザに映ったキャラが、話しかけた声や文字に、その場で声と表情と動きで答えます。
+
+```bash
+python -m pip install -e ".[live]"            # ページの部品と、Gemini Live につなぐ部品
+python -m celkit live examples/live --fake    # Gemini につながずに、作例のあかりを動かす（鍵もお金も要りません）
+python -m celkit live examples/live           # Gemini Live につないで話す（環境変数 GEMINI_API_KEY。お金がかかります）
+```
+
+- `--fake` では、「つなぐ」を押して何か文字を送ると、用意した声で話し、表情が変わり、首をかしげたり笑ったりします。
+- 口パクの部品（`.[lipsync]`）も入れておくと、ん・ま・ぱ で口が閉じます。
+- 自分のキャラを話させるのに要る物と、設定の書き方は、[docs/reference.ja.md](docs/reference.ja.md#その場で動かすcelkit-live) の「その場で動かす」にあります。
+
+## キャラを作る（`celkit chara`）
+
+**作りかけです。** 部品の絵がそろっていれば、場面に入れて、話し、表情が変わるところまで動きます。
+**描いた絵から部品の型（どこを切り抜くかの白黒の絵）を作る道具は、まだありません。** いまは型を自分で作る必要があります。
+
+- すぐに試すなら、作例のキャラ（`examples/narration/teacher`・`akari`）をそのまま使ってください。
+- 正面だけ・短い髪なら、いちばん少なくて 11 枚の絵で動き始めます。話してまばたきするには、あと 7 枚です。
+- 要る絵の一覧・順番・大きさは、[docs/reference.ja.md](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara) の「キャラの型とキャラの箱」にあります。
+
+## 使う道具
+
+| 道具 | 何に使うか | なくても動く？ |
+|---|---|---|
+| Python 3.10〜3.13、Playwright（Chromium） | 撮影と書き出し | 必須 |
+| ffmpeg | mp4 にする | 入っていなければ、Python の部品（imageio-ffmpeg）のものを使う |
+| pyopenjtalk・pydomino（`pip install -e ".[lipsync]"`） | 日本語の台詞の 1 音ずつの時刻 | 台詞がないか、声の大きさで口を決めるなら不要 |
+| Gemini API の鍵（環境変数 `GEMINI_API_KEY`） | 台詞の声を作る | VOICEVOX か、用意した音（`lines[].file`）で代わりにできる |
+| Codex CLI（画像の生成） | `celkit draw` で原画を描かせる（中割りは Nano Banana 3） | 絵を自分で用意すれば不要 |
+| Gemini API の鍵（Nano Banana 3） | `celkit cutout`・`celkit faces`・`celkit split`、`celkit draw --nb3` | 緑を抜く切り抜き、自分で描いた差し替えと層で代わりにできる |
+| aiohttp・google-genai（`pip install -e ".[live]"`） | その場で話すキャラ（`celkit live`） | `live` を使わなければ不要 |
+| Blender 4.2 以上 | 3D の下見（`celkit previz`）と、カメラが回り込む背景 | `previz` を使わなければ不要 |
+
+### どの画像 AI で描かせるか（Nano Banana 3 をすすめます）
+
+原画・中割り・部品の絵は、今のところ Google の Nano Banana 3（NB3）で描かせるのをおすすめします。
+続けて描いた原画がそろい、中割りが原画と原画の間に正確に入り、部品にも分けやすいからです。作品を始めるときに一度、次の順で決めます。
+
+1. **Google Flow（画面から NB3）が使えるなら、Flow で。** プランによっては、クレジットを使わずに描けます。`--dry --nb3` で出した絵と文を渡して描かせます。
+   最初に、描いた絵を 4K で落とせるか、2K までかを確かめてください（プランで変わります）。2K までなら、Flow の 2K のまま使うか、下の API で 4K にするかを選びます。
+2. **Flow が使えなければ、API で NB3。** celkit の `--nb3` は Gemini API（`GEMINI_API_KEY`）を使います。お金がかかります。
+3. **NB3 以外で描かせると、原画や中割りが安定しないおそれがあります。** gpt-image は中割りには使いません。
+
+くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「絵を描かせる道具」。
+
+### 絵を描かせる（`celkit draw`）
+
+`celkit draw` は、`<出力.png> "<指示>" [見本.png ...]` の形で 1 枚描くスクリプトを呼びます。
+同梱の `celkit/tools/gen-codex.sh` は、OpenAI の Codex CLI の画像生成で 1 枚描きます（Windows では Git for Windows の bash で動かします）。
+ほかの道具を使うときは、同じ形のスクリプトを作って、環境変数 `CELKIT_GEN` にその場所を書いてください。
+
+- `--nb3` を付けると、原画も中割りも歩きの紙も、このスクリプトの代わりに Nano Banana 3 の API で描きます（お金がかかります）。
+- 自分で描いた絵や Google Flow で描いた絵は、`art/src/draw/raw/` に決まった名前で置いて `--place` で入れます（置く名前は、`--place` か `--dry --nb3` が知らせます）。
+
+### Nano Banana 3 で切り抜く・口を描き直す・層に分ける（`celkit cutout`・`celkit faces`・`celkit split`）
+
+Google の画像 AI「Nano Banana 3」を、声と同じ鍵（`GEMINI_API_KEY`）で使います。お金がかかります（1 枚およそ 0.06 ドル、20〜40 秒）。
+
+- **切り抜き**: `art.json` の `cels` か `poses` に `"key": "nb3"` を書いて `python -m celkit cutout <場面>`。
+  緑の背景の絵を透明な背景に切り抜かせ、`art/cutout/` にしまいます。緑を抜くより、髪の先などのふちがなめらかで、緑が残りません。
+  `celkit art` は、透明度とふちの色だけを切り抜きから取り、中の色は元の絵のままにします（顔の差し替えとずれない）。
+  まだ切り抜いていない絵は、いつもどおり緑を抜きます。
+- **口や目の描き直し**: `faces` に `"redraw": {"A": "どう描き直すか（英語）", "E": {"prompt": "…", "like": "A"}}` を書いて `python -m celkit faces <場面>`。
+  `box` の所だけを白くした型で描き直させるので、型の外（目や髪）はほとんど変わりません。`like` で先に描いた差し替えを見本に付けると、口の形がそろいます。
+- **背景を層に分ける**: `art.json` の `splits` に、元の絵と、奥から手前の順の層の中身（英語）を書いて `python -m celkit split <場面>`。
+  いちばん奥は透けない絵、ほかは透明な背景で返り、手前の物に隠れていた所も描き足されます。`src/split/<名前>/` に層ごとの PNG と、
+  確かめ用の一覧（`_check.png`。層を 1 枚ずつと、重ね直した絵・元の絵との差）ができます。カメラで奥行きをつけるときの層に使います。
+- **中割りの紙**: `python -m celkit draw <場面> --nb3`。原画と原画の間の紙（`ends`）を 4K で描かせます（中割りは gpt-image では描きません）。
+  `--clean --nb3` で描けた紙を 4K になぞらせ、`--dry --nb3` で渡す絵と文を出します（Google Flow の画面で描かせるときにも使えます）。
+- どれも、もう描いた絵は描き直しません（`--redo 名前`、`--dry` で何を描くかだけ出す）。くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「Nano Banana 3」。
+
+## 仕組み
+
+```
+台本（scene.json の lines）
+  └─ voice    台詞ごとに声を作り、並べる                       → build/voice.wav, lines.json
+  └─ lipsync  文 → 音の並び（pyopenjtalk）→ 1 音ずつの時刻（pydomino）
+              → 口の形 → 24 コマ/秒のタイムシート              → build/timesheet.json
+絵（art/src）
+  └─ draw     原画と中割りを画像 AI に描かせる（使わなくてもよい） → art/src/draw/
+  └─ art      背景を抜いてセルにする                          → art/cels/
+撮影
+  └─ render   celkit/player のページ（Three.js）を 1 コマずつ撮り、ffmpeg で声と合わせる → build/<場面>.mp4
+```
+
+## きっかけ
+
+この仕組みは、中崎工房さん（[@nakazakifam](https://x.com/nakazakifam)）の、動画生成AIを使わないアニメの[投稿](https://x.com/nakazakifam/status/2125117939913232571)を見て作り始めました。
+
+## ライセンス
+
+- celkit のコードは MIT ライセンスです（[LICENSE](LICENSE)）。
+  ただし、Blender の中で動く台本 4 つ（`celkit/tools/` の `previz_blender.py`・`previz_bg_blender.py`・`previz_room_blender.py`・`previz_cam.py`）は、Blender の Python の仕組みを使うので GPL-3.0-or-later です（[LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)）。celkit はこの 4 つを読み込まず、Blender を別に動かして渡すだけなので、ほかの所は MIT のままです。
+- 作例の絵と声（`examples/narration` の先生とあかり・お辞儀の絵・台本の声、`examples/hello` の見本の背景、`examples/oogesa` と `examples/mawari` の絵）も、同じ MIT で、だれでも自由に使えます。`hello`・`oogesa`・`mawari` の絵はコードで描いたもの、ほかは AI で作ったものです。作った道具は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に書きました。
+- celkit が使う・呼び出す、ほかの方の道具・部品・サービス（Three.js、FFmpeg、Blender、Gemini API、VOICEVOX、Mixamo など）のライセンスと規約は、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にまとめました。使うとき・配るときは、それぞれに従ってください。

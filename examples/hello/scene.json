@@ -1,0 +1,54 @@
+{
+  "title": "夕方の丘（見本）",
+  "fps": 24,
+  "size": [1920, 1080],
+  "tail": 8,
+  "fov": 30,
+  "focusDepth": 11,
+  "subtitles": false,
+
+  "cast": {},
+  "lines": [],
+
+  "layers": [
+    { "id": "sky", "cel": "sky", "depth": 40, "overscan": 1.1, "label": "空" },
+    { "id": "clouds", "cel": "clouds", "depth": 32, "overscan": 1.1, "label": "雲" },
+    { "id": "mountains", "cel": "mountains", "depth": 24, "overscan": 1.1, "label": "山" },
+    { "id": "town", "cel": "town", "depth": 16, "overscan": 1.08, "label": "町" },
+    { "id": "hill", "cel": "hill", "depth": 11, "overscan": 1.06, "label": "丘と木" },
+    { "id": "front", "cel": "front", "depth": 7, "overscan": 1.08, "label": "草と柵" }
+  ],
+
+  "camera": [
+    { "t": 0, "x": -40, "y": 0, "zoom": 1.02 },
+    { "t": "end", "x": 50, "y": -12, "zoom": 1.12, "ease": "inOut" }
+  ],
+
+  "anim": [
+    { "layer": "clouds", "prop": "x", "keys": [[0, 0], ["end", 70, "linear"]] }
+  ],
+
+  "look": { "vignette": 0.25, "grain": 0.04 },
+
+  "views": {
+    "making": {
+      "subtitles": false,
+      "after": [
+        {
+          "title": "絵を層に分けて、奥行きに並べる",
+          "dur": 14, "play": [0, 8], "speed": 0.57,
+          "camera": [
+            { "t": 0, "zoom": 0.5, "x": 80, "y": 30, "orbit": 40, "tilt": 10 },
+            { "t": 9.6, "zoom": 0.52, "x": 80, "y": 30, "orbit": 34, "tilt": 9, "ease": "linear" },
+            { "t": 12.4, "zoom": 1.0, "x": 0, "y": 0, "orbit": 0, "tilt": 0, "ease": "inOut" }
+          ],
+          "spread": [[0, 1], [9.6, 1], [12.4, 0, "inOut"]],
+          "frustum": true, "frustumUntil": 9.6,
+          "reveal": [[0.8, "sky"], [2.2, "clouds"], [3.6, "mountains"], [5.0, "town"], [6.4, "hill"], [7.8, "front"]],
+          "revealFade": 0.55, "revealDrop": 160, "revealHold": 1.3, "revealDim": 0.35,
+          "lines": [[0.3, "奥の層から 1 枚ずつ置いていきます"], [9.9, "前からカメラで撮ると、1 枚の絵に重なります"]]
+        }
+      ]
+    }
+  }
+}

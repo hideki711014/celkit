@@ -1,0 +1,109 @@
+{
+ "note": "キャラの型の頼み方の文。あかりで通った文（Google Flow の Nano Banana 3）から、キャラの言葉を {…} にしたもの。{…} は chara.json の words と、ポーズごとの turn の文で埋める。いちばん新しい形にそろえた（14 度の顔で足した「(1:1)」「目の場所と幅はそのまま」「Nano Banana 3 から替えない」など）。うまくいかなかった直し方は、ここに書き足す（次のキャラが同じ所でつまずかないように）",
+ "words": {
+  "back_hair": {"say": "首のうしろに見える髪", "eg": "dark brown back hair"},
+  "back_hair_short": {"say": "同じ髪の、短い言い方", "eg": "dark back hair"},
+  "back_colors": {"say": "うしろの髪の色と線", "eg": "the same dark brown hair, its lighter brown highlights and thin strand lines"},
+  "back_shape": {"say": "うしろの髪の形", "eg": "like a medium bob seen from the front"},
+  "outer_strands": {"say": "肩に垂れる房（outerL・outerR のある髪だけ）", "eg": "long light brown strands"},
+  "outer_strands_short": {"say": "その房の、短い言い方", "eg": "light strands"},
+  "outer_inner": {"say": "房の内がわ（首に近い、暗い所）", "eg": "darker brown inner part"},
+  "outer_inner_hair": {"say": "内がわの髪の、言い方", "eg": "darker brown inner hair"},
+  "outfit": {"say": "服", "eg": "shirt, ribbon and jacket"},
+  "outfit_hidden": {"say": "髪の下に隠れている服の所", "eg": "the shirt collar, and the jacket shoulders and lapels"},
+  "outfit_neck": {"say": "首のまわりの服", "eg": "shirt collar and jacket shoulder"},
+  "bangs_extra": {"optional": true, "say": "前髪につく物（なければ空でよい。頭に , を付ける）", "eg": ", including the yellow hair clip"},
+  "who": {"optional": true, "say": "見た目の説明（設定画を頼むときの覚え。部品の頼み方には入らない）", "eg": "a high-school girl with shoulder-length brown hair, wearing a navy blazer"}
+ },
+ "turn": {
+  "front": {"sentence": "", "clause": "", "faceKind": "face"},
+  "turnL2": {"sentence": " {Her} head is turned a little toward the left side of the image; keep that exactly.",
+             "clause": "; {her} head is turned a little toward the left side of the image",
+             "faceKind": "slightly turned face"}
+ },
+ "model": "Use Nano Banana 3 for every edit and do not switch to another model.",
+ "requests": {
+  "parts.split": {
+   "step": "parts", "attach": "art/<ポーズ>.png", "aspect": "16:9",
+   "save": ["back", "outerL", "outerR", "headbody"],
+   "needs": ["back", "outerL", "outerR", "sideL", "sideR", "bangs"],
+   "say": "1 回で 4 枚。首のうしろの髪・左右の房・体と頭を、隠れる所まで丸ごと",
+   "text": "Make 4 SEPARATE edits of the attached image. Every edit must start from this original image (not from another edit) and must keep the exact same canvas, framing, position and scale: do not move, resize, crop or re-pose anything; every kept line must stay at its exact original pixel position.{turn_sentence} Keep the same anime cel style, line art and colors. Everything that is removed becomes flat pure green #00FF00. EDIT 1 (back hair only): keep ONLY the {back_hair} that lies BEHIND {her} head and neck, and draw it as one complete mass, as if {her} face, neck, ears, body, bangs, the long outer hair on both sides and the locks in front of the ears were all removed: the back hair fills the area behind {her} head from the top of the head down past {her} shoulder line, with {back_colors}, and its whole bottom ends in natural pointed hair tips in a gently uneven line about 120 pixels below {her} shoulder line, {back_shape}. Everything else pure green. EDIT 2 (left outer hair only): keep ONLY the long outer hair that hangs on the LEFT side of the image, beside and behind the ear on that side, outside the narrow lock in front of the ear. Draw this hair as one complete separate piece: also draw the parts now hidden behind the ear and behind the lock in front of the ear, continue its {outer_strands} about 60 pixels further down where they now disappear behind {her} shoulder, ending in natural pointed tips, and continue its {outer_inner} (toward {her} neck) down behind the shoulder with natural pointed tips a little above the tips of the {outer_strands_short}, so there is no cut edge. Remove {her} face, ears, body, bangs, the lock in front of the ear and all other hair: pure green. EDIT 3 (right outer hair only): the same as EDIT 2 but for the long outer hair on the RIGHT side of the image. EDIT 4 (face, head and body without that hair): remove the long outer hair on both sides, the narrow locks in front of both ears, the bangs, and the {back_hair_short} behind {her} neck. Keep the hair on the top of {her} head (the crown above the bangs), {her} face, eyes, eyebrows, nose, mouth, ears, neck, {outfit} exactly as they are, and redraw what the removed hair was hiding: both ears complete, the cheeks and jawline, the forehead with the hairline and both whole eyebrows, the sides of the neck, {outfit_hidden} complete. Where the removed hair was outside {her} head and body, make it pure green."
+  },
+  "parts.outer_fix": {
+   "step": "parts", "after": "parts.split", "save": ["outerL", "outerR"],
+   "say": "房の首に近い暗い髪が四角く切れていたら、同じ会話で描き足させる",
+   "text": "Make 2 more SEPARATE edits: EDIT A starts from the LEFT outer hair image you just made (edit 2), EDIT B starts from the RIGHT outer hair image you just made (edit 3). Keep the exact same canvas, framing, position and scale. Do not move, resize or redraw the hair that is already there: every existing line and color must stay at its exact pixel position, including the {outer_strands} and their pointed tips. The {outer_inner} of each lock (on the side toward where {her} neck was) still ends in an unnatural cut edge with a square notch, because {her} neck, {outfit_neck} covered it in the full picture. Draw the hidden part too: continue that {outer_inner_hair} straight down behind where {her} shoulder was, with the same color and the same thin strand lines, and finish it with natural pointed hair tips a little above the tips of the {outer_strands}, so the whole lock is one complete piece of hair. The cut edge and the notch must disappear. Do not add a neck, body or any other object. Everything else stays flat pure green #00FF00."
+  },
+  "parts.split_short": {
+   "step": "parts", "attach": "art/<ポーズ>.png", "aspect": "16:9", "save": ["back", "headbody", "side", "bangs"],
+   "needs": ["back", "sideL", "sideR", "bangs"], "lacks": ["outerL", "outerR"],
+   "say": "房のない短い髪。4 枚とも元の絵から。Flow なら 1 回で 4 枚、API なら 1 枚ずつ（head の {count} を「1 edit」にして、edits を 1 つずつ付ける）。頭の上と横の髪（耳より上）は体と頭に残す",
+   "head": "Make {count} of the attached image. Every edit must start from this original image (not from another edit) and must keep the exact same canvas, framing, position and scale: do not move, resize, crop or re-pose anything; every kept line must stay at its exact original pixel position.{turn_sentence} Keep the same anime cel style, line art and colors. Everything that is removed becomes flat pure green #00FF00.",
+   "edits": [
+    {"save": "back", "label": "back hair only", "text": "keep ONLY the {back_hair} that lies BEHIND {her} head, ears and neck, and draw it as one complete mass, as if {her} face, ears, neck, body, bangs, the hair on the top and upper sides of {her} head and the locks in front of the ears were all removed: the back hair fills the whole area behind {her} head, from the top of the head down to the nape of {her} neck, with {back_colors}, and its bottom ends in the same natural pointed hair tips as now beside {her} neck, continued about 40 pixels further down behind the collar where they now disappear, {back_shape}. Everything else pure green."},
+    {"save": "headbody", "label": "face, head and body without that hair", "text": "remove the bangs, the locks in front of both ears, and the {back_hair_short} that hangs below the ears, behind the ears and beside {her} neck. Keep the hair on the top and the upper sides of {her} head (above the ears and behind the bangs) exactly as it is, and keep {her} face, eyes, eyebrows, nose, mouth, ears, neck, {outfit} exactly as they are. Redraw what the removed hair was hiding: both ears complete, the cheeks and jawline, the forehead with the hairline and both whole eyebrows, the sides of the neck, {outfit_hidden} complete. Where the removed hair was outside {her} head and body, make it pure green."},
+    {"save": "side", "label": "locks in front of the ears only", "text": "keep ONLY the two locks of hair that fall from {her} temples over the front of {her} ears, beside {her} cheeks, one on each side of {her} face, exactly as they are. Remove everything else (face, ears, body, bangs, the hair on the top and upper sides of {her} head, the back hair): pure green."},
+    {"save": "bangs", "label": "bangs only", "text": "keep ONLY {her} bangs (the fringe of hair that falls over {her} forehead down to {her} eyebrows) exactly as they are{bangs_extra}. Remove everything else (face, eyebrows, eyes, ears, body, the locks in front of the ears, the back hair and the hair on the top and upper sides of {her} head behind the bangs): pure green."}
+   ]
+  },
+  "parts.side_bangs": {
+   "step": "parts", "after": "parts.split", "save": ["side", "bangs"],
+   "say": "同じ会話で、最初に添付した元の絵から。耳の前の髪と前髪は、元の絵から切り抜く型にする",
+   "text": "Make 2 more SEPARATE edits, both starting from the ORIGINAL image I attached at the very beginning ({image}, the full {girl}), not from any edit. Keep the exact same canvas, framing, position and scale: every kept line must stay at its exact original pixel position. Everything that is removed becomes flat pure green #00FF00. EDIT C (locks in front of the ears only): keep ONLY the two narrow locks of hair that hang down in front of {her} ears, beside {her} cheeks, one on each side of {her} face, exactly as they are. Remove everything else (face, ears, body, bangs, the long outer hair, the back hair): pure green. EDIT D (bangs only): keep ONLY {her} bangs (the fringe of hair that falls over {her} forehead down to {her} eyebrows) exactly as they are{bangs_extra}. Remove everything else (face, eyebrows, eyes, ears, body, the locks in front of the ears, the long outer hair, the back hair and the hair on the top of {her} head behind the bangs): pure green."
+  },
+  "gaze_h": {
+   "step": "faces", "attach": "faces/<ポーズ>/eyes_h", "aspect": "1:1", "save": ["white_h", "iris_h"],
+   "say": "半目の絵から、白目だけの目と、隠れていた所まで描いた黒目",
+   "text": "Make 2 SEPARATE edits of the attached image of an anime {girl}'s face, both starting from this image and keeping the exact same framing, scale and position. {Her} eyes are half closed. EDIT 1 (empty half-closed eyes): keep the lowered upper eyelids, the thick upper lash lines, the lashes, the lower eyelid lines, the eye outline shape, the eyebrows, the skin and the hair exactly the same. Remove ONLY the two irises and pupils, including their highlights, and paint that area as the empty white of the eye: the same pale white as the visible white at the eye corners, with the same soft blue-gray shadow under the upper eyelid continuing smoothly across. No iris, no pupil, no highlight and no iris color may remain inside the eyes. EDIT 2 (irises only): show ONLY the two irises with their pupils and highlights on a flat pure green background (#00FF00); replace everything else with the same green. Draw each iris as a COMPLETE vertical oval, including the upper part that is hidden under the lowered upper eyelid and lashes in the original, finished in the same colors and cel-anime style as the visible lower part. Keep the visible part of each iris, including its highlights, exactly the same size, shape and position as in the original. No eyelids, no lashes, no skin and no white of the eye."
+  },
+  "gaze_w": {
+   "step": "faces", "after": "faces（eyes.w を描いた同じ会話）", "save": ["white_w"],
+   "say": "見開いた目を描いた会話のつづきで、白目だけの目。黒目は見開いた目の絵から切り出せるので頼まない",
+   "text": "Make 1 more edit, starting from the WIDE-OPEN eyes image you just made (EDIT {from_edit}), and keep the exact same framing, scale and position (1:1). EDIT {next_edit} (empty wide eyes): keep the raised upper eyelids, the thick upper lash lines, the lashes, the lower eyelid lines, the round eye outline shape, the eyebrows, the skin and the hair exactly the same. Remove ONLY the two irises and pupils, including their highlights, and paint that area as the empty white of the eye: the same pale white as the visible white around the irises, with the same soft blue-gray shadow under the upper eyelid continuing smoothly across. No iris, no pupil, no highlight and no iris color may remain inside the eyes. Use Nano Banana 3 and do not switch to another model."
+  }
+ },
+ "batches": {
+  "faces": {
+   "step": "faces", "attach": "顔の切り出し（crop を 3 倍）", "aspect": "1:1", "max": 4,
+   "say": "顔の切り出しを渡して、目・口・頬・白目・黒目を 1 回で 4 枚まで",
+   "text": "Make {count} of the attached image{image_ref} an anime {girl}'s face (an enlarged crop of a hand-drawn anime cel{turn_clause}). Every edit must start from this original image (not from another edit) and must keep the exact same framing, scale and position (1:1); keep the identical art style, line weight, colors and flat cel shading, and keep everything not mentioned exactly as it is at its exact pixel position.{eyes_keep} {edits} {model}",
+   "eyesKeep": " Keep each eye at the same place and the same width as now."
+  },
+  "brows": {
+   "step": "faces", "attach": "parts/<ポーズ>/headbody の元の絵（前髪のない額）", "aspect": "16:9", "max": 4,
+   "say": "体と頭の絵（前髪のない額）の眉だけを描きかえる。眉が前髪に欠けないように、丸ごと描かせる",
+   "text": "Make {count} of the attached image{image_sp} (a hand-drawn anime cel of a {girl} on a flat green screen; {her} bangs and side hair were removed, so {her} whole forehead and both eyebrows are visible{turn_clause}). Every edit must start from this original image (not from another edit) and must keep the exact same canvas (16:9), framing, position and scale: do not move, resize, crop or re-pose anything. Change ONLY {her} two eyebrows. Every other line and color must stay exactly as it is at its exact pixel position: the eyes, the eyelids, the forehead, the hairline, the hair on top of {her} head, the ears, the body and the green background. Draw each eyebrow completely, as one whole eyebrow with clean tapered ends and nothing covering it. Keep the same thickness, length, color and line style as {her} eyebrows now. {edits} {model}"
+  }
+ },
+ "lines": {
+  "eyes.h": {"text": "Change ONLY {her} two eyes: both eyes HALF closed, as in the middle of a blink. The upper eyelids come down to cover the upper half of the irises; the thick dark upper eyelid line moves down with them; the lower eyelids stay where they are. The irises stay where they are now."},
+  "eyes.c": {"text": "Change ONLY {her} two eyes: both eyes fully CLOSED in a natural blink. Each eye becomes one thick dark eyelash line, gently curved downward, at about the height of the lower half of the open eye, with a few short lashes at the outer corner. No iris and no white of the eye visible."},
+  "eyes.l": {"text": "Change ONLY {her} two eyes: {she} looks DOWN at the floor in front of {him}. The upper eyelids are lowered to about one third closed, and the irises move down so they touch the lower eyelids. Relaxed, not sleepy."},
+  "eyes.d": {"text": "Change ONLY {her} two eyes: DETERMINED, steady eyes looking straight ahead. The upper eyelids are lowered a little and drawn straighter, the lower eyelids are raised a little and tense, and the irises are slightly smaller and focused, with the highlights kept."},
+  "eyes.s": {"text": "Change ONLY {her} two eyes: HAPPY smiling eyes. The cheeks push the lower eyelids up so each eye becomes a narrow crescent curved upward, still slightly open, with a sliver of the iris and a small highlight showing. Drawn as real eyelids and lashes, not as a '^' symbol."},
+  "eyes.m": {"text": "Change ONLY {her} two eyes: eyes softly CLOSED in a gentle, relieved smile. Each eye is one soft dark eyelash line curved upward like an arch (the middle higher than the corners), with a few short lashes at the outer corner. No iris visible. Drawn as real closed eyelids, not as a '^' symbol."},
+  "eyes.w": {"text": "Change ONLY {her} two eyes: eyes WIDE open in surprise. The upper eyelids are raised so a little white shows above the irises, the eyes are rounder, and the irises are smaller with small pupils. The irises stay centered where they are now."},
+  "eyes.g": {"text": "Change ONLY {her} two eyes: ANNOYED, slightly glaring eyes. The upper eyelids come down straight across the top of the irises and tilt down toward the nose, and the lower eyelids are pushed up a little. The irises look straight ahead."},
+  "eyes.u": {"text": "Change ONLY {her} two eyes: {she} glances UP and to the side (toward the viewer's right) while thinking. Both irises move up and to the right so they touch the upper eyelids, and the upper eyelids open a little wider."},
+  "mouth.A": {"text": "Change ONLY {her} mouth: {she} is talking with {her} mouth open a MEDIUM amount (not shouting). A soft rounded open mouth seen from the front, dark red inside with a hint of the upper teeth and the tongue, the lower lip and the open part going down a little. Same small size as an anime {girl}'s mouth.",
+              "note": "口の開いた形（A・E・I・U・O）は、言葉だけだと大きさがそろわない。下絵（px）を清書させる guides の文を先に使う"},
+  "mouth.S": {"text": "Change ONLY {her} mouth: a gentle CLOSED-mouth smile. The lips stay together and the corners of the mouth turn up softly. Small, like the mouth now."},
+  "mouth.P": {"text": "Change ONLY {her} mouth: lips PRESSED together firmly in a short straight line, the corners tucked in slightly, as if holding back words. Small."},
+  "mouth.O": {"text": "Change ONLY {her} mouth: a SMALL round open mouth in surprise, like a short 'oh'. Small and round, dark inside."},
+  "mouth.F": {"text": "Change ONLY {her} mouth: a small FROWN. The lips stay together and the corners of the mouth turn down. Small."},
+  "cheek.b": {"text": "Add a soft pink BLUSH on both cheeks, below the eyes: flat soft-edged pink ovals, as in a cel anime. Do not add any lines and do not change the nose, the eyes or anything else."},
+  "white.o": {"label": "empty eyes", "text": "remove ONLY the two irises and pupils, including their highlights, and paint that area as the empty white of the eye: the same pale white as the visible white at the eye corners, with the same soft blue-gray shadow under the upper eyelid continuing smoothly across. Keep the eye outline, the thick upper lash line, the lashes, the lower eyelid line, the eyebrows, the skin and the hair exactly the same. No iris, no pupil, no highlight and no iris color may remain inside the eyes."},
+  "iris.o": {"label": "irises only", "text": "show ONLY the two irises with their pupils and highlights on a flat pure green background (#00FF00); replace everything else with the same green. Draw each iris as a COMPLETE vertical oval, including the top part that is hidden under the upper eyelid and lashes in the original, finished in the same colors and cel-anime style as the visible part. Keep each iris exactly the same size, shape and position as in the original. No eyelids, no lashes, no skin and no white of the eye in EDIT {i}."},
+  "brow.r": {"label": "raised", "text": "raise both eyebrows evenly in surprise, about half of an eyebrow's height higher than now, and make them a little more arched."},
+  "brow.w": {"label": "worried", "text": "the inner ends of both eyebrows (near the nose) are raised a little and drawn slightly together, the outer ends stay low, so each eyebrow slants down toward the outside like a gentle upside-down V."},
+  "brow.f": {"label": "frowning", "text": "FROWNING eyebrows: the inner ends (near the nose) are lowered and pulled toward the nose, the outer ends a little higher, so the eyebrows look straight and tense (annoyed)."},
+  "brow.a": {"label": "sad", "text": "the inner ends of both eyebrows (near the nose) are raised clearly and drawn together, and each eyebrow slants down strongly toward the outer end."}
+ },
+ "guides": {
+  "note": "口の下絵（大きさを px で決めて描いた口）を、顔の切り出しの上で清書させる文。{w}・{h} は下絵の口の幅と高さ、{px} は渡す絵の幅（px）。下絵を作る道具はまだないので、顔の切り出しに口の形を自分で描き、その大きさを文に入れる",
+  "mouth.E": {"text": "Clean up ONLY the mouth so it is drawn as one clean anime cel mouth for this {face_kind} (thin dark outline, a strip of white upper teeth on top, dark red inside, pink tongue below), with the skin around it even. The mouth must stay EXACTLY as SMALL as it is now: opened only a little, for the sound 'e', about {w} pixels wide and {h} pixels tall in this {px}-pixel image, in exactly the same place. Do NOT open it wider, do NOT make it bigger or taller. Do not change anything else in the image. Do not switch to another model."},
+  "mouth.I": {"text": "Clean up ONLY the mouth so it is drawn as one clean anime cel mouth for this {face_kind} (thin dark outline, a thin strip of white upper teeth, a little dark red and pink below it), with the skin around it even. The mouth must stay EXACTLY as THIN and SMALL as it is now: barely open, for the sound 'i', about {w} pixels wide and only about {h} pixels tall in this {px}-pixel image, in exactly the same place. Do NOT open it wider, do NOT make it bigger or taller, do NOT add lower teeth. Do not change anything else in the image. Do not switch to another model."},
+  "mouth.U": {"text": "Clean up ONLY the small mouth so it is drawn as one clean anime cel mouth for this {face_kind} (thin dark outline, dark red inside, pink tongue at the bottom, no teeth), with the skin around it even. The mouth must stay EXACTLY as SMALL as it is now: a small rounded opening for the sound 'u', about {w} pixels wide and {h} pixels tall in this {px}-pixel image, in exactly the same place. Do NOT open it wider, do NOT make it bigger, do NOT add teeth. Do not change anything else in the image. Do not switch to another model."}
+ }
+}

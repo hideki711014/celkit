@@ -1,0 +1,251 @@
+{
+  "note": "新しいキャラの chara.json のひな形（python -m celkit chara new が写す）。座標（faceBox・poses・rig・body）は基準の頭（あかり）の値で、ここでは撮る枠（1672×941）の値。new が紙（2006×1129）の座標にずらして（167・94 を足して）書く。正面の絵の頭を基準の頭にそろえたあと、描けた絵に合わせて直す",
+  "who": "",
+  "display": "",
+  "voice": "",
+  "persona": "",
+  "words": {
+    "her": "her",
+    "she": "she",
+    "girl": "girl",
+    "who": "",
+    "back_hair": "",
+    "back_hair_short": "",
+    "back_colors": "",
+    "back_shape": "",
+    "outer_strands": "",
+    "outer_strands_short": "",
+    "outer_inner": "",
+    "outer_inner_hair": "",
+    "outfit": "",
+    "outfit_hidden": "",
+    "outfit_neck": "",
+    "bangs_extra": ""
+  },
+  "wordsNote": "英語で書く。her・she・girl は、男の子なら his・he・boy。who は設定画の頼み方に入れる見た目の説明（実在の人・ほかの作品のキャラ・絵描きの名前は入れない）。髪と服の言葉は prompts.json の文に差し込まれる（意味と例は prompts.json の words。空のまま prompts を動かすと、足りない言葉を知らせる）",
+  "parts": [
+    "back",
+    "outerL",
+    "outerR",
+    "headbody",
+    "sideL",
+    "sideR",
+    "bangs"
+  ],
+  "partsNote": "使う部品。肩に垂れる房のない髪なら outerL・outerR を外す（頼み方の文も、短い髪用に替わる）",
+  "faceBox": [
+    640,
+    280,
+    400,
+    400
+  ],
+  "poses": {
+    "front": {
+      "faceCrop": [
+        620,
+        240,
+        440,
+        440
+      ],
+      "boxes": {
+        "brow": [
+          650,
+          258,
+          375,
+          78
+        ],
+        "eyes": [
+          650,
+          318,
+          375,
+          135
+        ],
+        "mouth": [
+          770,
+          512,
+          135,
+          100
+        ],
+        "cheek": [
+          665,
+          448,
+          350,
+          87
+        ]
+      },
+      "hang": {
+        "back": {
+          "root": [
+            836,
+            330
+          ]
+        },
+        "outerL": {
+          "root": [
+            581,
+            337
+          ]
+        },
+        "outerR": {
+          "root": [
+            1078,
+            326
+          ]
+        },
+        "sideL": {
+          "root": [
+            642,
+            232
+          ]
+        },
+        "sideR": {
+          "root": [
+            1024,
+            254
+          ]
+        },
+        "bangs": {
+          "y": 200
+        }
+      }
+    },
+    "turnL2": {
+      "faceCrop": [
+        570,
+        240,
+        440,
+        440
+      ],
+      "boxes": {
+        "brow": [
+          610,
+          262,
+          350,
+          80
+        ],
+        "eyes": [
+          605,
+          318,
+          385,
+          140
+        ],
+        "mouth": [
+          720,
+          500,
+          135,
+          100
+        ],
+        "cheek": [
+          630,
+          435,
+          330,
+          85
+        ]
+      },
+      "hang": {
+        "back": {
+          "root": [
+            821,
+            330
+          ]
+        },
+        "outerL": {
+          "root": [
+            548,
+            337
+          ]
+        },
+        "outerR": {
+          "root": [
+            1056,
+            326
+          ]
+        },
+        "sideL": {
+          "root": [
+            608,
+            276
+          ]
+        },
+        "sideR": {
+          "root": [
+            990,
+            258
+          ]
+        },
+        "bangs": {
+          "y": 200
+        }
+      }
+    }
+  },
+  "frames": {},
+  "rig": {
+    "breath": {
+      "pivot": [
+        836,
+        941
+      ],
+      "region": {
+        "ramp": [
+          941,
+          720
+        ]
+      }
+    },
+    "mood_body": {
+      "pivot": [
+        836,
+        941
+      ],
+      "region": {
+        "ramp": [
+          941,
+          690
+        ]
+      }
+    },
+    "mood_head": {
+      "pivot": [
+        836,
+        650
+      ],
+      "region": {
+        "ellipse": [
+          836,
+          330,
+          320,
+          340
+        ],
+        "soft": 90
+      }
+    },
+    "hair_back": {
+      "region": {
+        "ramp": [
+          330,
+          900
+        ]
+      }
+    },
+    "hair_side": {
+      "region": {
+        "ramp": [
+          260,
+          900
+        ]
+      }
+    },
+    "hair_bangs": {
+      "region": {
+        "ramp": [
+          150,
+          320
+        ]
+      }
+    }
+  },
+  "body": {
+    "unit": 455
+  }
+}

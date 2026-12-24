@@ -1,0 +1,3 @@
+* text=auto
+# bash で動かす台本は、Windows でも改行を LF のままにする（CRLF だと bash が読めない）
+*.sh text eol=lf

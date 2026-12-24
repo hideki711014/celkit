@@ -1,0 +1,567 @@
+{
+ "title": "先生（解説動画の話し手の作例）",
+ "fps": 24,
+ "size": [
+  1920,
+  1080
+ ],
+ "fov": 30,
+ "focusDepth": 8,
+ "frameFit": "height",
+ "backdrop": "#0b0d16",
+ "subtitles": true,
+ "lipsync": {
+  "mode": "level",
+  "flap": 2,
+  "map": {
+   "I": "E",
+   "U": "E",
+   "O": "A",
+   "N": "X"
+  }
+ },
+ "cast": {
+  "teacher": {
+   "name": "先生",
+   "voice": "ja-jp-training-6",
+   "viewTop": 60,
+   "face": {
+    "eyes": {
+     "half": "h",
+     "down": "h",
+     "down_worried": "h",
+     "sad": "h",
+     "firm": "d",
+     "smile": "s",
+     "closed_smile": "m",
+     "closed": "c",
+     "wide": "w",
+     "glare": "g",
+     "up": "o",
+     "down_smile": "h"
+    },
+    "brow": {
+     "worried": "w",
+     "raised": "r",
+     "frown": "f",
+     "sad": "a"
+    },
+    "mouth": {
+     "smile": "S",
+     "smile_soft": "S",
+     "press": "P",
+     "tight": "P",
+     "open_small": "O",
+     "frown": "F",
+     "laugh": "A",
+     "laugh_small": "E"
+    },
+    "cheek": {
+     "blush": "b"
+    },
+    "gaze": {
+     "at": "c",
+     "away": "l",
+     "other": "r",
+     "away_small": "L",
+     "other_small": "R",
+     "down": "d",
+     "up": "u"
+    }
+   },
+   "tracks": {
+    "brow": {
+     "default": "n"
+    },
+    "cheek": {
+     "default": "n"
+    },
+    "gaze": {
+     "default": "c",
+     "between": {
+      "l": "L",
+      "r": "R",
+      "u": "U",
+      "d": "D"
+     }
+    }
+   },
+   "body": {
+    "unit": 455,
+    "facing": "front",
+    "yaw": {
+     "away": "left",
+     "stops": [
+      0,
+      14
+     ]
+    }
+   },
+   "mood": [
+    [
+     0,
+     "ふつう"
+    ],
+    [
+     0.8,
+     "考える"
+    ],
+    [
+     3.0,
+     "ためらい"
+    ],
+    [
+     5.6,
+     "照れ"
+    ],
+    [
+     8.4,
+     "悲しみ"
+    ],
+    [
+     10.0,
+     "ふつう"
+    ]
+   ],
+   "acts": [],
+   "eyes": [
+    [
+     0,
+     "o"
+    ]
+   ]
+  }
+ },
+ "lines": [],
+ "telops": [],
+ "layers": [
+  {
+   "id": "teacher_up",
+   "cel": "teacher_up",
+   "depth": 8,
+   "drawAt": 7.84,
+   "label": "先生の寄り",
+   "parts": [
+    {
+     "part": "teacher_back",
+     "atFrame": "anchor",
+     "mesh": [
+      16,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       1003,
+       424
+      ],
+      "follow": 1
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_headbody",
+     "atFrame": "anchor",
+     "mesh": [
+      48,
+      40
+     ],
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_brow",
+     "track": "teacher.brow",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_eyes",
+     "track": [
+      "teacher.eyes",
+      "teacher.gaze"
+     ],
+     "atFrame": "anchor",
+     "fallback": "o",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_mouth",
+     "track": "teacher.mouth",
+     "atFrame": "anchor",
+     "fallback": "X",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_cheek",
+     "track": "teacher.cheek",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_bangs",
+     "atFrame": "anchor",
+     "mesh": [
+      12,
+      10
+     ],
+     "bone": "hair_bangs",
+     "hang": {
+      "soft": 100,
+      "amount": 0.5,
+      "y": 121
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_sideL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       910,
+       173
+      ],
+      "follow": 0.75
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_sideR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       1092,
+       191
+      ],
+      "follow": 0.75
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "teacher_t2_back",
+     "atFrame": "anchor",
+     "mesh": [
+      16,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       942,
+       425
+      ],
+      "follow": 1
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_headbody",
+     "atFrame": "anchor",
+     "mesh": [
+      48,
+      40
+     ],
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_brow",
+     "track": "teacher.brow",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_eyes",
+     "track": [
+      "teacher.eyes",
+      "teacher.gaze"
+     ],
+     "atFrame": "anchor",
+     "fallback": "o",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_mouth",
+     "track": "teacher.mouth",
+     "atFrame": "anchor",
+     "fallback": "X",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_cheek",
+     "track": "teacher.cheek",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_bangs",
+     "atFrame": "anchor",
+     "mesh": [
+      12,
+      10
+     ],
+     "bone": "hair_bangs",
+     "hang": {
+      "soft": 100,
+      "amount": 0.5,
+      "y": 132
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_sideL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       936,
+       156
+      ],
+      "follow": 0.75
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "teacher_t2_sideR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "flex": [
+       1,
+       0.4
+      ],
+      "root": [
+       1069,
+       194
+      ],
+      "follow": 0.75
+     },
+     "poses": [
+      "turnL2"
+     ]
+    }
+   ],
+   "rig": {
+    "grid": [
+     48,
+     40
+    ],
+    "bones": [
+     {
+      "name": "breath",
+      "sheet": "teacher.breath",
+      "pivot": [
+       1003,
+       1035
+      ],
+      "region": {
+       "ramp": [
+        1035,
+        814
+       ]
+      }
+     },
+     {
+      "name": "mood_body",
+      "sheet": "teacher.body",
+      "pivot": [
+       1003,
+       1035
+      ],
+      "region": {
+       "ramp": [
+        1035,
+        784
+       ]
+      }
+     },
+     {
+      "name": "mood_head",
+      "sheet": "teacher.head",
+      "pivot": [
+       1003,
+       744
+      ],
+      "region": {
+       "ellipse": [
+        1003,
+        424,
+        320,
+        340
+       ],
+       "soft": 90
+      }
+     },
+     {
+      "name": "hair_back",
+      "mesh": false,
+      "sheet": "teacher.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 1.8,
+       "damp": 0.25,
+       "amount": 1.2
+      },
+      "region": {
+       "ramp": [
+        424,
+        994
+       ]
+      }
+     },
+     {
+      "name": "hair_side",
+      "mesh": false,
+      "sheet": "teacher.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 2.2,
+       "damp": 0.25,
+       "amount": 1.0
+      },
+      "region": {
+       "ramp": [
+        354,
+        994
+       ]
+      }
+     },
+     {
+      "name": "hair_bangs",
+      "mesh": false,
+      "sheet": "teacher.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 3.5,
+       "damp": 0.35,
+       "amount": 0.5
+      },
+      "region": {
+       "ramp": [
+        244,
+        414
+       ]
+      }
+     }
+    ]
+   },
+   "poses": {
+    "front": "teacher_up",
+    "turnL2": "teacher_turnL2"
+   },
+   "yawPoses": {
+    "sheet": "teacher.head",
+    "poses": [
+     [
+      0,
+      "front"
+     ],
+     [
+      -14,
+      "turnL2"
+     ]
+    ],
+    "step": 2
+   }
+  }
+ ],
+ "camera": [
+  {
+   "t": 0,
+   "zoom": 1.02
+  },
+  {
+   "t": "end",
+   "zoom": 1.05,
+   "ease": "linear"
+  }
+ ],
+ "look": {
+  "vignette": 0.16,
+  "grain": 0.03
+ },
+ "tail": 10.5
+}

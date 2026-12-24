@@ -1,0 +1,431 @@
+{
+ "note": "キャラの型。あかり（作者のキャラ）で通った作り方から、キャラに依らない所を取り出したもの。キャラごとに違う絵・言葉・座標は chara.json に書き、ここは全員で同じに使う。python -m celkit chara pack で、場面の art.json・scene.json の形にする",
+ "version": 1,
+ "frame": [1672, 941],
+ "frameNote": "前の紙の大きさ（撮る枠と同じ）。chara.json に paper がない箱（あかり）はこの紙。新しい箱は下の paper",
+ "paper": {
+  "size": [2006, 1129],
+  "view": [167, 94, 1672, 941],
+  "note": "動かすと、止まっているときに見えない所も見えるので、原画と同じに、紙を撮る枠より大きく描く（1.2 倍）。撮る枠（view）は今までの 1672×941 で、紙の真ん中。頭が下がる・体が上がる・髪が揺れるなどで紙のふちの近くが映っても、絵が切れない。座標（refHead・poses・rig）は紙の座標（撮る枠の値に 167・94 を足す）。場面の art.json の frame と view も同じにし、背景も紙の大きさで描く"
+ },
+ "refHead": {
+  "faceBox": [640, 280, 400, 400],
+  "note": "基準の頭（あかりの正面の顔の範囲）。新しいキャラの正面の絵は、頭の大きさと位置をこれにそろえてから部品に分ける（③）"
+ },
+ "poses": {
+  "front": {
+   "yaw": 0,
+   "tag": "",
+   "cel": "{who}_up",
+   "note": "正面。層の絵（cels の {who}_up）"
+  },
+  "turnL2": {
+   "yaw": -14,
+   "tag": "t2",
+   "cel": "{who}_turnL2",
+   "note": "顔を画面の左へ 14 度。照れて目をそらしたときに止まる向き。名前はあかりの向きの絵の 3 枚目から"
+  }
+ },
+ "cel": {
+  "key": "nb3",
+  "bleed": true,
+  "note": "正面の絵のセル。key nb3 は Nano Banana 3 の切り抜き（python -m celkit cutout）があれば使い、なければ緑を抜く"
+ },
+ "whole": {
+  "mask": "all_mask",
+  "plate": "empty",
+  "grow": 0,
+  "feather": 0.8,
+  "plateFeather": 1,
+  "note": "セルを丸ごと消して、部品だけで見せる（{who}_whole）。plate は透明な絵"
+ },
+ "parts": {
+  "note": "重なりの順（奥から）。髪と体の部品は隠れる所まで丸ごと描かせた絵（from）を使い、耳の前の髪と前髪は元の絵から型（mask）で切り抜く。顔の部品は headbody と sideL の間に入る",
+  "order": ["back", "outerL", "outerR", "headbody", "@faces", "sideL", "sideR", "bangs"],
+  "list": {
+   "back": {
+    "from": true,
+    "cut": {
+     "grow": 0,
+     "feather": 0.6,
+     "fill": false
+    },
+    "mesh": [16, 32],
+    "bone": "hair_back",
+    "hang": {
+     "flex": [1, 0.4]
+    },
+    "say": "首のうしろの髪"
+   },
+   "outerL": {
+    "from": true,
+    "cut": {
+     "grow": 0,
+     "feather": 0.6,
+     "fill": false
+    },
+    "mesh": [4, 32],
+    "bone": "hair_back",
+    "hang": {
+     "flex": [1, 0.4]
+    },
+    "say": "絵の左の房"
+   },
+   "outerR": {
+    "from": true,
+    "cut": {
+     "grow": 0,
+     "feather": 0.6,
+     "fill": false
+    },
+    "mesh": [4, 32],
+    "bone": "hair_back",
+    "hang": {
+     "flex": [1, 0.4]
+    },
+    "say": "絵の右の房"
+   },
+   "headbody": {
+    "from": true,
+    "cut": {
+     "grow": 0,
+     "feather": 0.6,
+     "fill": false
+    },
+    "mesh": [48, 40],
+    "say": "体と頭（房・耳の前の髪・前髪・首のうしろの髪をなくし、隠れていた耳・ほお・額・眉・首・えり・肩を描き足した絵）"
+   },
+   "sideL": {
+    "from": false,
+    "patchIf": "hair_nobrow_patch",
+    "shade": {"skin": ["back", "headbody"], "under": [], "zone": "brow"},
+    "cut": {
+     "grow": 1,
+     "feather": 1.0,
+     "fill": false,
+     "clear": ["eyes"],
+     "clearFill": {"under": "headbody", "keep": ["o"]}
+    },
+    "mesh": [4, 28],
+    "bone": "hair_side",
+    "hang": {
+     "flex": [1, 0.4]
+    },
+    "say": "絵の左の、耳の前の髪"
+   },
+   "sideR": {
+    "from": false,
+    "patchIf": "hair_nobrow_patch",
+    "shade": {"skin": ["back", "headbody"], "under": ["sideL"], "zone": "brow"},
+    "cut": {
+     "grow": 1,
+     "feather": 1.0,
+     "fill": false,
+     "clear": ["eyes"],
+     "clearFill": {"under": "headbody", "keep": ["o"]}
+    },
+    "mesh": [4, 28],
+    "bone": "hair_side",
+    "hang": {
+     "flex": [1, 0.4]
+    },
+    "say": "絵の右の、耳の前の髪"
+   },
+   "bangs": {
+    "from": false,
+    "patchIf": "hair_nobrow_patch",
+    "shade": {"skin": ["back", "headbody"], "under": ["sideL", "sideR"], "zone": "brow"},
+    "cut": {
+     "grow": 1,
+     "feather": 1.0,
+     "fill": false
+    },
+    "mesh": [12, 10],
+    "bone": "hair_bangs",
+    "hang": {
+     "soft": 100,
+     "amount": 0.5
+    },
+    "say": "前髪"
+   }
+  },
+  "files": "parts/<ポーズ>/<部品>.png（丸ごとの絵）と <部品>_mask.png（型）。all_mask.png・empty.png も同じ所",
+  "patchIfNote": "patchIf: 元の絵から切る部品でも、parts/<ポーズ>/<その名前>.png（元の絵の上に描かれた線を Flow に消させた所だけの、元の絵と同じ大きさの透明つきの絵）があれば、切る前にセルの絵へ重ねる。先生は眉が前髪と耳の前の髪の上に透けて描かれていて、眉を差し替えても髪の上の元の眉の線が残った。消させた絵そのものから切ると（from）、緑を抜く前の色になり、髪のふちに緑が出た",
+  "shadeNote": "shade: chara.json に hairShade（髪が額に落とす影の色 [r, g, b]）があれば、元の絵から型で切った髪の部品の、眉の箱のまわりで、型の外の肌から黒い線を越えずにつながる明るい所（房のすきまの肌と、房のきわの影）を、すき通る影にする（art.shade_gaps）。型は房のきわの影と房のすきまの肌まで含むので、眉をその下に置くと、眉がそこだけ見えなかった。眉を髪の上に重ねる案は不可（前髪が上、眉はその下。うまくいかないときは前髪のくりぬき方を直す）。下が肌なら元の絵と同じ色になる。under は先に切った、下に重なる髪の部品。変えるのは、どれかの眉の差し替えで眉がある所から nearGrow px（既定 10）までだけ（顔のふちなど眉から遠いすきまは、髪がゆれると下の髪の線が透けて赤い線に見えたので、元の塗りのまま）",
+  "clearNote": "耳の前の髪の所を、目の部品の絵から消す（髪が動いても、こめかみに元の髪のふちが残らないように）。眉は前髪のない額から作るので消さない（消すと眉が欠けた）。clearFill: 消した所は透明になり、下の体と頭の部品（headbody）が見える。そこには開いた目が髪の下まで描いてあるので、閉じた目などの差し替えでは、髪が動くと目じりのはねやまつ毛の先が肌の上に浮いた。o（開いた目）で始まらない差し替えでは、その線を肌の色で埋める",
+  "bangsRangeNote": "前髪の部品の範囲（型）は、額にかかる房のまとまりだけにする（あかりの bangs_mask と同じ考え方）。耳のまわり・耳の後ろ・頭の輪郭・横の髪は前髪に入れない（そこは体と頭・後ろ髪の髪が見える）。決め方: 元の絵と、前髪のない重ね（後ろ髪・体と頭・耳の前の髪）で違う所（前髪がないと絵が変わる所）をかならず入れ、ふちは元の絵の房の黒い線をたどり、頭の輪郭からは離す。範囲を小さくするために前髪の絵を描き直さない（髪型が変わる）。こめかみの生え際は、0 度で見せなくてよい。傾けて前髪がずれたときに、下の体と頭に見えればよい"
+ },
+ "faces": {
+  "note": "顔の部品。キーの意味は全員で同じ（null の所は元の絵のまま）。絵は faces/<ポーズ>/<部品>_<キー>.png か .jpg に置く（描けていないキーは飛ばす）",
+  "order": ["brow", "eyes", "mouth", "cheek"],
+  "list": {
+   "brow": {
+    "base": "brow_base",
+    "mask": "diff",
+    "keepThin": 8,
+    "keepThinNote": "細かいゆらぎを落とす処理で一緒に落ちた細い線（ななめ 1〜2 px の眉じりの先など）を、残った所から 8 px 以内なら戻す。落ちると部品のふちが手前で終わり、下の頭の部品の基準の眉じりの先が半分すけて灰色の点に見えた（先生の 14 度の w・a）",
+    "rest": "n",
+    "keys": ["n", "r", "w", "f", "a"],
+    "track": "brow",
+    "say": {
+     "n": "ふつう",
+     "r": "上がった（びっくり）",
+     "w": "困った",
+     "f": "しかめた",
+     "a": "悲しい"
+    },
+    "baseNote": "眉は、体と頭の絵（前髪のない額）から作った brow_base を元にする"
+   },
+   "eyes": {
+    "base": "pose",
+    "mask": "diff",
+    "rest": "o",
+    "keys": ["o", "h", "c", "l", "d", "s", "m", "w", "g", "u"],
+    "track": ["eyes", "gaze"],
+    "say": {
+     "o": "ふつう",
+     "h": "半目",
+     "c": "閉じた目",
+     "l": "下を見る",
+     "d": "決めた目",
+     "s": "笑い目",
+     "m": "閉じた笑い目",
+     "w": "見開いた目",
+     "g": "むっとした目",
+     "u": "上を見る"
+    },
+    "gaze": {
+     "move": {
+      "l": [-14, 0],
+      "r": [14, 0],
+      "u": [0, -6],
+      "d": [0, 6],
+      "L": [-7, 0],
+      "R": [7, 0],
+      "U": [0, -3],
+      "D": [0, 3]
+     },
+     "whites": ["o", "h", "w"],
+     "iris": ["o", "h"],
+     "note": "黒目を動かす目。白目だけの絵（white_<キー>）と、隠れていた所まで描いた黒目（iris_<キー>）。見開いた目は黒目がみな見えているので黒目の絵は要らない"
+    }
+   },
+   "mouth": {
+    "base": "pose",
+    "mask": "diff",
+    "rest": "X",
+    "keys": ["X", "A", "E", "I", "U", "O", "S", "P", "F"],
+    "track": "mouth",
+    "say": {
+     "X": "閉じた口",
+     "A": "あ",
+     "E": "え（あ を半分）",
+     "I": "い",
+     "U": "う",
+     "O": "お（小さく丸く）",
+     "S": "閉じた笑い口",
+     "P": "結んだ口",
+     "F": "への字"
+    }
+   },
+   "cheek": {
+    "base": "pose",
+    "blend": "multiply",
+    "strength": 1.0,
+    "skipDark": 0.85,
+    "rest": "n",
+    "keys": ["n", "b"],
+    "track": "cheek",
+    "say": {
+     "n": "なし",
+     "b": "赤らんだ頬"
+    }
+   }
+  }
+ },
+ "rig": {
+  "grid": [48, 40],
+  "note": "体と頭と髪の揺れ。中心と範囲（pivot・region の数）はキャラの座標なので chara.json の rig に書く",
+  "bones": [
+   {
+    "name": "breath",
+    "sheet": "{who}.breath"
+   },
+   {
+    "name": "mood_body",
+    "sheet": "{who}.body"
+   },
+   {
+    "name": "mood_head",
+    "sheet": "{who}.head"
+   },
+   {
+    "name": "hair_back",
+    "mesh": false,
+    "sheet": "{who}.hair",
+    "spring": {
+     "bone": ["mood_head", "mood_body"],
+     "freq": 1.8,
+     "damp": 0.25,
+     "amount": 1.2
+    }
+   },
+   {
+    "name": "hair_side",
+    "mesh": false,
+    "sheet": "{who}.hair",
+    "spring": {
+     "bone": ["mood_head", "mood_body"],
+     "freq": 2.2,
+     "damp": 0.25,
+     "amount": 1.0
+    }
+   },
+   {
+    "name": "hair_bangs",
+    "mesh": false,
+    "sheet": "{who}.hair",
+    "spring": {
+     "bone": ["mood_head", "mood_body"],
+     "freq": 3.5,
+     "damp": 0.35,
+     "amount": 0.5
+    }
+   }
+  ]
+ },
+ "yawPoses": {
+  "step": 2,
+  "sheet": "{who}.head"
+ },
+ "cast": {
+  "face": {
+   "eyes": {
+    "half": "h",
+    "down": "h",
+    "down_worried": "h",
+    "sad": "h",
+    "firm": "d",
+    "smile": "s",
+    "closed_smile": "m",
+    "closed": "c",
+    "wide": "w",
+    "glare": "g",
+    "up": "o",
+    "down_smile": "h"
+   },
+   "brow": {
+    "worried": "w",
+    "raised": "r",
+    "frown": "f",
+    "sad": "a"
+   },
+   "mouth": {
+    "smile": "S",
+    "smile_soft": "S",
+    "press": "P",
+    "tight": "P",
+    "open_small": "O",
+    "frown": "F",
+    "laugh": "A",
+    "laugh_small": "E"
+   },
+   "cheek": {
+    "blush": "b"
+   },
+   "gaze": {
+    "at": "c",
+    "away": "l",
+    "other": "r",
+    "away_small": "L",
+    "other_small": "R",
+    "down": "d",
+    "up": "u"
+   }
+  },
+  "tracks": {
+   "brow": {
+    "default": "n"
+   },
+   "cheek": {
+    "default": "n"
+   },
+   "gaze": {
+    "default": "c",
+    "between": {
+     "l": "L",
+     "r": "R",
+     "u": "U",
+     "d": "D"
+    }
+   }
+  },
+  "body": {
+   "facing": "front",
+   "yaw": {
+    "away": "left",
+    "stops": [0, 14]
+   }
+  },
+  "note": "気持ちの辞書（celkit/moods.json）の言葉を、部品のキーに置きかえる表。全員で同じ"
+ },
+ "steps": [
+  {
+   "id": "setup",
+   "say": "① 設定",
+   "tool": null,
+   "stop": false,
+   "do": "chara.json を埋める（名前・声・性格・英語の言葉）"
+  },
+  {
+   "id": "sheet",
+   "say": "② 設定画",
+   "tool": "gpt-image（最初の 1 枚だけ）",
+   "stop": true,
+   "do": "正面・緑の背景で 3 案。権利: 実在の人・ほかの作品のキャラ・絵描きの名前を頼む文に入れない。似ていないかを見る"
+  },
+  {
+   "id": "front",
+   "say": "③ 正面の基準",
+   "tool": "Nano Banana 3",
+   "stop": true,
+   "do": "選んだ案を清書し、頭を refHead にコードでそろえる → art/front.png。紙を広げる: 撮る枠（1672×941）で清書してから、まわり（頭の上・体の下・左右）を灰色の帯にして描き足させ、紙（paper 2006×1129）にする（真ん中は清書のまま）"
+  },
+  {
+   "id": "parts",
+   "say": "④ 部品に分ける",
+   "tool": "Nano Banana 3",
+   "stop": true,
+   "do": "房のあるキャラは prompts.json の parts.split → 必要なら parts.outer_fix → parts.side_bangs。房のない短い髪は parts.split_short（4 枚とも元の絵から）。隠れる所まで丸ごと。前髪と耳の前の髪の型の毛先は、描かせた形でなく、元の絵と体と頭の絵の差でとる（男の子で、描かせた前髪の毛先が元とずれた）。部品は紙の絵（まわりを描き足したもの）から描かせる。紙のふちで切れる部品を作らない"
+  },
+  {
+   "id": "faces",
+   "say": "⑤ 顔の部品",
+   "tool": "Nano Banana 3",
+   "stop": true,
+   "do": "prompts.json の brows・faces・gaze_h・gaze_w・mouth_guide。口の大きさは言葉でなく下絵の px で決める"
+  },
+  {
+   "id": "turn",
+   "say": "⑥ 14 度の顔",
+   "tool": "Nano Banana 3（4K は API）",
+   "stop": true,
+   "do": "向きの下絵（Mixamo の点を回す）→ 清書 → ④⑤ と同じ部品を turnL2 で"
+  },
+  {
+   "id": "pack",
+   "say": "⑦ まとめ",
+   "tool": "コード",
+   "stop": false,
+   "do": "python -m celkit chara pack"
+  },
+  {
+   "id": "try",
+   "say": "⑧ 試し",
+   "tool": "celkit live --fake → 本物",
+   "stop": true,
+   "do": "決まった台本で live を動かして録画し、見る"
+  }
+ ],
+ "notYet": "まだ道具になっていないもの（手で作るか、台本を自分で書く）: 描いた緑の絵から部品の型（_mask）を作る段、口の下絵（大きさを px で決めた口）、顔の差し替えを 1 枚ずつ描かせてそろえる段、向きの下絵、紙を広げる段（撮る枠の大きさの絵を紙の真ん中に置き、まわりを描き足させ、真ん中は元の絵のまま重ねる。背景も同じ）"
+}

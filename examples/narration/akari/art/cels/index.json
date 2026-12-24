@@ -1,0 +1,467 @@
+{
+ "frame": [
+  1672,
+  941
+ ],
+ "cels": {
+  "akari_up": {
+   "file": "cels/akari_up.png",
+   "box": [
+    390,
+    0,
+    888,
+    941
+   ]
+  },
+  "akari_turnL": {
+   "file": "cels/akari_turnL.png",
+   "box": [
+    0,
+    0,
+    1672,
+    941
+   ],
+   "face": null
+  },
+  "akari_turnL1": {
+   "file": "cels/akari_turnL1_crown.png",
+   "box": [
+    390,
+    -60,
+    889,
+    1001
+   ],
+   "face": null
+  },
+  "akari_turnL2": {
+   "file": "cels/akari_turnL2.png",
+   "box": [
+    387,
+    0,
+    891,
+    941
+   ],
+   "face": [
+    0,
+    0
+   ]
+  },
+  "akari_turnL3": {
+   "file": "cels/akari_turnL3.png",
+   "box": [
+    404,
+    0,
+    873,
+    941
+   ],
+   "face": null
+  },
+  "akari_turnL4": {
+   "file": "cels/akari_turnL4.png",
+   "box": [
+    400,
+    0,
+    872,
+    941
+   ],
+   "face": null
+  }
+ },
+ "parts": {
+  "akari_back": {
+   "files": {
+    "_": "cels/akari_back_crown.png"
+   },
+   "size": [
+    552,
+    857
+   ],
+   "anchor": [
+    828.0,
+    368.5
+   ]
+  },
+  "akari_outerL": {
+   "files": {
+    "_": "cels/akari_outerL.png"
+   },
+   "size": [
+    247,
+    869
+   ],
+   "anchor": [
+    635.5,
+    463.5
+   ]
+  },
+  "akari_outerR": {
+   "files": {
+    "_": "cels/akari_outerR.png"
+   },
+   "size": [
+    241,
+    866
+   ],
+   "anchor": [
+    1033.5,
+    471.0
+   ]
+  },
+  "akari_headbody": {
+   "files": {
+    "_": "cels/akari_headbody_crown.png"
+   },
+   "size": [
+    884,
+    1001
+   ],
+   "anchor": [
+    834.0,
+    440.5
+   ]
+  },
+  "akari_sideL": {
+   "files": {
+    "_": "cels/akari_sideL.png"
+   },
+   "size": [
+    108,
+    676
+   ],
+   "anchor": [
+    670.0,
+    567.0
+   ]
+  },
+  "akari_sideR": {
+   "files": {
+    "_": "cels/akari_sideR.png"
+   },
+   "size": [
+    108,
+    654
+   ],
+   "anchor": [
+    993.0,
+    578.0
+   ]
+  },
+  "akari_bangs": {
+   "files": {
+    "_": "cels/akari_bangs.png"
+   },
+   "size": [
+    362,
+    258
+   ],
+   "anchor": [
+    832.0,
+    205.0
+   ]
+  },
+  "akari_t2_back": {
+   "files": {
+    "_": "cels/akari_t2_back_crown.png"
+   },
+   "size": [
+    571,
+    836
+   ],
+   "anchor": [
+    820.5,
+    358.0
+   ]
+  },
+  "akari_t2_outerL": {
+   "files": {
+    "_": "cels/akari_t2_outerL.png"
+   },
+   "size": [
+    312,
+    901
+   ],
+   "anchor": [
+    669.0,
+    451.5
+   ]
+  },
+  "akari_t2_outerR": {
+   "files": {
+    "_": "cels/akari_t2_outerR.png"
+   },
+   "size": [
+    263,
+    885
+   ],
+   "anchor": [
+    1023.5,
+    459.5
+   ]
+  },
+  "akari_t2_headbody": {
+   "files": {
+    "_": "cels/akari_t2_headbody_crown.png"
+   },
+   "size": [
+    886,
+    1001
+   ],
+   "anchor": [
+    832.0,
+    440.5
+   ]
+  },
+  "akari_t2_sideL": {
+   "files": {
+    "_": "cels/akari_t2_sideL.png"
+   },
+   "size": [
+    131,
+    631
+   ],
+   "anchor": [
+    651.5,
+    588.5
+   ]
+  },
+  "akari_t2_sideR": {
+   "files": {
+    "_": "cels/akari_t2_sideR.png"
+   },
+   "size": [
+    102,
+    649
+   ],
+   "anchor": [
+    989.0,
+    579.5
+   ]
+  },
+  "akari_t2_bangs": {
+   "files": {
+    "_": "cels/akari_t2_bangs.png"
+   },
+   "size": [
+    500,
+    473
+   ],
+   "anchor": [
+    804.0,
+    253.5
+   ]
+  },
+  "akari_brow": {
+   "files": {
+    "n": "cels/akari_brow_n.png",
+    "r": "cels/akari_brow_r.png",
+    "w": "cels/akari_brow_w.png",
+    "f": "cels/akari_brow_f.png",
+    "a": "cels/akari_brow_a.png"
+   },
+   "size": [
+    375,
+    78
+   ],
+   "anchor": [
+    837.5,
+    297.0
+   ]
+  },
+  "akari_eyes": {
+   "files": {
+    "o": "cels/akari_eyes_o.png",
+    "h": "cels/akari_eyes_h.png",
+    "c": "cels/akari_eyes_c.png",
+    "l": "cels/akari_eyes_l.png",
+    "d": "cels/akari_eyes_d.png",
+    "s": "cels/akari_eyes_s.png",
+    "m": "cels/akari_eyes_m.png",
+    "w": "cels/akari_eyes_w.png",
+    "g": "cels/akari_eyes_g.png",
+    "u": "cels/akari_eyes_u.png",
+    "ol": "cels/akari_eyes_ol.png",
+    "or": "cels/akari_eyes_or.png",
+    "ou": "cels/akari_eyes_ou.png",
+    "od": "cels/akari_eyes_od.png",
+    "oL": "cels/akari_eyes_o-L.png",
+    "oR": "cels/akari_eyes_o-R.png",
+    "oU": "cels/akari_eyes_o-U.png",
+    "oD": "cels/akari_eyes_o-D.png",
+    "hl": "cels/akari_eyes_hl.png",
+    "hr": "cels/akari_eyes_hr.png",
+    "hu": "cels/akari_eyes_hu.png",
+    "hd": "cels/akari_eyes_hd.png",
+    "hL": "cels/akari_eyes_h-L.png",
+    "hR": "cels/akari_eyes_h-R.png",
+    "hU": "cels/akari_eyes_h-U.png",
+    "hD": "cels/akari_eyes_h-D.png",
+    "wl": "cels/akari_eyes_wl.png",
+    "wr": "cels/akari_eyes_wr.png",
+    "wu": "cels/akari_eyes_wu.png",
+    "wd": "cels/akari_eyes_wd.png",
+    "wL": "cels/akari_eyes_w-L.png",
+    "wR": "cels/akari_eyes_w-R.png",
+    "wU": "cels/akari_eyes_w-U.png",
+    "wD": "cels/akari_eyes_w-D.png"
+   },
+   "size": [
+    375,
+    135
+   ],
+   "anchor": [
+    837.5,
+    385.5
+   ]
+  },
+  "akari_mouth": {
+   "files": {
+    "X": "cels/akari_mouth_X.png",
+    "I": "cels/akari_mouth_I.png",
+    "U": "cels/akari_mouth_U.png",
+    "A": "cels/akari_mouth_A.png",
+    "E": "cels/akari_mouth_E.png",
+    "S": "cels/akari_mouth_S.png",
+    "P": "cels/akari_mouth_P.png",
+    "O": "cels/akari_mouth_O.png",
+    "F": "cels/akari_mouth_F.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    837.5,
+    562.0
+   ]
+  },
+  "akari_cheek": {
+   "files": {
+    "n": "cels/akari_cheek_n.png",
+    "b": "cels/akari_cheek_b.png"
+   },
+   "size": [
+    350,
+    87
+   ],
+   "anchor": [
+    840.0,
+    491.5
+   ],
+   "blend": "multiply"
+  },
+  "akari_t2_brow": {
+   "files": {
+    "n": "cels/akari_t2_brow_n.png",
+    "w": "cels/akari_t2_brow_w.png",
+    "a": "cels/akari_t2_brow_a.png",
+    "r": "cels/akari_t2_brow_r.png",
+    "f": "cels/akari_t2_brow_f.png"
+   },
+   "size": [
+    350,
+    80
+   ],
+   "anchor": [
+    785.0,
+    302.0
+   ]
+  },
+  "akari_t2_eyes": {
+   "files": {
+    "o": "cels/akari_t2_eyes_o.png",
+    "h": "cels/akari_t2_eyes_h.png",
+    "c": "cels/akari_t2_eyes_c.png",
+    "s": "cels/akari_t2_eyes_s.png",
+    "m": "cels/akari_t2_eyes_m.png",
+    "w": "cels/akari_t2_eyes_w.png",
+    "ol": "cels/akari_t2_eyes_ol.png",
+    "or": "cels/akari_t2_eyes_or.png",
+    "ou": "cels/akari_t2_eyes_ou.png",
+    "od": "cels/akari_t2_eyes_od.png",
+    "oL": "cels/akari_t2_eyes_o-L.png",
+    "oR": "cels/akari_t2_eyes_o-R.png",
+    "oU": "cels/akari_t2_eyes_o-U.png",
+    "oD": "cels/akari_t2_eyes_o-D.png",
+    "hl": "cels/akari_t2_eyes_hl.png",
+    "hr": "cels/akari_t2_eyes_hr.png",
+    "hu": "cels/akari_t2_eyes_hu.png",
+    "hd": "cels/akari_t2_eyes_hd.png",
+    "hL": "cels/akari_t2_eyes_h-L.png",
+    "hR": "cels/akari_t2_eyes_h-R.png",
+    "hU": "cels/akari_t2_eyes_h-U.png",
+    "hD": "cels/akari_t2_eyes_h-D.png",
+    "wl": "cels/akari_t2_eyes_wl.png",
+    "wr": "cels/akari_t2_eyes_wr.png",
+    "wu": "cels/akari_t2_eyes_wu.png",
+    "wd": "cels/akari_t2_eyes_wd.png",
+    "wL": "cels/akari_t2_eyes_w-L.png",
+    "wR": "cels/akari_t2_eyes_w-R.png",
+    "wU": "cels/akari_t2_eyes_w-U.png",
+    "wD": "cels/akari_t2_eyes_w-D.png"
+   },
+   "size": [
+    385,
+    140
+   ],
+   "anchor": [
+    797.5,
+    388.0
+   ]
+  },
+  "akari_t2_mouth": {
+   "files": {
+    "X": "cels/akari_t2_mouth_X.png",
+    "P": "cels/akari_t2_mouth_P.png",
+    "S": "cels/akari_t2_mouth_S.png",
+    "F": "cels/akari_t2_mouth_F.png",
+    "A": "cels/akari_t2_mouth_A.png",
+    "E": "cels/akari_t2_mouth_E.png",
+    "I": "cels/akari_t2_mouth_I.png",
+    "U": "cels/akari_t2_mouth_U.png",
+    "O": "cels/akari_t2_mouth_O.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    787.5,
+    550.0
+   ]
+  },
+  "akari_t2_cheek": {
+   "files": {
+    "n": "cels/akari_t2_cheek_n.png",
+    "b": "cels/akari_t2_cheek_b.png"
+   },
+   "size": [
+    330,
+    85
+   ],
+   "anchor": [
+    795.0,
+    477.5
+   ],
+   "blend": "multiply"
+  }
+ },
+ "poseSets": {
+  "akari": {
+   "poses": {
+    "front": "akari_front",
+    "turnL": "akari_turnL",
+    "turnL1": "akari_turnL1",
+    "turnL2": "akari_turnL2",
+    "turnL3": "akari_turnL3",
+    "turnL4": "akari_turnL4"
+   },
+   "between": {}
+  }
+ },
+ "view": [
+  0,
+  -60,
+  1672,
+  1001
+ ]
+}

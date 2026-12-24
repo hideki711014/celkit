@@ -1,0 +1,291 @@
+{
+  "_about": [
+    "気持ちの辞書（celkit/moods.json）。気持ち 1 つの言葉から、顔の差し替え・入り方・体・声の口調・原画の指示を決める。",
+    "場面の scene.json の \"moods\" で、気持ちごとに上書き・追加できる（face・enter・body は中の名前ごとに上書き）。",
+    "axes:   高ぶり arousal・張り power・相手へ向く toward（-1〜1）。体の値（body）を書かないとき、ここから決める。",
+    "face:   部分（eyes・mouth・cheek など）ごとの、絵の組の名前の候補。前から順に、その人の絵にある組を使う（cast.<人>.face で、組の名前 → 絵の文字）。",
+    "enter:  気持ちのキーから、その部分が変わるまでの秒（入り方の順番）。書かない部分は _default。",
+    "switch: 目の組の替え方。blink（まばたきの閉じたコマで替える。既定）か pop（すぐ替える。驚き）。",
+    "blink:  normal（自動のまばたき）か none（この気持ちのあいだ止める）。",
+    "lead:   台詞に気持ちを付けたとき（lines[].mood）、台詞の何秒前から顔を変えるか。",
+    "body:   nod（うつむき 0〜1、マイナスであごを上げる）・sink（体がしぼむ 0〜1、マイナスで胸を張る）・tilt（首をかしげる、度）・time（移るのにかける秒）。",
+    "        yaw（顔の向き、度。相手・カメラからそらす側がプラス。enter の yaw 秒（書かなければ body の秒）から動かす）。cast.<人>.body.yaw（away: そらす側の画面の向き、gaze: 横の黒目の文字の角度）を書いた人だけ書き出す（tracks.<人>.bones.head.yaw）。gaze を書くと、顔が向いたぶん黒目を戻す。向いた顔は描いた絵（セル）で差し替える（メッシュで回す形は、鼻の高さや横顔の見えだしに違和感があってやめた）。撮影台はまだ読まない。",
+    "breath: speed（呼吸の速さ。その人のふだんの何倍。書かなければ高ぶりから 1 + 0.3 × arousal）・depth（深さ。何倍。書かなければ 1）。その人のふだんの呼吸は cast.<人>.body.breath（amp・period・shape）。",
+    "beat:   気持ちが変わったときに一度だけ出る体の型の名前（_beats）。enter の beat 秒（書かなければ body の秒）に始まる。",
+    "_beats: 体の型。chest（大きな息。肩から上がまとめて上がる。1 でふだんの呼吸の振れの 1.5 倍）・sink・nod・tilt（姿勢と同じ値）・turn（首を左右へ振る。1 で頭が右へ unit の 3%、正面の顔は 2 度回す）のキー [[秒, 値, ease], ...]。0 で始まり 0 で終わり、姿勢の上に足す。face を書くと、その型のあいだだけ顔も替える（動き）。",
+    "acts:   気持ちと別に、好きな時に入れる動き（cast.<人>.acts = [[時刻, 動き, 強さ], ...]、lines[].act で台詞の始まり）。動きは _beats の型（笑う・くすっと笑う・うなずく・首をかしげる・びくっとする・はっとする・首を横に振る・てへっと照れ笑い・うつむく など）。",
+    "演技と呼吸: 体の型・動き・姿勢が移るあいだ・話しているあいだは、ふだんの呼吸を止める（cast.<人>.body.breath の hold で大きさ、during で何を演技に数えるか）。",
+    "voice:  声の口調（Gemini。日本語）。台詞に気持ちを付けて、台詞に style がないとき、人の style に足す。",
+    "say:    原画を描かせるときの、表情の英語の文（celkit draw の say に使う）。",
+    "src:    もとにした研究やツール。「案」は研究に元のない、目で見て直す前の値。",
+    "gaze:   face の中の黒目の向き。組の名前は at（相手を見る）・away（横へそらす）・other（反対の横）・away_small・other_small（少しだけ）・down・up・down_away・up_away。cast.<人>.face.gaze で組の名前 → 黒目の文字（{\"at\": \"c\", \"away\": \"l\", \"down\": \"d\"}）。黒目のタイムシート（cast.<人>.tracks.gaze）が真ん中の所だけ替える。",
+    "        [[秒, 候補], ...] と書くと、気持ちのキーからの秒ごとに替える（そらして、ちらっと見て、またそらす）。気持ちに入って黒目の向きが替わる時は、目が開いていれば、その直前にまばたきを入れる（アニメで多い入れ方。目の組が替わるときと同じ）。"
+  ],
+  "_default": {
+    "enter": { "eyes": 0.0, "gaze": 0.0, "brow": 0.04, "mouth": 0.12, "body": 0.08, "cheek": 0.5, "_other": 0.2 },
+    "switch": "blink",
+    "blink": "normal",
+    "lead": 0.3
+  },
+  "_beats": {
+    "_about": "体の型（案。目で見て直す）。秒は型の始まりから。Forge の体の型（1.5 秒ほど出て戻る）にならい、長さは 1〜3 秒にした。",
+    "伸び上がる": {
+      "sink":  [[0, 0], [0.12, -0.8, "out"], [0.45, -0.8], [1.5, 0, "inOut"]],
+      "nod":   [[0, 0], [0.12, -0.4, "out"], [0.45, -0.4], [1.5, 0, "inOut"]],
+      "chest": [[0, 0], [0.15, 2.0, "out"], [0.9, 1.6], [1.6, 0, "inOut"]],
+      "hair": [[0.1, {"y": -0.02}]],
+      "src": "Forge の驚きの体の型（伸び上がって 1.5 秒で戻る）、息をのむ"
+    },
+    "ため息": {
+      "chest": [[0, 0], [0.8, 2.5, "inOut"], [1.0, 2.5], [2.4, -1.5, "out"], [3.2, 0, "inOut"]],
+      "sink":  [[0, 0], [0.8, -0.4, "inOut"], [1.0, -0.4], [2.4, 0.6, "out"], [3.2, 0, "inOut"]],
+      "nod":   [[0, 0], [1.0, 0, "inOut"], [2.4, 0.4, "out"], [3.2, 0, "inOut"]],
+      "src": "Cordaro 2014（ほっとすると、吸ってから強く吐く）、Forge の「ため息」"
+    },
+    "息を吸う": {
+      "chest": [[0, 0], [0.35, 2.0, "inOut"], [0.6, 2.0], [1.6, 0, "inOut"]],
+      "sink":  [[0, 0], [0.35, -0.4, "inOut"], [0.6, -0.4], [1.6, 0, "inOut"]],
+      "src": "案（心を決める前に、ひと息吸って背すじが伸びる）"
+    },
+    "肩をすくめる": {
+      "sink":  [[0, 0], [0.3, -0.5, "out"], [1.0, -0.5], [1.9, 0, "inOut"]],
+      "nod":   [[0, 0], [0.3, 0.25, "out"], [1.0, 0.25], [1.9, 0, "inOut"]],
+      "src": "案（照れて肩が上がり、首が縮む）"
+    },
+    "はずむ": {
+      "sink":  [[0, 0], [0.15, -0.4, "out"], [0.35, 0.15, "inOut"], [0.55, -0.25, "inOut"], [0.75, 0.05, "inOut"], [0.95, 0, "inOut"]],
+      "nod":   [[0, 0], [0.15, -0.15, "out"], [0.35, 0.05, "inOut"], [0.55, -0.1, "inOut"], [0.95, 0, "inOut"]],
+      "src": "Wallbott 1998・Dael 2012（喜びはまっすぐ、上下に弾む）。形は案"
+    },
+    "息を吐く": {
+      "chest": [[0, 0], [0.5, 0.8, "inOut"], [2.0, -1.5, "out"], [2.8, 0, "inOut"]],
+      "sink":  [[0, 0], [2.0, 0.5, "inOut"], [2.8, 0, "inOut"]],
+      "src": "案（悲しみで、長く吐いて肩が落ちる）"
+    },
+    "鼻で息": {
+      "chest": [[0, 0], [0.25, 1.2, "inOut"], [0.4, -0.8, "out"], [1.0, 0, "inOut"]],
+      "nod":   [[0, 0], [0.25, -0.2, "inOut"], [0.45, 0.15, "out"], [1.0, 0, "inOut"]],
+      "src": "案（むっとして、鼻から短く強く吐く）"
+    },
+    "_about_acts": "ここから下は、気持ちと別に好きな時に入れる動き（cast.<人>.acts、lines[].act）。face は、そのあいだだけ替える顔 [[秒, 候補], ...]（null で気持ちの顔に戻す）。hair は、髪のばねをはじく時と向き [[秒, {y, x, rot}], ...]（y・x は unit の何倍で下・右がプラス、rot は度。気持ちの体の型にも書ける）。voice は、声のある台詞に付けたとき、ch の列を声の山ごとのはずみ（peak: 山での値、back: 山のあいだの戻り、fall: 戻る秒、settle: 最後に 0 へ戻る秒、hair: 山ごとに髪をはじく強さ）に作り直し、ほかの列と顔は最後の山まで伸び縮みさせる。",
+    "笑う": {
+      "sink":  [[0, 0], [0.08, -0.5, "out"], [0.2, 0.05, "inOut"], [0.33, -0.45, "out"], [0.45, 0.05, "inOut"], [0.58, -0.35, "out"],
+                [0.7, 0.04, "inOut"], [0.83, -0.25, "out"], [0.95, 0.02, "inOut"], [1.08, -0.12, "out"], [1.7, 0, "inOut"]],
+      "nod":   [[0, 0], [0.12, -0.25, "out"], [1.1, -0.2, "inOut"], [1.7, 0, "inOut"]],
+      "tilt":  [[0, 0], [0.15, 2.5, "out"], [1.2, 2.0, "inOut"], [1.7, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0, ["closed_smile", "smile"]], [1.35, null]],
+        "mouth": [[0, ["laugh", "open_small"]], [0.17, ["laugh_small", "smile"]], [0.25, ["laugh", "open_small"]], [0.42, ["laugh_small", "smile"]],
+                  [0.5, ["laugh", "open_small"]], [0.67, ["laugh_small", "smile"]], [0.75, ["laugh", "open_small"]], [0.92, ["laugh_small", "smile"]],
+                  [1.0, ["smile"]], [1.5, null]]
+      },
+      "voice": {"ch": "sink", "peak": -0.5, "back": 0.05, "fall": 0.12, "settle": 0.6, "hair": {"y": -0.006}},
+      "hair": [[0.08, {"y": -0.006}], [0.33, {"y": -0.005}], [0.58, {"y": -0.004}], [0.83, {"y": -0.003}]],
+      "src": "Provine 2000（笑いの「は」は 0.2 秒ほどの間で、だんだん弱くなる）。2 コマ打ち（1 秒 12 枚）に合わせて 0.25 秒ごとにした。肩の上下に口の開け閉じを合わせた。形は案"
+    },
+    "くすっと笑う": {
+      "sink":  [[0, 0], [0.07, -0.25, "out"], [0.18, 0.03, "inOut"], [0.27, -0.15, "out"], [0.4, 0, "inOut"], [1.0, 0]],
+      "nod":   [[0, 0], [0.1, 0.25, "out"], [0.6, 0.2, "inOut"], [1.0, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0, ["closed_smile", "smile"]], [0.75, ["smile"]], [1.0, null]],
+        "mouth": [[0, ["smile"]], [1.0, null]]
+      },
+      "voice": {"ch": "sink", "peak": -0.25, "back": 0.03, "fall": 0.1, "settle": 0.35, "hair": {"y": -0.004}},
+      "hair": [[0.07, {"y": -0.004}], [0.27, {"y": -0.003}]],
+      "src": "案（声を出さずに、肩が 2 回小さくはずみ、少しうつむく。声の台詞に付けると、声の山ごとにはずむ）"
+    },
+    "うなずく": {
+      "nod":   [[0, 0], [0.14, 0.55, "out"], [0.32, 0.05, "inOut"], [0.46, 0.3, "out"], [0.9, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0.06, ["closed"]], [0.22, null]]
+      },
+      "hair": [[0.12, {"y": 0.012}]],
+      "src": "案（2 回うなずき、1 回目の下で目を閉じる）"
+    },
+    "首をかしげる": {
+      "tilt":  [[0, 0], [0.35, 5, "out"], [1.3, 5, "inOut"], [1.8, 0, "inOut"]],
+      "nod":   [[0, 0], [0.35, -0.15, "out"], [1.3, -0.15, "inOut"], [1.8, 0, "inOut"]],
+      "face": {
+        "brow":  [[0.05, ["raised"]], [1.5, null]]
+      },
+      "hair": [[0.25, {"rot": 1.5}]],
+      "src": "案（ふしぎに思って首をかしげ、眉が上がる）"
+    },
+    "びくっとする": {
+      "sink":  [[0, 0], [0.05, -0.9, "out"], [0.25, -0.7, "inOut"], [1.3, 0, "inOut"]],
+      "nod":   [[0, 0], [0.05, -0.35, "out"], [0.25, -0.3, "inOut"], [1.3, 0, "inOut"]],
+      "chest": [[0, 0], [0.05, 1.8, "out"], [0.4, 1.4, "inOut"], [1.3, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0, ["wide"]], [1.0, null]],
+        "brow":  [[0, ["raised"]], [1.1, null]],
+        "mouth": [[0.03, ["open_small"]], [0.6, null]]
+      },
+      "hair": [[0.1, {"y": -0.025}]],
+      "src": "案（驚いて一瞬で体が跳ね上がり、ゆっくり戻る。目を見開く）"
+    },
+    "はっとする": {
+      "sink":  [[0, 0], [0.06, -0.45, "out"], [0.3, -0.35, "inOut"], [1.0, 0, "inOut"]],
+      "nod":   [[0, 0], [0.06, -0.2, "out"], [0.3, -0.15, "inOut"], [1.0, 0, "inOut"]],
+      "chest": [[0, 0], [0.08, 0.9, "out"], [0.35, 0.7, "inOut"], [1.0, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0, ["wide"]], [0.8, null]],
+        "brow":  [[0, ["raised"]], [0.85, null]],
+        "mouth": [[0.02, ["open_small"]], [0.45, null]]
+      },
+      "hair": [[0.06, {"y": -0.012}]],
+      "src": "案（ふと気づいて小さく息をのむ。びくっとする より小さく短い。目を見開いて眉が上がり、すぐ戻る）"
+    },
+    "首を横に振る": {
+      "turn":  [[0, 0], [0.16, 1, "inOut"], [0.42, -1, "inOut"], [0.68, 0.8, "inOut"], [0.94, -0.45, "inOut"], [1.25, 0, "inOut"]],
+      "nod":   [[0, 0], [0.16, 0.12, "inOut"], [0.94, 0.12, "inOut"], [1.25, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0.05, ["closed"]], [1.05, null]]
+      },
+      "src": "案（「ううん」と首を左右に 2 往復振り、目を閉じて少しうつむく。絵は正面の 1 枚なので、頭を横へずらし、あごを軸に少し回す。髪は頭についてくるばねで遅れて揺れる）"
+    },
+    "てへっと照れ笑い": {
+      "tilt":  [[0, 0], [0.22, 6, "out"], [1.3, 5, "inOut"], [1.8, 0, "inOut"]],
+      "sink":  [[0, 0], [0.2, -0.3, "out"], [1.2, -0.25, "inOut"], [1.8, 0, "inOut"]],
+      "nod":   [[0, 0], [0.2, 0.15, "out"], [1.2, 0.12, "inOut"], [1.8, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0, ["closed_smile", "smile"]], [1.4, null]],
+        "brow":  [[0, ["worried"]], [1.4, null]],
+        "mouth": [[0, ["smile"]], [1.5, null]],
+        "cheek": [[0, ["blush"]], [1.8, null]]
+      },
+      "hair": [[0.18, {"rot": 1.5}]],
+      "src": "案（照れて笑ってごまかす。首をかしげ、肩を少しすくめ、目を細めて眉を下げ、頬が赤くなる）"
+    },
+    "うつむく": {
+      "nod":   [[0, 0], [0.5, 0.8, "inOut"], [2.0, 0.8], [2.8, 0, "inOut"]],
+      "sink":  [[0, 0], [0.5, 0.25, "inOut"], [2.0, 0.25], [2.8, 0, "inOut"]],
+      "face": {
+        "eyes":  [[0.1, ["down"]], [2.5, null]]
+      },
+      "hair": [[0.35, {"y": 0.006}]],
+      "src": "案（目を伏せて下を向き、少し止まってから戻る。肩が少し落ちる）"
+    }
+  },
+  "ふつう": {
+    "axes": { "arousal": 0, "power": 0, "toward": 0.3 },
+    "face": {},
+    "body": { "nod": 0, "sink": 0, "tilt": 0 },
+    "src": "ー"
+  },
+  "疲れ": {
+    "axes": { "arousal": -0.6, "power": -0.5, "toward": -0.2 },
+    "face": { "eyes": ["half"], "brow": ["slack"], "mouth": ["slack"] },
+    "breath": { "speed": 0.75, "depth": 1.4 },
+    "voice": "疲れて、少し低く、ゆっくり。",
+    "say": "tired, heavy half-closed eyelids, relaxed brows, mouth slightly slack",
+    "src": "案"
+  },
+  "ためらい": {
+    "axes": { "arousal": 0.2, "power": -0.3, "toward": -0.4 },
+    "face": { "eyes": ["down_worried", "down"], "brow": ["worried"], "mouth": ["press"],
+              "gaze": [[0, ["away", "down_away", "down"]], [0.8, ["other_small", "other"]], [1.2, ["away", "down"]], [2.2, ["down", "away"]]] },
+    "enter": { "eyes": 0.0, "brow": 0.1, "mouth": 0.4 },
+    "breath": { "speed": 1.2, "depth": 0.6 },
+    "voice": "言いよどんで、小さく。",
+    "say": "hesitant, glancing down, inner brows slightly raised, lips pressed together",
+    "src": "目をそらすのは Andrist 2014。ほかは案。目が泳ぐ（横へそらし、反対へ少し、また横、下へ）は日本語の言い回しと漫画の記号"
+  },
+  "照れ": {
+    "axes": { "arousal": 0.3, "power": -0.4, "toward": -0.6 },
+    "face": { "eyes": ["down_smile", "smile", "down"], "brow": ["worried"], "mouth": ["press_smile", "smile"], "cheek": ["blush"],
+              "gaze": [[0, ["down_away", "down", "away"]], [0.7, ["away", "down"]], [1.8, ["at"]], [2.15, ["away", "down"]]] },
+    "enter": { "eyes": 0.0, "cheek": 0.4, "mouth": 0.8, "body": 1.5, "beat": 0.6, "yaw": 0.8 },
+    "body": { "tilt": 2, "yaw": 12 },
+    "breath": { "depth": 0.8 },
+    "beat": "肩をすくめる",
+    "voice": "照れて、小さな声で、少し早口に。",
+    "say": "embarrassed and shy, looking down, pressing her lips together to hold back a smile, cheeks flushed",
+    "src": "Keltner 1995（目を下へ → 笑いをこらえる → 頭を横へ）、Cordaro 2014。黒目: 下へそらす → 横 → ちらっと見る → またそらす（Keltner 1995 の目をそらす・きょろきょろ、目が合うと一度そらしてまた合わせる演出）。顔の向き: 目を横へそらした 0.1 秒あと（0.8 秒）に、顔が同じ側へ 12 度（黒目が先・顔があと。Keltner 1995 は目を下へ → 頭を横へ、目と頭は同じ側）"
+  },
+  "恥": {
+    "axes": { "arousal": -0.2, "power": -0.7, "toward": -0.8 },
+    "face": { "eyes": ["down_worried", "down"], "brow": ["worried"], "mouth": ["press", "tight"], "cheek": ["blush"], "gaze": ["down"] },
+    "enter": { "eyes": 0.0, "body": 0.0, "mouth": 0.3, "cheek": 0.5 },
+    "breath": { "depth": 0.6 },
+    "voice": "消え入りそうに、小さく。",
+    "say": "ashamed, eyes cast down, brows drawn together, chin tense, no smile, cheeks flushed",
+    "src": "Keltner 1995、Cordaro 2014、Wallbott 1998（体がしぼむ）。黒目は下（Keltner 1995 の恥の型: 頭と目を下へ）"
+  },
+  "驚き": {
+    "axes": { "arousal": 0.8, "power": 0.2, "toward": 0.8 },
+    "face": { "eyes": ["wide"], "brow": ["raised"], "mouth": ["open_small"], "gaze": ["at"] },
+    "enter": { "eyes": 0.0, "brow": 0.0, "mouth": 0.04, "body": 0.0 },
+    "switch": "pop",
+    "blink": "none",
+    "body": { "nod": -0.3, "sink": -0.3, "time": 0.2 },
+    "breath": { "depth": 0.3 },
+    "beat": "伸び上がる",
+    "voice": "息をのんで、高く。",
+    "say": "surprised, eyes wide open with small irises, brows raised, mouth slightly open",
+    "src": "EMFACS（1+2+5+26）、Lasseter 1987（中割り 0〜2 枚）。黒目は相手（驚いたものを見る。黒目を小さく）"
+  },
+  "喜び": {
+    "axes": { "arousal": 0.6, "power": 0.6, "toward": 0.6 },
+    "face": { "eyes": ["smile"], "mouth": ["smile"], "gaze": ["at"] },
+    "beat": "はずむ",
+    "voice": "明るく、うれしそうに。",
+    "say": "happy, cheeks raised so the eyes narrow into a smile, corners of the mouth up",
+    "src": "EMFACS（6+12）、Ekman 1993、Wallbott 1998、Dael 2012。黒目は相手（相手へ向く toward 0.6）"
+  },
+  "悲しみ": {
+    "axes": { "arousal": -0.6, "power": -0.7, "toward": -0.5 },
+    "face": { "eyes": ["sad", "down"], "brow": ["sad"], "mouth": ["frown"], "gaze": ["down"] },
+    "enter": { "eyes": 0.0, "gaze": 0.3, "brow": 0.1, "mouth": 0.4, "body": 0.3 },
+    "breath": { "speed": 0.75, "depth": 1.2 },
+    "beat": "息を吐く",
+    "voice": "沈んだ声で、ゆっくり。",
+    "say": "sad, inner brows raised and drawn together, eyes lowered, corners of the mouth down",
+    "src": "EMFACS（1+4+15）、Cordaro 2014、Wallbott 1998。黒目は下へゆっくり（下を見るのは横よりも悲しみに見える。PMC10776783）"
+  },
+  "むっとする": {
+    "axes": { "arousal": 0.6, "power": 0.6, "toward": 0.4 },
+    "face": { "eyes": ["glare", "firm"], "brow": ["frown"], "mouth": ["tight", "press"], "gaze": ["at"] },
+    "enter": { "eyes": 0.0, "brow": 0.0, "mouth": 0.1 },
+    "beat": "鼻で息",
+    "voice": "不機嫌に、短く。",
+    "say": "annoyed, brows drawn down together, eyelids tensed, lips pressed firm",
+    "src": "EMFACS（4+5+7+23）、Dael 2012（少し前へ）。黒目は相手から動かさない（目が据わる）"
+  },
+  "考える": {
+    "axes": { "arousal": 0.0, "power": 0.0, "toward": -0.5 },
+    "face": { "eyes": ["up", "away", "squint"], "brow": ["frown"], "mouth": ["press"], "gaze": ["up_away", "up", "away"] },
+    "lead": 1.3,
+    "body": { "tilt": 3 },
+    "breath": { "depth": 0.7 },
+    "voice": "考えながら、間をとって。",
+    "say": "thinking, glancing up and away, brows slightly drawn together, lips closed",
+    "src": "Andrist 2014（言い出す 1.3 秒前に上へそらす）、Cordaro 2014（首をかしげる）。黒目は上か横（Andrist 2014）"
+  },
+  "決める": {
+    "axes": { "arousal": 0.3, "power": 0.6, "toward": 0.6 },
+    "face": { "eyes": ["firm"], "brow": ["firm"], "mouth": ["press"], "gaze": ["at"] },
+    "enter": { "eyes": 0.0, "mouth": 0.2, "body": 0.1 },
+    "beat": "息を吸う",
+    "voice": "小さく、でもはっきり、心を決めて。",
+    "say": "determined, steady eyes looking ahead, brows set, lips closed firmly",
+    "src": "案。黒目は相手（まっすぐ見る）"
+  },
+  "ほっとする": {
+    "axes": { "arousal": -0.3, "power": 0.2, "toward": 0.2 },
+    "face": { "eyes": ["closed_smile", "smile", "closed"], "mouth": ["smile_soft", "smile"] },
+    "enter": { "eyes": 0.0, "mouth": 0.3, "body": 0.2 },
+    "breath": { "depth": 1.2 },
+    "beat": "ため息",
+    "voice": "力が抜けて、ほっとして。",
+    "say": "relieved, eyes softly closed or gently smiling, corners of the mouth slightly up",
+    "src": "Cordaro 2014（目を閉じる・口の端を上げる・強く吐く）"
+  },
+  "しみじみうれしい": {
+    "axes": { "arousal": -0.2, "power": 0.4, "toward": 0.5 },
+    "face": { "eyes": ["closed_smile", "smile"], "mouth": ["smile_soft", "smile"] },
+    "breath": { "speed": 0.8, "depth": 1.2 },
+    "voice": "やさしく、ゆっくり。",
+    "say": "quietly content, eyes closed in a gentle smile, soft smile",
+    "src": "Cordaro 2014（満足）"
+  }
+}

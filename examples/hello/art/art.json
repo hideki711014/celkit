@@ -1,0 +1,13 @@
+{
+  "frame": [1920, 1080],
+  "copies": [
+    { "name": "sky", "src": "src/sky.png" }
+  ],
+  "cels": [
+    { "name": "clouds", "src": "src/clouds.png", "key": "alpha" },
+    { "name": "mountains", "src": "src/mountains.png", "key": "alpha" },
+    { "name": "town", "src": "src/town.png", "key": "alpha" },
+    { "name": "hill", "src": "src/hill.png", "key": "alpha" },
+    { "name": "front", "src": "src/front.png", "key": "alpha" }
+  ]
+}

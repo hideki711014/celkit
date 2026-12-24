@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "celkit"
+version = "0.1.0"
+description = "セルアニメの撮影台をコードでなぞる仕組み（層に分けた絵を Three.js のカメラで撮り、声に合わせて口を差し替えて mp4 にする）"
+readme = "README.md"
+requires-python = ">=3.10"
+# Blender の中で動く台本 4 つ（celkit/tools/previz_*.py）だけが GPL-3.0-or-later。ほかは MIT
+license = "MIT AND GPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*.txt", "THIRD_PARTY_NOTICES.md"]
+dependencies = [
+  "numpy",
+  "scipy",
+  "pillow",
+  "opencv-python",
+  "soundfile",
+  "librosa",
+  "playwright",
+  "imageio-ffmpeg",   # ffmpeg が入っていないときに使う ffmpeg
+]
+
+[project.optional-dependencies]
+# 日本語の台詞の 1 音ずつの時刻取り（口パク）。pyopenjtalk-prebuilt は Python 3.10・3.11 だけ（Windows では英字だけのパスに置く）。
+# numpy 2 だと pyopenjtalk が落ちるので、ここで numpy<2 にする
+lipsync = ["numpy<2", "pyopenjtalk-prebuilt", "pydomino-prebuilt"]
+
+# その場で話すキャラ（celkit live）。aiohttp はページ、google-genai は Gemini Live につなぐときに使う
+live = ["aiohttp", "google-genai"]
+
+[project.scripts]
+celkit = "celkit.__main__:main"
+
+[tool.setuptools]
+packages = ["celkit", "celkit.player", "celkit.tools", "celkit.chara"]
+
+[tool.setuptools.package-data]
+"celkit" = ["moods.json"]
+"celkit.player" = ["*.html", "*.js", "*.css"]
+"celkit.tools" = ["*.sh"]
+"celkit.chara" = ["*.json"]

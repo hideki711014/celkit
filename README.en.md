@@ -1,0 +1,302 @@
+# celkit — a cel-animation camera stand, in code
+
+[日本語](README.md)
+
+celkit makes short anime-style videos the way traditional cel animation was shot, without video-generation AI.
+
+- Artwork is split into layers (sky, background, characters, foreground) that are placed **at real distances** and filmed with a Three.js camera. When the camera moves, near layers shift more than far ones, like a multiplane camera stand.
+- Mouth drawings are swapped at 24 frames per second, timed phoneme by phoneme from the recorded or generated voice (Japanese).
+- Everything specific to a scene lives in that scene folder's `scene.json`. Rendering the same scene always gives the same video.
+- The same scene can also be rendered as a "making-of" view that shows the layers from the side (placing them one by one, comparing with and without lighting, and so on).
+
+## What it can do
+
+- **Film layers placed in depth**: pan, push in and pull out. Each layer can be moved, swayed, bent with a mesh (for the give of a body), or given particles such as snow and a soft glow.
+- **Cycles**: loop drawings such as a walk and scroll the background in step with the feet; scroll the scenery outside a train window.
+- **Mouths and eyes**: for Japanese lines, mouth shapes are chosen from phoneme timings taken from the voice. There is also a classic open/close lip flap driven by loudness alone, which works for any language. Blinks and timed expression changes are supported.
+- **Moods**: put a mood such as "tired" or "embarrassed" (written in Japanese, e.g. 疲れ・照れ) on a time or a line, and the mood dictionary (`celkit/moods.json`) chooses the eye and mouth drawings, the order in which they change, the head and shoulder position, the speed and depth of breathing, a one-time body movement when the mood changes (such as a sigh) and the tone of voice.
+- **Voices and sound**: each line's voice comes from Gemini text-to-speech, VOICEVOX, or your own audio file. Inner voice, subtitles, and timed sound effects and ambience are mixed in.
+- **Making-of views**: show the layers from the side, place them one by one, compare with and without lighting side by side, and show what the camera sees in a small inset, all from the same scene.
+- **Drawing with an image model**: key poses and in-betweens can be drawn by an image model (`celkit draw`; optional).
+- **Exaggerated anime moments**: a long hold, a one-frame smear, sinking on impact, focus lines, a single black frame, a negative flash, quick push-ins. You write them next to the exposure sheet (which drawing is shown for how many frames) and celkit joins the cuts into one film (`celkit film`; it needs only drawings and backgrounds, no Blender). A person sitting at a table can have their legs under the table and their arms above it, from a single drawing.
+- **Presenters for explainer videos**: put your characters in the lower corners of an explainer screen or of your own video, and have one of them talk or two of them talk to each other (`celkit narrate`). Once a character is set up, you can reuse it for other explainers by changing the lines and what is shown behind.
+- **Review**: open the scene in a browser and scrub through time (`play`), or make a contact sheet of chosen frames (`stills`).
+- **Reproducible**: the same scene gives a byte-identical mp4, even when the scene folder is moved (checked in testing).
+- Frame size and frame rate are set by `size` and `fps` in `scene.json` (default 1920×1080, 24 fps).
+
+## What it cannot do / limitations
+
+- **It does not animate drawings by itself.** You draw the artwork, or have an image model draw it one picture at a time. Motion comes from swapping drawings and moving or bending layers. Continuous full-body action (running, dancing) is hard to make look natural.
+- **Tested on Windows 11 only.** macOS and Linux are untested (on Linux without a Japanese font, the making-of captions may not show).
+- **Python**: the sample was run end to end on 3.11, 3.12 and 3.13. The Japanese lip-sync package (pyopenjtalk) **installs only on Python 3.10 and 3.11**.
+- **Needs an internet connection**: the player loads Three.js from a CDN (cdn.jsdelivr.net) when rendering and viewing. The first run also downloads the rendering browser (Chromium) and, for lip-sync, a dictionary (about 23 MB, from GitHub).
+- **Rendering is slow**: frames are captured one by one in a browser. The 8-second sample takes 30–40 seconds; with the making-of part (22 seconds) 1–2 minutes. The mp4 favours quality and is large (about 20 MB for the 8-second main cut, about 58 MB for the 22-second making-of).
+- **Phoneme timing is Japanese only.** For other languages, use the loudness-driven mode (`"lipsync": {"mode": "level"}`).
+- The detailed reference for `scene.json` is in Japanese only ([docs/reference.ja.md](docs/reference.ja.md)).
+
+## Try it with Claude Code
+
+If you can use Claude Code, you can render the sample to mp4 on a machine with nothing else installed, just by asking:
+the steps are in [CLAUDE.md](CLAUDE.md), which Claude Code reads and follows.
+
+> Clone https://github.com/hideki711014/celkit and run the sample.
+
+- Without Python, it creates a Python 3.11 environment with uv (a tool that provides Python and creates the environment; it uses a Python 3.11 already on the PC, or downloads one).
+- Without ffmpeg, it uses the ffmpeg bundled in a Python package.
+- It downloads Python packages and the rendering browser (a few hundred MB in total). Rendering takes a few minutes.
+- The sample has no spoken lines, so the mp4 is silent.
+- Paid tools (voice generation, image generation) are not used unless you ask.
+
+## Try the sample (about 5 minutes)
+
+The sample scene `examples/hello` (a hill at dusk) is drawn entirely in code, so it needs no image AI and no voice AI.
+
+```bash
+git clone https://github.com/hideki711014/celkit.git
+cd celkit
+python -m venv .venv                      # no Python? with uv: uv venv --seed --python 3.11 .venv
+.venv\Scripts\activate                   # Windows (macOS/Linux: source .venv/bin/activate)
+python -m pip install -e .
+python -m playwright install chromium     # the browser used for rendering (once)
+python -m celkit doctor                   # check that everything needed is there (and how to fix what is not)
+python -m celkit demo                     # draw the sample and render the main cut and the making-of to mp4
+python -m celkit play examples/hello      # open it in a browser and scrub through time (Ctrl+C to stop)
+```
+
+Outputs: `examples/hello/build/hello.mp4` (main cut) and `examples/hello/build/hello_making.mp4` (with the making-of, layers placed one by one).
+For a quicker first look, use `python -m celkit demo --scale 0.5` (half size).
+
+`demo` runs these six steps in turn; you can also run them one by one.
+
+```bash
+python examples/hello/make_art.py         # draw the sample artwork
+python -m celkit art      examples/hello  # turn the artwork into cels
+python -m celkit voice    examples/hello  # no lines here, so this only writes silence
+python -m celkit lipsync  examples/hello  # build the timesheet
+python -m celkit render   examples/hello                # main cut
+python -m celkit render   examples/hello --view making  # with the making-of
+```
+
+- ffmpeg: one on your PATH is used if present; otherwise the one bundled in the imageio-ffmpeg package.
+- `play` serves at `http://127.0.0.1:8765/`. Use `--port 8800` to change the port and `--no-open` to not open a browser.
+
+## Lines and lip-sync
+
+For a scene with lines, make the voices (`voice`) and then the mouth timesheet (`lipsync`). Japanese lip-sync needs extra packages:
+
+```bash
+python -m pip install -e ".[lipsync]"     # Python 3.10 and 3.11 only (installs numpy below 2)
+```
+
+- The first `lipsync` run makes pyopenjtalk download its dictionary (about 23 MB) from GitHub.
+- **On Windows, create the virtual environment on an ASCII-only path.** pyopenjtalk cannot open its dictionary from a path with non-ASCII characters (spaces are fine). Scene folders may be anywhere. If you cannot move the environment, copy the dictionary folder (`site-packages/pyopenjtalk/open_jtalk_dic_utf_8-1.11`) to an ASCII-only path and set the `OPEN_JTALK_DICT_DIR` environment variable to it.
+- The loudness-driven mode (`"lipsync": {"mode": "level"}`) needs no extra packages and works for any language.
+- Each line's voice comes from one of:
+  - Gemini text-to-speech (put your key in `GEMINI_API_KEY`)
+  - VOICEVOX (running locally)
+  - your own audio file (the line's `"file"`)
+
+## Making your own scene
+
+A scene is one folder, and it can live anywhere (it does not have to be inside the celkit folder).
+
+```
+my-scene/
+  scene.json        lines, layers, camera, animation, views
+  art/art.json      how to turn the artwork into cels
+  art/src/          source images (green-screen images, or PNGs with transparency; use a transparent PNG for green hair or clothes, which would be keyed out)
+  build/            outputs (voice, timesheet, mp4)
+```
+
+| Command | What it does |
+|---|---|
+| `python -m celkit doctor` | check that everything needed to run is there |
+| `python -m celkit demo [--scale 0.5]` | run the sample from drawing the artwork to the mp4 |
+| `python -m celkit art <scene>` | key out the green background, make cels, split mouth/eye sheets |
+| `python -m celkit voice <scene>` | make each line's voice and lay them out (Gemini, VOICEVOX, or your own audio) |
+| `python -m celkit lipsync <scene>` | time each phoneme from the voice and choose the mouth drawings |
+| `python -m celkit render <scene> [--view making]` | shoot frame by frame and encode an mp4 (`--from s --to s` for a part, written to a separately named mp4) |
+| `python -m celkit all <scene>` | art, voice, lipsync and render in turn |
+| `python -m celkit stills <scene> --at 2.5 4.0` | contact sheet of chosen frames (for review) |
+| `python -m celkit play <scene or folder of scenes>` | open the player in a browser |
+| `python -m celkit previz <scene>` | render a previz (3D doll) of a Mixamo person and motion for each cut's camera in Blender, and measure the beat |
+| `python -m celkit previz <scene> --keys` | render the key frames of the previz as a colour-coded doll on guide sheets; with `--nb3`, Nano Banana 3 draws the key drawings and celkit places them back in the previz frame (paid) |
+| `python -m celkit previz <scene> --inbetween` | render the in-between frames as a colour-coded doll on one guide sheet per pair of approved keys; with `--nb3`, Nano Banana 3 draws them at 4K and celkit places them back in the previz frame (paid) |
+| `python -m celkit previz <scene> --bg` | render the place (boxes in previz.set) from the previz cameras as background layout guides; with `--nb3`, Nano Banana 3 paints them (paid); run `--bg` again to project each painting onto the boxes and render every frame. Also handles a camera that circles a person (see below) |
+| `python -m celkit previz <scene> --finish` | put the drawings over the background plates with the scene's light: a colour wash on the character, a rim light just inside the line, and a floor shadow made from the drawn silhouette, written to finish.mp4 (`--dry` for three stills per cut) |
+| `python -m celkit previz <scene> --edit` | cut the drawings together from an exposure sheet with screen shake, focus lines, white or black frames and more (for scenes made from a previz) |
+| `python -m celkit film <scene> [--dry]` | shoot and join cuts from drawings and backgrounds only (see "Filming exaggerated moments" below) |
+| `python -m celkit voicecut <audio file>` | split a recording of several lines into one entry per line, to place each on a chosen frame |
+| `python -m celkit draw <scene>` | have an image model draw key poses and in-betweens (see below) |
+| `python -m celkit puppet <scene>` | draw cycles such as a walk by moving parts in code |
+| `python -m celkit contact <mp4>` | contact sheet of a video's frames (for review) |
+| `python -m celkit facecrops <scene>` | export the source crops for redrawing faces |
+| `python -m celkit cutout <scene>` | cut green-screen artwork out with Nano Banana 3 (see below) |
+| `python -m celkit faces <scene>` | redraw only the mouth or eyes with Nano Banana 3 (see below) |
+| `python -m celkit split <scene>` | split one background into layers from back to front with Nano Banana 3 (see below) |
+| `python -m celkit narrate <folder>` | presenters for an explainer video (see "Presenters for explainer videos" below) |
+| `python -m celkit lights <scene>` | make one light layer per lamp from a background and copies of it with one lamp switched off, so a scene can turn each lamp on and off ([reference](docs/reference.ja.md#灯りを-1-つずつ点け消しするartjson-の-lights-と-celkit-lights層の-type-lights), Japanese) |
+| `python -m celkit chara new`, `files`, `prompts`, `pack`, `check` | **unfinished:** add the drawn parts of a new character to a scene. There is no tool yet that makes the part masks from your drawings (see "Making a character" below). `check` looks for gaps and cut edges that show when the head tilts and so on ([reference](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara), Japanese) |
+| `python -m celkit live <folder>` | **experimental:** talk with Gemini Live by voice or text while the character's face and body move on the spot (see "A character that talks live" below; paid; `--fake` shows the motion without connecting. [reference](docs/reference.ja.md#その場で動かすcelkit-live), Japanese) |
+| `python -m celkit vowels <folder>` | build the samples `live` uses to choose mouth shapes, from lines spoken in the same voice (same section) |
+
+`python -m celkit --help` lists all options.
+The full reference for `scene.json`, `art.json`, the making-of views (`views.*.after`), walk cycles, swaying, scrolling window scenery and more is in
+[docs/reference.ja.md](docs/reference.ja.md) (Japanese).
+
+## Filming exaggerated moments (`celkit film`)
+
+Hold before the hit, a one-frame smear, sinking on impact, focus lines, a black frame, a negative flash: short scenes that live on swapping drawings can be shot from drawings and backgrounds alone.
+
+```bash
+python examples/oogesa/make_art.py      # draw the example artwork in code
+python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4 (5 s of film, about 20 s to write)
+```
+
+- Everything in the example is written under `"film"` in [examples/oogesa/art/art.json](examples/oogesa/art/art.json). Change a number and run it again.
+- celkit counts large jumps in brightness and warns when there are more than 3 in one second, because strong flashing can harm some viewers.
+- If you have several lines in one recording, `celkit voicecut` splits them, and `"align": "voice"` puts the start of the voice exactly on a chosen frame.
+- Details (Japanese): 「描いた絵と背景だけで撮る」 in [docs/reference.ja.md](docs/reference.ja.md).
+- How to make each 1980s–90s anime effect readable (frame counts, settings, image-model prompts in English), a checklist for every stage, and common mistakes with their fixes: [docs/making.ja.md](docs/making.ja.md) (the text is in Japanese).
+
+## A camera that circles a person (`rooms` in `celkit previz --bg`)
+
+When the camera travels half a circle, one painting of the room is not enough: surfaces the painter could not see show up doubled. celkit splits the room into several paintings, works out where each one has to be painted from, and projects them onto the shape of the room.
+
+```bash
+python -m celkit previz examples/mawari --bg   # 1. decide which views are needed and render the layout guides (needs Blender, about 1 min)
+python examples/mawari/make_art.py             # 2. draw those views and the little bear in code (about 1 min)
+python -m celkit previz examples/mawari --bg   # 3. project the paintings onto the room and render every frame
+python -m celkit film examples/mawari          # 4. add the bear and the sound → examples/mawari/build/mawari.mp4
+```
+
+- In your own film, step 2 is done by an image model or by hand. `--bg --nb3 --dry` writes the pictures and the English prompt to hand over.
+- If something cannot be painted in any of the pictures (it would look doubled), celkit names the object and says how to split it.
+- Settings (Japanese): 「部屋を回り込むカメラの背景」 in [docs/reference.ja.md](docs/reference.ja.md). The idea behind it: 「回り込み」 in [docs/making.ja.md](docs/making.ja.md).
+
+## Presenters for explainer videos (`celkit narrate`)
+
+Once a character has a scene, you can place it in a lower corner of an explainer video and have it talk, alone or as a pair.
+
+The example [examples/narration](examples/narration) (a teacher and Akari explain in-betweens, in Japanese) includes its voices, so it renders to mp4 with no API key and no cost.
+
+```bash
+python -m pip install -e ".[lipsync]"            # Japanese lip-sync (Python 3.10 / 3.11; see "Lines and lip-sync" above)
+python -m celkit narrate examples/narration/duo   # two presenters → examples/narration/duo/build/duo.mp4 (takes a few minutes)
+python -m celkit narrate examples/narration/solo  # the teacher alone
+```
+
+For your own explainer:
+
+- The script is `narration.json` in one folder: who talks, the lines, and what is shown behind them.
+- Behind them you can put your own video, a single picture, or explainer screens built in HTML. If the video has sound, it is mixed with the voices.
+- Mouths follow the voice. With two presenters, the one who is not talking looks toward the other and nods now and then. Subtitles carry the speaker's name.
+- Once set up, a character can be reused for any explainer by changing the lines and what is shown behind.
+
+```bash
+python -m celkit narrate my-explainer             # voices → lip-sync → render each presenter → composite → my-explainer/build/my-explainer.mp4
+python -m celkit narrate my-explainer --compose   # after changing only subtitles or what is behind (keeps voices and renders)
+```
+
+- A presenter is a character in a celkit scene with mouth and eye drawings, like `examples/narration/teacher` and `akari` (see "解説動画のナレーション役" in [docs/reference.ja.md](docs/reference.ja.md), Japanese only).
+- Voices come from Gemini text-to-speech (paid), VOICEVOX, or your own audio files. Phoneme-timed mouths are for Japanese; for other languages set `"lipsync": {"mode": "level"}`.
+- Subtitles use a Japanese font (BIZ UDPGothic, Yu Gothic, Hiragino Sans or Noto Sans CJK JP, whichever is installed).
+
+## A character that talks live (`celkit live`)
+
+**Experimental.** A character in the browser answers what you say or type, on the spot, with voice, expressions and movement.
+
+```bash
+python -m pip install -e ".[live]"            # the page and the Gemini Live client
+python -m celkit live examples/live --fake    # moves the sample character Akari without connecting (no key, no cost)
+python -m celkit live examples/live           # talk through Gemini Live (GEMINI_API_KEY; costs money)
+```
+
+- With `--fake`, press 「つなぐ」 (connect) and send any text: she speaks with recorded voices, changes expression, tilts her head and giggles.
+- With the lip-sync extra (`.[lipsync]`) installed, her mouth closes on Japanese "n", "m" and "p".
+- What your own character needs and how to write the settings: "その場で動かす" in [docs/reference.ja.md](docs/reference.ja.md#その場で動かすcelkit-live) (Japanese).
+
+## Making a character (`celkit chara`)
+
+**Unfinished.** If you have the drawn parts, celkit puts them in a scene and the character talks and changes expression.
+**There is no tool yet that makes the part masks (black-and-white pictures that say what to cut out) from your drawings.** For now you have to make the masks yourself.
+
+- To try things right away, use the sample characters (`examples/narration/teacher` and `akari`) as they are.
+- A front view with short hair starts working from 11 pictures. Seven more let it talk and blink.
+- The list of pictures, their order and sizes: "キャラの型とキャラの箱" in [docs/reference.ja.md](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara) (Japanese).
+
+## Tools
+
+| Tool | Used for | Required? |
+|---|---|---|
+| Python 3.10–3.13, Playwright (Chromium) | shooting and encoding | yes |
+| ffmpeg | encoding the mp4 | no: the one bundled in imageio-ffmpeg is used if none is installed |
+| pyopenjtalk, pydomino (`pip install -e ".[lipsync]"`) | phoneme timing for Japanese lines | no, if there are no lines or you use the loudness mode |
+| Gemini API key (`GEMINI_API_KEY`) | generating voices | no: VOICEVOX or your own audio (`lines[].file`) work too |
+| Codex CLI (image generation) | `celkit draw` for key drawings (in-betweens use Nano Banana 3) | no, if you prepare the artwork yourself |
+| Gemini API key (Nano Banana 3) | `celkit cutout`, `celkit faces`, `celkit split`, `celkit draw --nb3` | no: green keying, your own face variants and layers work too |
+| aiohttp, google-genai (`pip install -e ".[live]"`) | a character that talks live (`celkit live`) | no, if you do not use `live` |
+| Blender 4.2 or later | 3D previz (`celkit previz`) and backgrounds for a circling camera | no, if you do not use `previz` |
+
+### Which image model to draw with (Nano Banana 3 recommended)
+
+For key drawings, in-betweens and parts, we currently recommend Google's Nano Banana 3 (NB3):
+a run of key drawings stays consistent, in-betweens land between the keys, and the drawings split into parts cleanly. Decide once, when a piece of work starts:
+
+1. **Google Flow (NB3 in the web app), if you can use it.** Depending on the plan it costs no credits. Give it the images and prompt written by `--dry --nb3`.
+   First check whether you can download drawings at 4K or only up to 2K (it depends on the plan). If only 2K, choose: stay at 2K in Flow, or use the API below for 4K.
+2. **Otherwise NB3 through an API.** celkit's `--nb3` uses the Gemini API (`GEMINI_API_KEY`). It costs money.
+3. **With a model other than NB3, key drawings and in-betweens may not stay consistent.** gpt-image is not used for in-betweens.
+
+Details: "絵を描かせる道具" in [docs/reference.ja.md](docs/reference.ja.md).
+
+### Drawing with an image model (`celkit draw`)
+
+`celkit draw` calls a script as `<out.png> "<prompt>" [reference.png ...]` to draw one image.
+The bundled `celkit/tools/gen-codex.sh` uses the image generation of OpenAI's Codex CLI (on Windows it runs under Git for Windows' bash).
+To use another tool, write a script with the same arguments and point the `CELKIT_GEN` environment variable at it.
+
+- With `--nb3`, key drawings, in-betweens and walk sheets are all drawn through the Nano Banana 3 API instead of this script (paid).
+- Drawings you made yourself or in Google Flow go into `art/src/draw/raw/` under fixed names and are placed with `--place` (`--place` and `--dry --nb3` tell you the names).
+
+### Cutting out, redrawing mouths and splitting layers with Nano Banana 3 (`celkit cutout`, `celkit faces`, `celkit split`)
+
+These use Google's image model Nano Banana 3 with the same key as the voices (`GEMINI_API_KEY`). They cost money (about $0.06 and 20–40 s per image).
+
+- **Cutout**: put `"key": "nb3"` on a `cels` entry or a `poses` entry in `art.json` and run `python -m celkit cutout <scene>`.
+  The green background is removed by the model and the result is kept in `art/cutout/`. Edges such as hair tips come out smooth, with no green fringe.
+  `celkit art` takes only the alpha and the edge colors from it and keeps the original colors inside, so face variants still line up.
+  Artwork that has not been cut out yet is keyed as usual.
+- **Mouths and eyes**: add `"redraw": {"A": "how to redraw it", "E": {"prompt": "...", "like": "A"}}` to a `faces` entry and run `python -m celkit faces <scene>`.
+  Only the `box` area is redrawn through a mask, so the rest of the face stays as it is. `like` attaches an earlier variant as a reference so the shapes match.
+- **Layers**: list the source picture and the content of each layer, from back to front, under `splits` in `art.json` and run `python -m celkit split <scene>`.
+  The farthest layer comes back opaque and the others on a transparent background, with the parts hidden behind nearer things painted in.
+  The PNGs go to `src/split/<name>/`, with a check sheet (`_check.png`: each layer, the restack and its difference from the source). Use them as multiplane layers.
+- **In-between sheets**: `python -m celkit draw <scene> --nb3` draws the sheet between two key drawings (`ends`) at 4K (in-betweens are never drawn with gpt-image).
+  `--clean --nb3` traces an existing sheet at 4K, and `--dry --nb3` writes out the images and the prompt (also usable in the Google Flow web app).
+- None of them redraws what already exists (`--redo name` to redo, `--dry` to list only). Details: the Nano Banana 3 section of [docs/reference.ja.md](docs/reference.ja.md).
+
+## How it works
+
+```
+script (lines in scene.json)
+  └─ voice    make and lay out each line's voice                  → build/voice.wav, lines.json
+  └─ lipsync  text → phonemes (pyopenjtalk) → phoneme timings (pydomino)
+              → mouth shapes → 24 fps timesheet                    → build/timesheet.json
+artwork (art/src)
+  └─ draw     have an image model draw key poses and in-betweens (optional) → art/src/draw/
+  └─ art      key out the background and make cels                 → art/cels/
+shooting
+  └─ render   capture the celkit/player page (Three.js) frame by frame and mux with the voice using ffmpeg → build/<scene>.mp4
+```
+
+## Where it started
+
+celkit started after seeing a [post](https://x.com/nakazakifam/status/2125117939913232571) by 中崎工房 ([@nakazakifam](https://x.com/nakazakifam)) about anime made without video-generation AI.
+
+## License
+
+- celkit's code is under the MIT License ([LICENSE](LICENSE)).
+  The exception is the four scripts that run inside Blender (`previz_blender.py`, `previz_bg_blender.py`, `previz_room_blender.py` and `previz_cam.py` in `celkit/tools/`). They use Blender's Python API, so they are under GPL-3.0-or-later ([LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)). celkit does not import them; it starts Blender as a separate program and hands them over, so everything else stays MIT.
+- The example images and voices (the teacher, Akari, the bow drawings and the script voices in `examples/narration`, the sample backgrounds in `examples/hello`, and the drawings in `examples/oogesa` and `examples/mawari`) are under the same MIT License. Anyone may use them freely. The artwork in `hello`, `oogesa` and `mawari` is drawn in code; the rest was made with AI; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the tools.
+- The licenses and terms of the third-party tools, packages and services celkit uses or calls (Three.js, FFmpeg, Blender, the Gemini API, VOICEVOX, Mixamo, …) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Follow each of them when you use or redistribute it.

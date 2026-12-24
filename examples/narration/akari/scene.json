@@ -1,0 +1,682 @@
+{
+ "title": "あかり（解説動画の話し手の作例）",
+ "fps": 24,
+ "size": [
+  1080,
+  1080
+ ],
+ "fov": 30,
+ "focusDepth": 8,
+ "frameFit": "height",
+ "backdrop": "#0b0d16",
+ "subtitles": false,
+ "lipsync": {
+  "mode": "vowel",
+  "map": {
+   "N": "X"
+  }
+ },
+ "cast": {
+  "akari": {
+   "name": "あかり",
+   "voice": "Leda",
+   "face": {
+    "eyes": {
+     "half": "h",
+     "down": "h",
+     "down_worried": "h",
+     "sad": "h",
+     "firm": "d",
+     "smile": "s",
+     "closed_smile": "m",
+     "closed": "c",
+     "wide": "w",
+     "glare": "g",
+     "up": "o",
+     "down_smile": "h"
+    },
+    "brow": {
+     "worried": "w",
+     "raised": "r",
+     "frown": "f",
+     "sad": "a"
+    },
+    "mouth": {
+     "smile": "S",
+     "smile_soft": "S",
+     "press": "P",
+     "tight": "P",
+     "open_small": "O",
+     "frown": "F",
+     "laugh": "A",
+     "laugh_small": "E"
+    },
+    "cheek": {
+     "blush": "b"
+    },
+    "gaze": {
+     "at": "c",
+     "away": "l",
+     "other": "r",
+     "away_small": "L",
+     "other_small": "R",
+     "down": "d",
+     "up": "u"
+    }
+   },
+   "tracks": {
+    "brow": {
+     "default": "n"
+    },
+    "cheek": {
+     "default": "n"
+    },
+    "gaze": {
+     "default": "c",
+     "between": {
+      "l": "L",
+      "r": "R",
+      "u": "U",
+      "d": "D"
+     }
+    }
+   },
+   "body": {
+    "unit": 455,
+    "facing": "front",
+    "yaw": {
+     "away": "left",
+     "stops": [
+      0,
+      14
+     ]
+    }
+   },
+   "mood": [
+    [
+     0,
+     "ふつう"
+    ]
+   ],
+   "acts": [],
+   "eyes": [
+    [
+     0,
+     "o"
+    ]
+   ],
+   "style": "明るくやさしい声で、聞き取りやすい速さで、見ている人に解説するように話してください。",
+   "look": [
+    [
+     0,
+     "front"
+    ],
+    [
+     7.6,
+     "content"
+    ],
+    [
+     "L1.end+0.2",
+     "front"
+    ],
+    [
+     19.73,
+     "content"
+    ],
+    [
+     "L2.end+0.3",
+     "front"
+    ],
+    [
+     36.66,
+     "content"
+    ],
+    [
+     38.86,
+     "front"
+    ]
+   ]
+  }
+ },
+ "lines": [],
+ "telops": [],
+ "layers": [
+  {
+   "id": "akari_up",
+   "cel": "akari_up",
+   "depth": 8,
+   "drawAt": 7.84,
+   "label": "あかりの寄り",
+   "parts": [
+    {
+     "part": "akari_back",
+     "atFrame": "anchor",
+     "mesh": [
+      16,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       836,
+       330
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_outerL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       581,
+       337
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_outerR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       1078,
+       326
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_headbody",
+     "atFrame": "anchor",
+     "mesh": [
+      48,
+      40
+     ],
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_brow",
+     "track": "akari.brow",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_eyes",
+     "track": [
+      "akari.eyes",
+      "akari.gaze"
+     ],
+     "atFrame": "anchor",
+     "fallback": "o",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_mouth",
+     "track": "akari.mouth",
+     "atFrame": "anchor",
+     "fallback": "X",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_cheek",
+     "track": "akari.cheek",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_sideL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "root": [
+       642,
+       232
+      ],
+      "flex": [
+       1,
+       0.4
+      ]
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_sideR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "root": [
+       1024,
+       254
+      ],
+      "flex": [
+       1,
+       0.4
+      ]
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_bangs",
+     "atFrame": "anchor",
+     "mesh": [
+      12,
+      10
+     ],
+     "bone": "hair_bangs",
+     "hang": {
+      "y": 200,
+      "soft": 100,
+      "amount": 0.5
+     },
+     "poses": [
+      "front"
+     ]
+    },
+    {
+     "part": "akari_t2_back",
+     "atFrame": "anchor",
+     "mesh": [
+      16,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       821,
+       330
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_outerL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       548,
+       337
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_outerR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      32
+     ],
+     "bone": "hair_back",
+     "hang": {
+      "root": [
+       1056,
+       326
+      ],
+      "flex": [
+       1,
+       0.4
+      ],
+      "scalp": 270,
+      "scalpSoft": 60
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_headbody",
+     "atFrame": "anchor",
+     "mesh": [
+      48,
+      40
+     ],
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_brow",
+     "track": "akari.brow",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_eyes",
+     "track": [
+      "akari.eyes",
+      "akari.gaze"
+     ],
+     "atFrame": "anchor",
+     "fallback": "o",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_mouth",
+     "track": "akari.mouth",
+     "atFrame": "anchor",
+     "fallback": "X",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_cheek",
+     "track": "akari.cheek",
+     "atFrame": "anchor",
+     "fallback": "n",
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_sideL",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "root": [
+       608,
+       276
+      ],
+      "flex": [
+       1,
+       0.4
+      ]
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_sideR",
+     "atFrame": "anchor",
+     "mesh": [
+      4,
+      28
+     ],
+     "bone": "hair_side",
+     "hang": {
+      "root": [
+       990,
+       258
+      ],
+      "flex": [
+       1,
+       0.4
+      ]
+     },
+     "poses": [
+      "turnL2"
+     ]
+    },
+    {
+     "part": "akari_t2_bangs",
+     "atFrame": "anchor",
+     "mesh": [
+      12,
+      10
+     ],
+     "bone": "hair_bangs",
+     "hang": {
+      "y": 200,
+      "soft": 100,
+      "amount": 0.5
+     },
+     "poses": [
+      "turnL2"
+     ]
+    }
+   ],
+   "rig": {
+    "grid": [
+     48,
+     40
+    ],
+    "bones": [
+     {
+      "name": "breath",
+      "pivot": [
+       836,
+       941
+      ],
+      "region": {
+       "ramp": [
+        941,
+        720
+       ]
+      },
+      "sheet": "akari.breath"
+     },
+     {
+      "name": "mood_body",
+      "pivot": [
+       836,
+       941
+      ],
+      "region": {
+       "ramp": [
+        941,
+        690
+       ]
+      },
+      "sheet": "akari.body"
+     },
+     {
+      "name": "mood_head",
+      "pivot": [
+       836,
+       650
+      ],
+      "region": {
+       "ellipse": [
+        836,
+        330,
+        320,
+        340
+       ],
+       "soft": 90
+      },
+      "sheet": "akari.head"
+     },
+     {
+      "name": "hair_back",
+      "mesh": false,
+      "sheet": "akari.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 1.8,
+       "damp": 0.25,
+       "amount": 1.2
+      },
+      "region": {
+       "ramp": [
+        330,
+        900
+       ]
+      }
+     },
+     {
+      "name": "hair_side",
+      "mesh": false,
+      "sheet": "akari.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 2.2,
+       "damp": 0.25,
+       "amount": 1.0
+      },
+      "region": {
+       "ramp": [
+        260,
+        900
+       ]
+      }
+     },
+     {
+      "name": "hair_bangs",
+      "mesh": false,
+      "sheet": "akari.hair",
+      "spring": {
+       "bone": [
+        "mood_head",
+        "mood_body"
+       ],
+       "freq": 3.5,
+       "damp": 0.35,
+       "amount": 0.5
+      },
+      "region": {
+       "ramp": [
+        150,
+        320
+       ]
+      }
+     }
+    ]
+   },
+   "poses": {
+    "front": "akari_up",
+    "turnL1": "akari_turnL1",
+    "turnL2": "akari_turnL2",
+    "turnL3": "akari_turnL3",
+    "turnL4": "akari_turnL4",
+    "turnL": "akari_turnL"
+   },
+   "yawPoses": {
+    "sheet": "akari.head",
+    "poses": [
+     [
+      0,
+      "front"
+     ],
+     [
+      -7,
+      "turnL1"
+     ],
+     [
+      -14,
+      "turnL2"
+     ],
+     [
+      -21,
+      "turnL3"
+     ],
+     [
+      -28,
+      "turnL4"
+     ],
+     [
+      -35,
+      "turnL"
+     ]
+    ],
+    "step": 2
+   }
+  }
+ ],
+ "camera": [
+  {
+   "t": 0,
+   "zoom": 1.0
+  }
+ ],
+ "look": {
+  "vignette": 0,
+  "grain": 0
+ },
+ "tail": 1.2
+}

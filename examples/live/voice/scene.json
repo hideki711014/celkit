@@ -1,0 +1,12 @@
+{
+ "title": "--fake で流すあかりの声（examples/narration の台本の声を借りる）",
+ "cast": {"akari": {"name": "あかり", "voice": "Leda"}},
+ "lines": [
+  {"who": "akari", "text": "先生、なかわりって、よく聞くけど、なんですか？", "file": "../../narration/voices/duo/00_akari.wav"},
+  {"who": "akari", "text": "じゃあ、そのあいだは？", "file": "../../narration/voices/duo/03_akari.wav"},
+  {"who": "akari", "text": "わあ、動いた！", "file": "../../narration/voices/duo/05_akari.wav"},
+  {"who": "akari", "text": "えっ、コツ？", "file": "../../narration/voices/duo/07_akari.wav"},
+  {"who": "akari", "text": "なるほど！両はしを、つめるんですね。", "file": "../../narration/voices/duo/09_akari.wav"}
+ ],
+ "layers": []
+}

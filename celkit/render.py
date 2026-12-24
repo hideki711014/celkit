@@ -1,0 +1,291 @@
+"""撮影台のページを 1 コマずつ撮って、声と合わせて mp4 にする。
+
+ページは手元の小さなサーバーで開き、headless の Chromium（Playwright）で stage.seek(t) → 撮影 を繰り返す。
+同じ場面フォルダからは、何度やっても同じ絵が出る（乱数は種を決めてある）。
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import urllib.parse
+from pathlib import Path
+
+from .util import read_json
+
+PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class _Map(_Quiet):
+    """/player/ は撮影台のページ、/scene/ は場面のフォルダ（1 つの場面）、/scenes/ は場面をまとめたフォルダ。
+    場面は、celkit のフォルダの外のどこにあってもよい。"""
+    roots: dict = {}
+
+    def translate_path(self, path):
+        p = urllib.parse.unquote(urllib.parse.urlsplit(path).path)
+        for pre, d in self.roots.items():
+            if p.startswith(pre):
+                base = Path(d).resolve()
+                q = (base / p[len(pre):].lstrip("/")).resolve()
+                if q != base and base not in q.parents:   # フォルダの外は見せない
+                    return str(base / "__none__")
+                return str(q)
+        return str(Path(self.directory) / "__none__")
+
+    def do_GET(self):
+        if self.home and urllib.parse.urlsplit(self.path).path in ("", "/"):   # 一番上を開いたら、撮影台のページへ
+            self.send_response(302)
+            self.send_header("Location", self.home)
+            self.end_headers()
+            return
+        super().do_GET()
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    # Windows では SO_REUSEADDR を付けると、使われている番号でも黙って 2 つ目が立ち、前のサーバーが答えてしまう。
+    # Windows では付けず、ほかにも取られないようにする（ほかの OS では、止めた直後に同じ番号で立て直せるよう付ける）
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def serve(scene: Path | None = None, scenes: Path | None = None, port: int = 0, home: str = "") -> tuple[http.server.ThreadingHTTPServer, int]:
+    roots = {"/player/": PLAYER}
+    if scene is not None:
+        roots["/scene/"] = scene
+    if scenes is not None:
+        roots["/scenes/"] = scenes
+    h = functools.partial(type("_M", (_Map,), {"roots": roots, "home": home}), directory=str(PLAYER))
+    try:
+        srv = _Server(("127.0.0.1", port), h)
+    except OSError as e:
+        raise SystemExit(f"番号 {port} は、ほかで使われています。--port で別の番号を選んでください（{e}）")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, srv.server_address[1]
+
+
+def page_url(port: int, view: str = "", mode: str = "render", scene: str = "../scene/") -> str:
+    q = urllib.parse.quote   # 場面の名前に + & # % があっても読めるように
+    return (f"http://127.0.0.1:{port}/player/index.html?scene={q(scene, safe='/.')}" + (f"&mode={q(mode)}" if mode else "")
+            + (f"&view={q(view)}" if view else ""))
+
+
+def play(path: str, port: int = 8765, open_browser: bool = True) -> None:
+    """撮影台のページを手元で開く（その場で見る・時刻を動かす）。場面のフォルダか、場面をまとめたフォルダを渡す。"""
+    import time
+    import webbrowser
+
+    d = Path(path).resolve()
+    if not d.is_dir():
+        raise SystemExit(f"{d} がありません")
+    if (d / "scene.json").exists():
+        home = page_url(port, mode="").split(f":{port}", 1)[1]
+        srv, port = serve(scene=d, port=port, home=home)
+    else:
+        names = sorted(x.name for x in d.iterdir() if (x / "scene.json").exists())
+        if not names:
+            raise SystemExit(f"{d} に場面（scene.json のあるフォルダ）がありません")
+        home = page_url(port, mode="", scene=f"../scenes/{names[0]}/").split(f":{port}", 1)[1]
+        srv, port = serve(scenes=d, port=port, home=home)
+        print("  場面: " + "、".join(names) + f"（URL の scene=../scenes/<名前>/ で選ぶ）")
+    url = f"http://127.0.0.1:{port}{home}"
+    print(f"  {url}")
+    print("  （止めるときは Ctrl+C）", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        srv.shutdown()
+
+
+def ffmpeg_exe() -> str:
+    """ffmpeg: コマンドとして入っていればそれ、なければ Python の部品（imageio-ffmpeg）に入っているもの。"""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as e:
+        raise SystemExit(f"ffmpeg が見つかりません（{e}）。ffmpeg を入れるか、pip install imageio-ffmpeg を入れてください")
+
+
+def extend_audio(audio: Path, info: dict, scene: Path | None = None) -> Path:
+    """説明のパート（views の after）の音: 本編の長さで切り、そのあとに、パートごとに流す本編の区間の音を小さくして足す。
+    パートに soundFile があれば、本編の音の代わりに、場面のフォルダのその音を使う。"""
+    scene = scene or audio.parent.parent
+    import numpy as np
+    import soundfile as sf
+
+    y, sr = sf.read(audio, dtype="float32")
+    n0 = int(round(info["baseDur"] * sr))
+    pad = lambda a, n: np.concatenate([a, np.zeros((max(0, n - len(a)),) + a.shape[1:], a.dtype)])[:n]
+    out = [pad(y, n0)]
+
+    def other(name):
+        """soundFile: 本編の音ではなく、場面のフォルダの別の音（虫の声だけ、など）。チャンネル数と標本化の速さを本編にそろえる"""
+        z, zr = sf.read(scene / name, dtype="float32")
+        if zr != sr:
+            idx = np.arange(int(len(z) * sr / zr)) * (zr / sr)
+            z = np.stack([np.interp(idx, np.arange(len(z)), c) for c in (z.T if z.ndim > 1 else [z])], -1).astype(np.float32)
+            z = z if y.ndim > 1 or z.shape[1] > 1 else z[:, 0]
+        if y.ndim > 1 and z.ndim == 1:
+            z = np.repeat(z[:, None], y.shape[1], 1)
+        elif y.ndim == 1 and z.ndim > 1:
+            z = z.mean(1)
+        elif y.ndim > 1 and z.shape[1] != y.shape[1]:
+            z = np.repeat(z.mean(1, keepdims=True), y.shape[1], 1)
+        return z
+
+    for A in info["after"]:
+        n = int(round(A["dur"] * sr))
+        s0 = int(round(A["from"] * sr))
+        src = other(A["file"]) if A.get("file") else y
+        piece = pad(src[s0:], n) * float(A.get("gain", 0.6))
+        k = min(n // 2, int(0.15 * sr))
+        ramp = np.linspace(0, 1, k, dtype=np.float32)
+        if piece.ndim > 1:
+            ramp = ramp[:, None]
+        piece[:k] *= ramp
+        piece[n - k :] *= ramp[::-1]
+        out.append(piece)
+    sf.write(audio, np.concatenate(out), sr, subtype="PCM_16")
+    print(f"  本編のあとの説明の部分（{len(info['after'])} 個、{sum(a['dur'] for a in info['after']):.1f} 秒）の音をつないだ")
+    return audio
+
+
+def _open(p, url: str, W: int, H: int, scale: float):
+    """headless の Chromium で撮影台のページを開き、用意ができるまで待つ。(browser, page) を返す。"""
+    import time
+    browser = p.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--force-color-profile=srgb"])
+    page = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=scale)
+    failed = []
+    page.on("requestfailed", lambda r: failed.append(r.url))
+    page.goto(url)
+    end = time.time() + 120
+    while not page.evaluate("!!(document.body.dataset.ready || document.body.dataset.error)"):
+        three = [u for u in failed if "three" in u]
+        if three or time.time() > end:
+            browser.close()
+            msg = ("Three.js を読めませんでした（" + three[0] + "）。撮影台のページは Three.js をネットから読むので、"
+                   "ネットにつながっているか確かめてください" if three else "撮影台のページが 120 秒たっても用意できませんでした")
+            if failed and not three:
+                msg += "\n  読めなかったもの: " + ", ".join(failed[:5])
+            raise SystemExit(msg)
+        page.wait_for_timeout(200)
+    err = page.evaluate("document.body.dataset.error")
+    if err:
+        browser.close()
+        raise SystemExit("ページの読み込みに失敗:\n" + err)
+    return browser, page
+
+
+def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
+        out: str | None = None, view: str = "") -> Path:
+    from playwright.sync_api import sync_playwright
+
+    scene = Path(scene_dir).resolve()
+    data = read_json(scene / "scene.json")
+    W, H = data.get("size", [1920, 1080])
+    ffmpeg = ffmpeg_exe()
+    # alpha（scene.json か views の "alpha": true）: 背景を抜いて、透明つきの .mov（ProRes 4444。編集ソフトに置ける）に書く。
+    #   解説動画のナレーション役（右下・左下に小さく重ねる人物）のため
+    alpha = bool({**data, **((data.get("views") or {}).get(view) or {})}.get("alpha"))
+    # 一部だけ（--from・--to）のときは名前を分ける。同じ名前だと、書き出してあった本編を、短い動画で上書きしてしまう
+    part = "" if t0 is None and t1 is None else f"_{t0 or 0:g}-{'end' if t1 is None else format(t1, 'g')}"
+    outp = Path(out) if out else scene / "build" / f"{scene.name}{'_' + view if view else ''}{part}{'.mov' if alpha else '.mp4'}"
+
+    srv, port = serve(scene=scene)
+    url = page_url(port, view)
+    try:
+        with sync_playwright() as p:
+            browser, page = _open(p, url, W, H, scale)
+            info = page.evaluate("({fps: stage.fps, frames: stage.frames, duration: stage.duration, baseDur: stage.baseDur, events: stage.events, after: stage.after})")
+            fps = info["fps"]
+            from . import sfx
+            sfx.check([e["file"] for e in info["events"]], scene, "scene.json の ")
+            audio = sfx.mix(scene, info["events"], scene / "build" / f"mix{'_' + view if view else ''}.wav")
+            if info["events"]:
+                print(f"  効果音 {len(info['events'])} 個を混ぜた → {audio.name}")
+            if info.get("after"):
+                audio = extend_audio(audio, info, scene)
+            f0 = int(round((t0 or 0) * fps))
+            f1 = min(info["frames"], int(round(t1 * fps)) if t1 is not None else info["frames"])
+            ow, oh = int(W * scale) // 2 * 2, int(H * scale) // 2 * 2
+            cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-i", "-",
+                   "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
+                   "-vf", f"scale={ow}:{oh}", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
+                   "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(outp)]
+            if alpha:
+                cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-",
+                       "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
+                       "-vf", f"scale={ow}:{oh}", "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+                       "-alpha_bits", "16", "-vendor", "apl0", "-c:a", "pcm_s16le", "-ar", "48000", "-shortest", str(outp)]
+            ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            frame = page.locator("#frame")
+            for f in range(f0, f1):
+                page.evaluate(f"stage.seek({f / fps})")
+                shot = (frame.screenshot(type="png", omit_background=True, animations="disabled", caret="hide") if alpha
+                        else frame.screenshot(type="jpeg", quality=95, animations="disabled", caret="hide"))
+                ff.stdin.write(shot)
+                if (f - f0) % fps == 0:
+                    print(f"  {f / fps:6.1f} 秒 / {f1 / fps:.1f}", flush=True)
+            ff.stdin.close()
+            if ff.wait() != 0:
+                raise SystemExit(f"ffmpeg が失敗しました（終わりのコード {ff.returncode}）")
+            browser.close()
+    finally:
+        srv.shutdown()
+    print(f"  → {outp}")
+    return outp
+
+
+def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.5, out: str | None = None) -> Path:
+    """決めた時刻のコマだけを撮って、時刻つきの一覧画像（build/stills.png）にする。見直し用。"""
+    from playwright.sync_api import sync_playwright
+    from PIL import Image, ImageDraw
+    import io
+
+    scene = Path(scene_dir).resolve()
+    data = read_json(scene / "scene.json")
+    W, H = data.get("size", [1920, 1080])
+    srv, port = serve(scene=scene)
+    url = page_url(port, view)
+    shots = []
+    try:
+        with sync_playwright() as p:
+            browser, page = _open(p, url, W, H, scale)
+            frame = page.locator("#frame")
+            for t in times:
+                page.evaluate(f"stage.seek({t})")
+                shots.append(Image.open(io.BytesIO(frame.screenshot(type="png"))).convert("RGB"))
+            browser.close()
+    finally:
+        srv.shutdown()
+    cols = min(4, len(shots))
+    w, h = shots[0].size
+    sheet = Image.new("RGB", (cols * w, ((len(shots) + cols - 1) // cols) * (h + 30)), "white")
+    d = ImageDraw.Draw(sheet)
+    for i, (t, im) in enumerate(zip(times, shots)):
+        x, y = (i % cols) * w, (i // cols) * (h + 30)
+        sheet.paste(im, (x, y + 30))
+        d.text((x + 8, y + 8), f"{t:.3f}s", fill="black")
+    outp = Path(out) if out else scene / "build" / "stills.png"
+    sheet.save(outp)
+    print(f"  → {outp}")
+    return outp

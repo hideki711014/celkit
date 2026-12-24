@@ -1,0 +1,441 @@
+{
+ "frame": [
+  2006,
+  1129
+ ],
+ "cels": {
+  "teacher_up": {
+   "file": "cels/teacher_up.png",
+   "box": [
+    551,
+    94,
+    899,
+    1035
+   ]
+  },
+  "teacher_turnL2": {
+   "file": "cels/teacher_turnL2.png",
+   "box": [
+    543,
+    95,
+    904,
+    1034
+   ],
+   "face": [
+    0,
+    0
+   ]
+  }
+ },
+ "parts": {
+  "teacher_back": {
+   "files": {
+    "_": "cels/teacher_back.png"
+   },
+   "size": [
+    571,
+    674
+   ],
+   "anchor": [
+    990.5,
+    431.0
+   ]
+  },
+  "teacher_headbody": {
+   "files": {
+    "_": "cels/teacher_headbody.png"
+   },
+   "size": [
+    895,
+    1031
+   ],
+   "anchor": [
+    1000.5,
+    613.5
+   ]
+  },
+  "teacher_bangs": {
+   "files": {
+    "_": "cels/teacher_bangs.png"
+   },
+   "size": [
+    259,
+    296
+   ],
+   "anchor": [
+    940.5,
+    293.0
+   ]
+  },
+  "teacher_sideL": {
+   "files": {
+    "_": "cels/teacher_sideL.png"
+   },
+   "size": [
+    163,
+    689
+   ],
+   "anchor": [
+    857.5,
+    498.5
+   ]
+  },
+  "teacher_sideR": {
+   "files": {
+    "_": "cels/teacher_sideR.png"
+   },
+   "size": [
+    140,
+    669
+   ],
+   "anchor": [
+    1138.0,
+    506.5
+   ]
+  },
+  "teacher_t2_back": {
+   "files": {
+    "_": "cels/teacher_t2_back.png"
+   },
+   "size": [
+    558,
+    683
+   ],
+   "anchor": [
+    984.0,
+    438.5
+   ]
+  },
+  "teacher_t2_headbody": {
+   "files": {
+    "_": "cels/teacher_t2_headbody.png"
+   },
+   "size": [
+    900,
+    1028
+   ],
+   "anchor": [
+    995.0,
+    615.0
+   ]
+  },
+  "teacher_t2_bangs": {
+   "files": {
+    "_": "cels/teacher_t2_bangs.png"
+   },
+   "size": [
+    267,
+    303
+   ],
+   "anchor": [
+    912.5,
+    299.5
+   ]
+  },
+  "teacher_t2_sideL": {
+   "files": {
+    "_": "cels/teacher_t2_sideL.png"
+   },
+   "size": [
+    263,
+    704
+   ],
+   "anchor": [
+    880.5,
+    490.0
+   ]
+  },
+  "teacher_t2_sideR": {
+   "files": {
+    "_": "cels/teacher_t2_sideR.png"
+   },
+   "size": [
+    185,
+    666
+   ],
+   "anchor": [
+    1124.5,
+    507.0
+   ]
+  },
+  "teacher_brow": {
+   "files": {
+    "n": "cels/teacher_brow_n.png",
+    "r": "cels/teacher_brow_r.png",
+    "w": "cels/teacher_brow_w.png",
+    "f": "cels/teacher_brow_f.png",
+    "a": "cels/teacher_brow_a.png"
+   },
+   "size": [
+    375,
+    78
+   ],
+   "anchor": [
+    1004.5,
+    391.0
+   ]
+  },
+  "teacher_eyes": {
+   "files": {
+    "o": "cels/teacher_eyes_o.png",
+    "h": "cels/teacher_eyes_h.png",
+    "c": "cels/teacher_eyes_c.png",
+    "l": "cels/teacher_eyes_l.png",
+    "d": "cels/teacher_eyes_d.png",
+    "s": "cels/teacher_eyes_s.png",
+    "m": "cels/teacher_eyes_m.png",
+    "w": "cels/teacher_eyes_w.png",
+    "g": "cels/teacher_eyes_g.png",
+    "u": "cels/teacher_eyes_u.png",
+    "ol": "cels/teacher_eyes_ol.png",
+    "or": "cels/teacher_eyes_or.png",
+    "ou": "cels/teacher_eyes_ou.png",
+    "od": "cels/teacher_eyes_od.png",
+    "oL": "cels/teacher_eyes_o-L.png",
+    "oR": "cels/teacher_eyes_o-R.png",
+    "oU": "cels/teacher_eyes_o-U.png",
+    "oD": "cels/teacher_eyes_o-D.png",
+    "hl": "cels/teacher_eyes_hl.png",
+    "hr": "cels/teacher_eyes_hr.png",
+    "hu": "cels/teacher_eyes_hu.png",
+    "hd": "cels/teacher_eyes_hd.png",
+    "hL": "cels/teacher_eyes_h-L.png",
+    "hR": "cels/teacher_eyes_h-R.png",
+    "hU": "cels/teacher_eyes_h-U.png",
+    "hD": "cels/teacher_eyes_h-D.png",
+    "wl": "cels/teacher_eyes_wl.png",
+    "wr": "cels/teacher_eyes_wr.png",
+    "wu": "cels/teacher_eyes_wu.png",
+    "wd": "cels/teacher_eyes_wd.png",
+    "wL": "cels/teacher_eyes_w-L.png",
+    "wR": "cels/teacher_eyes_w-R.png",
+    "wU": "cels/teacher_eyes_w-U.png",
+    "wD": "cels/teacher_eyes_w-D.png"
+   },
+   "size": [
+    375,
+    135
+   ],
+   "anchor": [
+    1004.5,
+    479.5
+   ],
+   "whole": {
+    "o": "cels/teacher_eyes_o_whole.png",
+    "h": "cels/teacher_eyes_h_whole.png",
+    "l": "cels/teacher_eyes_l_whole.png",
+    "d": "cels/teacher_eyes_d_whole.png",
+    "w": "cels/teacher_eyes_w_whole.png",
+    "g": "cels/teacher_eyes_g_whole.png",
+    "u": "cels/teacher_eyes_u_whole.png",
+    "ol": "cels/teacher_eyes_ol_whole.png",
+    "or": "cels/teacher_eyes_or_whole.png",
+    "ou": "cels/teacher_eyes_ou_whole.png",
+    "od": "cels/teacher_eyes_od_whole.png",
+    "oL": "cels/teacher_eyes_o-L_whole.png",
+    "oR": "cels/teacher_eyes_o-R_whole.png",
+    "oU": "cels/teacher_eyes_o-U_whole.png",
+    "oD": "cels/teacher_eyes_o-D_whole.png",
+    "hl": "cels/teacher_eyes_hl_whole.png",
+    "hr": "cels/teacher_eyes_hr_whole.png",
+    "hu": "cels/teacher_eyes_hu_whole.png",
+    "hd": "cels/teacher_eyes_hd_whole.png",
+    "hL": "cels/teacher_eyes_h-L_whole.png",
+    "hR": "cels/teacher_eyes_h-R_whole.png",
+    "hU": "cels/teacher_eyes_h-U_whole.png",
+    "hD": "cels/teacher_eyes_h-D_whole.png",
+    "wl": "cels/teacher_eyes_wl_whole.png",
+    "wr": "cels/teacher_eyes_wr_whole.png",
+    "wu": "cels/teacher_eyes_wu_whole.png",
+    "wd": "cels/teacher_eyes_wd_whole.png",
+    "wL": "cels/teacher_eyes_w-L_whole.png",
+    "wR": "cels/teacher_eyes_w-R_whole.png",
+    "wU": "cels/teacher_eyes_w-U_whole.png",
+    "wD": "cels/teacher_eyes_w-D_whole.png"
+   }
+  },
+  "teacher_mouth": {
+   "files": {
+    "X": "cels/teacher_mouth_X.png",
+    "A": "cels/teacher_mouth_A.png",
+    "E": "cels/teacher_mouth_E.png",
+    "I": "cels/teacher_mouth_I.png",
+    "U": "cels/teacher_mouth_U.png",
+    "O": "cels/teacher_mouth_O.png",
+    "S": "cels/teacher_mouth_S.png",
+    "P": "cels/teacher_mouth_P.png",
+    "F": "cels/teacher_mouth_F.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    1004.5,
+    656.0
+   ]
+  },
+  "teacher_cheek": {
+   "files": {
+    "n": "cels/teacher_cheek_n.png",
+    "b": "cels/teacher_cheek_b.png"
+   },
+   "size": [
+    350,
+    88
+   ],
+   "anchor": [
+    1007.0,
+    564.0
+   ],
+   "blend": "multiply"
+  },
+  "teacher_t2_brow": {
+   "files": {
+    "n": "cels/teacher_t2_brow_n.png",
+    "r": "cels/teacher_t2_brow_r.png",
+    "w": "cels/teacher_t2_brow_w.png",
+    "f": "cels/teacher_t2_brow_f.png",
+    "a": "cels/teacher_t2_brow_a.png"
+   },
+   "size": [
+    375,
+    100
+   ],
+   "anchor": [
+    959.5,
+    410.0
+   ]
+  },
+  "teacher_t2_eyes": {
+   "files": {
+    "o": "cels/teacher_t2_eyes_o.png",
+    "h": "cels/teacher_t2_eyes_h.png",
+    "c": "cels/teacher_t2_eyes_c.png",
+    "l": "cels/teacher_t2_eyes_l.png",
+    "d": "cels/teacher_t2_eyes_d.png",
+    "s": "cels/teacher_t2_eyes_s.png",
+    "m": "cels/teacher_t2_eyes_m.png",
+    "w": "cels/teacher_t2_eyes_w.png",
+    "g": "cels/teacher_t2_eyes_g.png",
+    "u": "cels/teacher_t2_eyes_u.png",
+    "ol": "cels/teacher_t2_eyes_ol.png",
+    "or": "cels/teacher_t2_eyes_or.png",
+    "ou": "cels/teacher_t2_eyes_ou.png",
+    "od": "cels/teacher_t2_eyes_od.png",
+    "oL": "cels/teacher_t2_eyes_o-L.png",
+    "oR": "cels/teacher_t2_eyes_o-R.png",
+    "oU": "cels/teacher_t2_eyes_o-U.png",
+    "oD": "cels/teacher_t2_eyes_o-D.png",
+    "hl": "cels/teacher_t2_eyes_hl.png",
+    "hr": "cels/teacher_t2_eyes_hr.png",
+    "hu": "cels/teacher_t2_eyes_hu.png",
+    "hd": "cels/teacher_t2_eyes_hd.png",
+    "hL": "cels/teacher_t2_eyes_h-L.png",
+    "hR": "cels/teacher_t2_eyes_h-R.png",
+    "hU": "cels/teacher_t2_eyes_h-U.png",
+    "hD": "cels/teacher_t2_eyes_h-D.png",
+    "wl": "cels/teacher_t2_eyes_wl.png",
+    "wr": "cels/teacher_t2_eyes_wr.png",
+    "wu": "cels/teacher_t2_eyes_wu.png",
+    "wd": "cels/teacher_t2_eyes_wd.png",
+    "wL": "cels/teacher_t2_eyes_w-L.png",
+    "wR": "cels/teacher_t2_eyes_w-R.png",
+    "wU": "cels/teacher_t2_eyes_w-U.png",
+    "wD": "cels/teacher_t2_eyes_w-D.png"
+   },
+   "size": [
+    375,
+    135
+   ],
+   "anchor": [
+    961.5,
+    488.5
+   ],
+   "whole": {
+    "o": "cels/teacher_t2_eyes_o_whole.png",
+    "h": "cels/teacher_t2_eyes_h_whole.png",
+    "l": "cels/teacher_t2_eyes_l_whole.png",
+    "d": "cels/teacher_t2_eyes_d_whole.png",
+    "w": "cels/teacher_t2_eyes_w_whole.png",
+    "g": "cels/teacher_t2_eyes_g_whole.png",
+    "u": "cels/teacher_t2_eyes_u_whole.png",
+    "ol": "cels/teacher_t2_eyes_ol_whole.png",
+    "or": "cels/teacher_t2_eyes_or_whole.png",
+    "ou": "cels/teacher_t2_eyes_ou_whole.png",
+    "od": "cels/teacher_t2_eyes_od_whole.png",
+    "oL": "cels/teacher_t2_eyes_o-L_whole.png",
+    "oR": "cels/teacher_t2_eyes_o-R_whole.png",
+    "oU": "cels/teacher_t2_eyes_o-U_whole.png",
+    "oD": "cels/teacher_t2_eyes_o-D_whole.png",
+    "hl": "cels/teacher_t2_eyes_hl_whole.png",
+    "hr": "cels/teacher_t2_eyes_hr_whole.png",
+    "hu": "cels/teacher_t2_eyes_hu_whole.png",
+    "hd": "cels/teacher_t2_eyes_hd_whole.png",
+    "hL": "cels/teacher_t2_eyes_h-L_whole.png",
+    "hR": "cels/teacher_t2_eyes_h-R_whole.png",
+    "hU": "cels/teacher_t2_eyes_h-U_whole.png",
+    "hD": "cels/teacher_t2_eyes_h-D_whole.png",
+    "wl": "cels/teacher_t2_eyes_wl_whole.png",
+    "wr": "cels/teacher_t2_eyes_wr_whole.png",
+    "wu": "cels/teacher_t2_eyes_wu_whole.png",
+    "wd": "cels/teacher_t2_eyes_wd_whole.png",
+    "wL": "cels/teacher_t2_eyes_w-L_whole.png",
+    "wR": "cels/teacher_t2_eyes_w-R_whole.png",
+    "wU": "cels/teacher_t2_eyes_w-U_whole.png",
+    "wD": "cels/teacher_t2_eyes_w-D_whole.png"
+   }
+  },
+  "teacher_t2_mouth": {
+   "files": {
+    "X": "cels/teacher_t2_mouth_X.png",
+    "A": "cels/teacher_t2_mouth_A.png",
+    "E": "cels/teacher_t2_mouth_E.png",
+    "I": "cels/teacher_t2_mouth_I.png",
+    "U": "cels/teacher_t2_mouth_U.png",
+    "O": "cels/teacher_t2_mouth_O.png",
+    "S": "cels/teacher_t2_mouth_S.png",
+    "P": "cels/teacher_t2_mouth_P.png",
+    "F": "cels/teacher_t2_mouth_F.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    951.5,
+    659.0
+   ]
+  },
+  "teacher_t2_cheek": {
+   "files": {
+    "n": "cels/teacher_t2_cheek_n.png",
+    "b": "cels/teacher_t2_cheek_b.png"
+   },
+   "size": [
+    343,
+    80
+   ],
+   "anchor": [
+    967.5,
+    567.0
+   ],
+   "blend": "multiply"
+  }
+ },
+ "view": [
+  167,
+  94,
+  1672,
+  941
+ ],
+ "poseSets": {
+  "teacher": {
+   "poses": {
+    "front": "teacher_front",
+    "turnL2": "teacher_turnL2"
+   },
+   "between": {}
+  }
+ }
+}

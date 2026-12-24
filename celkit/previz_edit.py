@@ -1,0 +1,1272 @@
+"""撮影と編集（`celkit previz <場面> --edit`）
+
+描いた絵（原画・中割り）を「露出の表」（どの絵を何コマ見せるか）で並べ、背景の写し（previz --bg）に重ねて、
+画面動・心の中・白コマ・光の輪・提灯の灯り・手前の物を入れ、カットをつないだ 1 本にする。お金はかからない（コードだけ）。
+同じ絵で時間の組み方を変えた案（try）を、並べて見比べる動画も作る（技術①: 時間の伸び縮みを編集で決める）。
+
+art.json の previz.edit:
+  "film": ["c1", "c2", "c3", "c4"],             つなぐ順。previz の cuts の名前か、層を流すカット（下の follow）
+  "cuts": {
+    "c1": {"follow": "c1_paint"},                層を流すカット（bg/<名前>_follow.json）を等倍・ブレつきで書き出す
+    "c3": {
+      "sheet": "k01 3, f003 3, obake 1, 白 1, k05 7, tA/tB 2 54",
+          露出の表。「絵 コマ数」をカンマで並べる。絵はカットの名前を省いた名前（k01 = c3k01、f003 = c3f003、obake = c3obake）。
+          「白 1」は白コマ、「黒 1」は黒コマ。「tA/tB 2 54」は 2 枚を 2 コマずつ交互に、合わせて 54 コマ。コマ数の合計がカットの長さになる
+      "src": {"obake": 22},
+          描いたプリビズのコマが名前から分からない絵の、元のコマ。書かなければ、名前の頭が同じ原画（k02tA → k02）のコマ。
+          カメラが動くカットでは、絵を止めても、元のコマのカメラから今のカメラへ、人形の写り方に合わせて動かす（大きさと位置）
+      "motion": "src/previz/motion_old.json",
+          書けば、絵を動かす人形の関節を、その動きの数から取る（art/ からの場所）。プリビズの人形をあとで直したとき、
+          直す前の人形から描いたカットの絵を、描いたときの関節のまま置くため（書かなければ src/previz/motion.json）
+      "fx": [...],                                撮影の効果（下）
+      "sfx": [{"at": "k05", "file": "builtin:taiko", "gain": 1.0}],  音（celkit/sfx.py の builtin か、場面フォルダの音声）
+          音声ファイルには start・dur・fade_in・fade_out・gain_db・env [[秒, dB]]・lowpass [[秒, Hz]] も書ける（48 kHz のステレオで混ぜる。_sfx_clip）。
+          "align": "voice" は声の立ち上がりを at のコマの頭に合わせる。"level": -20 は鳴っている所の大きさをそろえる。"loop": true は dur までくり返す
+      "book": {"image": "src/draw/c3_desk.png", "at": 0, "arms": "src/draw/{}_arm.png", "arms_for": ["k01", "k02"]},
+          主の人より手前にある机など（0〜255 の濃さか、1 色の地に「机だけ残して」描かせた絵。絵の台紙と同じ大きさ、at のコマのカメラ）。人はその後ろに入る。
+          arms は、机の上に出す腕・手・持つ物の型（{} は人とカットのついた絵の名前。例 dancer_c3k01）。1 色の地に「腕だけ残して」描かせた絵でよい。
+          arms_for は型のある絵（書かなければ全部の絵に要る）。体 → 机 → 腕 の順に重なる（celkit/film.py の先頭）
+      "others": [{                                2 人目からの人。主の人（draw.name）の絵の上に重ねる
+        "name": "adult",                          絵は art/src/draw/<name>_<カット><絵>.png（緑の上）
+        "sheet": "k01 91, f091 2, f093 2, k02 5", その人の露出の表（主の表と同じコマ数）
+        "src": {"k01": 84, "f091": 91},           どの絵も、描いたプリビズのコマ（カメラが動くカットでは、そのコマのカメラから今のカメラへ動かす）
+        "keys": "src/previz/adult/k_c4/keys/keys.json",   絵の台紙の大きさとずれ（size・offset。2 倍の台紙でもよい）
+        "motion": "src/previz/adult/motion.json",         その人の人形の関節（カメラの動きに合わせて動かすため）
+        "book": {"image": "src/draw/adult_c4_book.png", "at": 84}
+            その人より手前の背景（手すり・綱など。0〜255 の濃さ）。絵と同じ台紙の、at のコマのカメラで作る。その人の絵の濃さから引く。
+            背景の写しはそのまま見えるので、手前の物は背景の絵のまま。arms・arms_for は上の book と同じ
+      }]
+          主の人より手前（カメラに近い）の人だけ。心の中（sink）・光の輪（ring）はこの人を見ない
+    }
+  },
+  "try": {"c3 組み方": {"cut": "c3", "variants": {"A 台本どおり": {}, "B タメを長く": {"sheet": "..."}}}}
+      見比べる案。variants の中身で、カットの sheet・fx・sfx を替える（"shake": "hand" は画面動の種類だけ替える）。
+      try_<組>.mp4 に 2〜3 案と露出の表を 1 画面に並べ、案ごとの等倍 try_<組>_<案>.mp4（音つき）も作る
+
+fx の at はカットの中のコマ番号か、露出の表の絵の名前（その絵が最初に出るコマ）。"k05+2" のように足せる。
+  {"shake": "v" | "vh" | "hand", "at": "k05", "amp": 28, "frames": 12}
+      画面動。最初のコマは下へ大きく、だんだん小さく。v は縦だけ、vh は縦が主で横を少し、hand は手ブレ風（縦横ふぞろい）。amp は 1920 幅の px
+  {"lines": ["src/fx/lines_0.png", "src/fx/lines_1.png"], "center": [0.44, 0.4], "at": 2, "frames": 12, "every": 2}
+      集中線。白の上に黒い線の絵（中心は絵の真ん中）を、center（見せたい所。画面の横・縦 0〜1）に合わせてかけ合わせ、every コマずつ替える
+  {"nudge": true, "at": "k05", "dy": [0, 3, 5, 6, 6, 6, 3], "who": ["dancer", "adult"]}
+      ずらし。そのコマから 1 コマずつ、人の絵だけを動かす（1920 幅の px、下が正。dx もある）。当たって沈む・溜める。who を書かなければ主の人
+  {"invert": true, "at": 9, "frames": 8}
+      反転（ネガ）
+  {"sink": "#1b2240", "at": 24, "to": 36, "low": "#10152c"}
+      心の中: 背景（写しと手前の層の提灯など）を一色に沈める。at から to までで変わり、あとは沈んだまま。low を書くと下へ向かってその色へ。
+      "keep": 0.0〜1 で手前の層（太鼓）を残す割合（1 = 沈めない）
+  {"ring": {"center": [x, y, z], "normal": [0, 1, 0], "r": [0.27, 1.4]}, "at": "k05", "frames": 9, "count": 2, "color": "#fff1cf"}
+      光の輪: 場所の中の円（太鼓の面など）を写して広げ、消す。真ん中は数コマ光る。
+      "style": "dust" で、線ではなく細かい光の粒を同じ速さで広げる（"n": 1 輪の粒の数、"size": [小, 大] px、"spread": 輪からの散らばり（半径の割合））。
+      粒は、カメラから見て場所の形（"occluders": 名前のリスト、既定は太鼓と台）の陰になる所と、人物の絵より奥になる所では見せない
+      "flash_at": [x, y] で、真ん中の光を、描いた絵の当たる所（画面の px、art.json の size の大きさで）に置く。カメラが止まったカットだけ。
+      書かなければ輪の真ん中（3D）を写した所。3D の面の真ん中がカメラから太鼓の陰になるときや、描いた太鼓が 3D とずれるときに
+     （光が太鼓の面より向こうから出ているように見えた）
+  {"lift": ["yagura_cloth_1"], "raise": [[0, 0.18], [48, 0.18], [62, 0]]}
+      場所の形の壁（wall）のうち、カメラと人物の間にあるときだけ、背景の写しのその所を人物の上に重ねる（足が幕の上に浮かないように）。
+      raise は [コマ, m] の折れ線で、重ねる所の上のふちを上げる。描いた背景の壁が 3D より高いコマ（入れ子の寄りの絵など）で、絵の壁の上のふちに合わせる
+  {"lanterns": {"center": [0, -0.6], "hits": ["k02", "k04"], "radius": [3, 6], "speed": 18, "rest_after": 30, "extra": ["nest_lant_r"]}}
+      提灯をともす。場所の綱の玉（rope の beads）と、extra に書いた名前の円柱を提灯とし、center（m）からの近さの順に、
+      hits の打つコマごとに radius[k] m までを、speed m/秒で外へ広げてともす。最後の打ちのあと rest_after コマで残りを全部ともす。
+      カメラから見て場所の形（箱・壁・円柱）に隠れた提灯は光らせない
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from . import effects as EF
+from .previz import cam_u, load_cfg, motion_index
+from .previz_bg import douga_seq, follow_frames, front_path, plate_path, push_start
+from .previz_finish import cam_pose, cam_tb
+
+WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
+
+
+def _font(size: int):
+    for f in ("C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/YuGothM.ttc", "C:/Windows/Fonts/msgothic.ttc",
+              "/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"):
+        if Path(f).exists():
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
+
+
+def _rgb(h: str) -> np.ndarray:
+    h = h.lstrip("#")
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
+
+
+def _smooth(u):
+    u = min(max(u, 0.0), 1.0)
+    return u * u * (3 - 2 * u)
+
+
+# ---------------------------------------------------------------- 露出の表
+
+def parse_sheet(text: str, cut: str) -> list[str]:
+    """露出の表の文 → コマごとの絵の名前（カットの名前つき。白コマは "白"、黒コマは "黒"）"""
+    out = []
+    for tok in [t.strip() for t in re.split(r"[,、\n]", text) if t.strip()]:
+        p = tok.split()
+        if "/" in p[0]:
+            names = [_full(x, cut) for x in p[0].split("/")]
+            each, total = int(p[1]), int(p[2]) if len(p) > 2 else int(p[1]) * len(names)
+            out += [names[(k // each) % len(names)] for k in range(total)]
+        else:
+            n = int(p[1]) if len(p) > 1 else 1
+            out += [_full(p[0], cut)] * n
+    return out
+
+
+def _full(name: str, cut: str) -> str:
+    if name in WHITE:
+        return "白"
+    if name in BLACK:
+        return "黒"
+    return name if name.startswith(cut) else cut + name
+
+
+def resolve_at(at, frames: list[str], cut: str) -> int:
+    """fx の at（コマ番号か、絵の名前 + 足すコマ）→ カットの中のコマ番号"""
+    if isinstance(at, (int, float)):
+        return int(at)
+    m = re.fullmatch(r"\s*([^+\-\s]+)\s*([+\-]\s*\d+)?\s*", str(at))
+    if not m:
+        raise SystemExit(f"fx の at が読めません: {at}")
+    nm, off = _full(m.group(1), cut), int(m.group(2).replace(" ", "")) if m.group(2) else 0
+    if nm not in frames:
+        raise SystemExit(f"fx の at の絵 {nm} が露出の表にありません")
+    return frames.index(nm) + off
+
+
+# ---------------------------------------------------------------- カメラと人形
+
+class Cam:
+    def __init__(self, cut: dict, i: int, fps: int, W: int, H: int):
+        u = cam_u(cut, i, fps)
+        self.pos, self.fw, self.rt, self.up, self.lens = cam_pose(cut["camera"], cut.get("to_camera"), u)
+        self.f = self.lens / 36.0 * W
+        self.W, self.H = W, H
+        _, sx, sy = cam_tb(cut["camera"], cut.get("to_camera"), u)   # 撮影台の T.B. の枠のずれ（tb がなければ 0）
+        self.c0x, self.c0y = W / 2 - sx * W, H / 2 + sy * W   # カメラの向きの先が写る所（px。tb がなければ画面のまん中）
+
+    def proj(self, P):
+        q = np.asarray(P, float) - self.pos
+        z = q @ self.fw
+        z = np.where(np.abs(z) < 1e-6, 1e-6, z)
+        return np.stack([(q @ self.rt) / z * self.f + self.c0x, self.c0y - (q @ self.up) / z * self.f], -1), z
+
+
+def fit_sim(a: np.ndarray, b: np.ndarray):
+    """b ≈ s·a + t（回さない）の s と t"""
+    ma, mb = a.mean(0), b.mean(0)
+    da, db = a - ma, b - mb
+    s = float((da * db).sum() / max(1e-9, (da * da).sum()))
+    return s, mb - s * ma
+
+
+# ---------------------------------------------------------------- 場所の形（隠れの調べ・壁）
+
+def _seg_box(p0, p1, lo, hi):
+    """線分 p0→p1 が箱に入る所の割合 t（0〜1）。入らなければ None"""
+    d = p1 - p0
+    t0, t1 = 0.0, 1.0
+    for k in range(3):
+        if abs(d[k]) < 1e-9:
+            if p0[k] < lo[k] or p0[k] > hi[k]:
+                return None
+            continue
+        a, b = (lo[k] - p0[k]) / d[k], (hi[k] - p0[k]) / d[k]
+        a, b = min(a, b), max(a, b)
+        t0, t1 = max(t0, a), min(t1, b)
+        if t0 > t1:
+            return None
+    return t0
+
+
+def _seg_cyl(p0, p1, A, B, r):
+    """線分と円柱（A→B、半径 r）が交わる最初の t（だいたい。側面と蓋）"""
+    ax = B - A
+    L = float(np.linalg.norm(ax))
+    if L < 1e-9:
+        return None
+    ax = ax / L
+    ts = np.linspace(0.0, 1.0, 64)
+    q = p0[None, :] + (p1 - p0)[None, :] * ts[:, None] - A[None, :]
+    h = q @ ax
+    hit = (h >= 0) & (h <= L) & (np.linalg.norm(q - h[:, None] * ax[None, :], axis=1) <= r)
+    return float(ts[hit][0]) if hit.any() else None
+
+
+class Occluders:
+    """カメラから提灯までの間に、場所の形（箱・壁・円柱）があるかを調べる。人と綱と柵は数えない"""
+
+    def __init__(self, items: list[dict], skip: set):
+        self.boxes, self.cyls = [], []
+        for it in items:
+            if it.get("cel") or it.get("name") in skip:
+                continue
+            t = it.get("type")
+            if t == "box":
+                self.boxes.append((np.array([it["x"][0], it["y"][0], it["z"][0]], float), np.array([it["x"][1], it["y"][1], it["z"][1]], float)))
+            elif t == "wall":
+                a, b = np.array(it["from"], float), np.array(it["to"], float)
+                th = float(it.get("thick", 0.02)) / 2 + 0.01
+                lo = np.minimum(a, b) - th
+                hi = np.maximum(a, b) + th
+                self.boxes.append((np.array([lo[0], lo[1], it["z"][0]]), np.array([hi[0], hi[1], it["z"][1]])))
+            elif t == "cylinder":
+                if "from" in it:
+                    A, B = np.array(it["from"], float), np.array(it["to"], float)
+                else:
+                    A = np.array([*it["at"], it["z"][0]], float)
+                    B = np.array([*it["at"], it["z"][1]], float)
+                r = float(it.get("radius", 0.1))
+                if r >= 0.05:
+                    self.cyls.append((A, B, r))
+
+    def hidden(self, cam_pos, P, margin: float = 0.25) -> bool:
+        d = P - cam_pos
+        L = float(np.linalg.norm(d))
+        p1 = cam_pos + d * max(0.0, (L - margin) / L)      # 提灯そのものの近くは数えない
+        for lo, hi in self.boxes:
+            if _seg_box(cam_pos, p1, lo, hi) is not None:
+                return True
+        for A, B, r in self.cyls:
+            if _seg_cyl(cam_pos, p1, A, B, r) is not None:
+                return True
+        return False
+
+
+def lanterns_of(cfg: dict, cut: str, extra_names: list[str]) -> list[dict]:
+    """場所の綱の玉と、extra の名前の円柱（提灯）→ [{"c": 真ん中, "r": 半径, "h": 長さ}]"""
+    items = list(cfg["set"]["items"]) + list(((cfg.get("bg") or {}).get("fg") or {}).get(cut, {}).get("extra", []))
+    out = []
+    for it in items:
+        if it.get("type") == "rope" and it.get("beads"):
+            A, B = np.array(it["from"], float), np.array(it["to"], float)
+            sag, bd = float(it.get("sag", 0.0)), it["beads"]
+            m = max(1, int(np.linalg.norm(B - A) / float(bd.get("every", 1.5))))
+            ln = float(bd.get("length", 0.3))
+            for i in range(1, m + 1):      # celkit/tools/previz_bg_blender.py の玉と同じ置き方
+                u = i / (m + 0.5)
+                p = A + (B - A) * u - np.array([0, 0, sag * 4 * u * (1 - u)])
+                out.append({"c": p - np.array([0, 0, 0.02 + ln / 2]), "r": float(bd.get("radius", 0.12)), "h": ln,
+                            "name": f"{it.get('name')}_b{i}"})
+        elif it.get("type") == "cylinder" and it.get("name") in extra_names and "at" in it and float(it.get("radius", 0)) >= 0.05:
+            z0, z1 = it["z"]
+            out.append({"c": np.array([*it["at"], (z0 + z1) / 2], float), "r": float(it["radius"]), "h": z1 - z0, "name": it["name"]})
+    return out
+
+
+# ---------------------------------------------------------------- 効果
+
+def shake_offsets(kind: str, amp: float, frames: int, seed: int = 7) -> list[tuple[float, float]]:
+    """画面動のずれ（px、1920 幅）。最初のコマは下へ大きく"""
+    out = []
+    rng = np.random.default_rng(seed)
+    for k in range(frames):
+        env = (1 - k / frames) ** 1.3
+        if kind == "hand":
+            if k == 0:
+                dx, dy = 0.25 * amp, amp
+            else:
+                dx, dy = rng.uniform(-0.75, 0.75) * amp * env, rng.uniform(-0.8, 0.8) * amp * env
+        else:
+            dy = amp * (-0.72) ** k * env
+            dx = 0.0 if kind == "v" else 0.35 * amp * math.sin(1.9 * k + 0.5) * 0.72 ** k * env
+        out.append((dx, dy))
+    return out
+
+
+def _shift(fr: np.ndarray, dx: float, dy: float) -> np.ndarray:
+    """絵全体をずらす。はみ出た所は端の色を伸ばす（数コマで動くので目立たない）"""
+    ix, iy = int(round(dx)), int(round(dy))
+    if ix == 0 and iy == 0:
+        return fr
+    H, W = fr.shape[:2]
+    p = max(abs(ix), abs(iy)) + 1
+    pad = np.pad(fr, ((p, p), (p, p), (0, 0)), mode="edge")
+    return pad[p - iy:p - iy + H, p - ix:p - ix + W]
+
+
+def sink_target(W: int, H: int, top: str, low: str | None) -> np.ndarray:
+    a, b = _rgb(top), _rgb(low or top)
+    g = np.linspace(0, 1, H, dtype=np.float32)[:, None, None] ** 1.2
+    return np.broadcast_to(a * (1 - g) + b * g, (H, W, 3)).astype(np.float32)
+
+
+def _blur(x: np.ndarray, r: float, down: int = 4) -> np.ndarray:
+    """(H, W) か (H, W, 3) を、縮めてぼかして戻す（光のにじみ）"""
+    H, W = x.shape[:2]
+    ch = x if x.ndim == 3 else x[..., None]
+    outs = []
+    for c in range(ch.shape[2]):
+        im = Image.fromarray((np.clip(ch[..., c], 0, 1) * 255).astype(np.uint8))
+        im = im.resize((max(1, W // down), max(1, H // down)), Image.BILINEAR).filter(ImageFilter.GaussianBlur(max(0.5, r / down)))
+        outs.append(np.asarray(im.resize((W, H), Image.BILINEAR), np.float32) / 255)
+    y = np.stack(outs, -1)
+    return y if x.ndim == 3 else y[..., 0]
+
+
+def ring_layer(cam: Cam, R: dict, p: float, W: int, H: int, width: float) -> np.ndarray:
+    """場所の中の円（R: center・normal・r）を、広がりの割合 p（0〜1）で写した線（0〜1）"""
+    C, N = np.array(R["center"], float), np.array(R.get("normal", [0, 1, 0]), float)
+    N /= np.linalg.norm(N)
+    u = np.cross(N, [0, 0, 1.0]) if abs(N[2]) < 0.9 else np.cross(N, [1.0, 0, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(N, u)
+    r0, r1 = R.get("r", [0.27, 1.2])
+    r = r0 + (r1 - r0) * (1 - (1 - p) ** 2.2)
+    th = np.linspace(0, 2 * np.pi, 180)
+    P = C[None, :] + r * (np.cos(th)[:, None] * u[None, :] + np.sin(th)[:, None] * v[None, :])
+    xy, z = cam.proj(P)
+    im = Image.new("L", (W * 2, H * 2), 0)
+    d = ImageDraw.Draw(im)
+    pts = [(float(x) * 2, float(y) * 2) for (x, y), zz in zip(xy, z) if zz > 0.05]
+    if len(pts) > 2:
+        d.line(pts + [pts[0]], fill=255, width=max(2, int(round(width * 2))), joint="curve")
+    return np.asarray(im.resize((W, H), Image.BILINEAR), np.float32) / 255
+
+
+def dust_parts(n: int, seed: int, size=(1.0, 2.6), spread: float = 0.06) -> dict:
+    """光の粒（1 輪ぶん）: 角度・輪からのずれ・大きさ・明るさ・消える時・またたきの位相"""
+    rng = np.random.default_rng(seed)
+    big = rng.random(n) < 0.08
+    return {"th": rng.uniform(0, 2 * np.pi, n), "j": rng.normal(0, spread, n),
+            "sz": np.where(big, size[1] * rng.uniform(1.0, 1.4, n), rng.uniform(size[0], size[1], n)),
+            "b": rng.uniform(0.45, 1.0, n) * np.where(big, 1.25, 1.0), "die": rng.uniform(0.5, 1.05, n),
+            "ph": rng.uniform(0, 2 * np.pi, n), "lag": rng.uniform(-0.05, 0.05, n)}
+
+
+def dust_layer(cam: Cam, R: dict, p: float, parts: dict, W: int, H: int, rel: int, vis=None) -> np.ndarray:
+    """光の粒を、輪と同じ広がり（p）で写した明るさ（0〜）。粒ごとに少し遅れ・先行し、輪の外と内へ散り、ばらばらに消える"""
+    C, N = np.array(R["center"], float), np.array(R.get("normal", [0, 1, 0]), float)
+    N /= np.linalg.norm(N)
+    u = np.cross(N, [0, 0, 1.0]) if abs(N[2]) < 0.9 else np.cross(N, [1.0, 0, 0])
+    u /= np.linalg.norm(u)
+    v = np.cross(N, u)
+    r0, r1 = R.get("r", [0.27, 1.2])
+    pp = np.clip(p + parts["lag"], 0, 1)
+    r = r0 + (r1 - r0) * (1 - (1 - pp) ** 2.2)
+    rr = r * (1 + parts["j"] * (0.35 + pp))                    # 広がるほど散る
+    P = C[None, :] + rr[:, None] * (np.cos(parts["th"])[:, None] * u[None, :] + np.sin(parts["th"])[:, None] * v[None, :])
+    xy, z = cam.proj(P)
+    live = np.clip((parts["die"] - p) / 0.12, 0, 1)            # 消える時の少し前から薄く
+    if vis is not None:
+        live = live * vis(P, xy, z)
+    tw = 0.65 + 0.35 * np.sin(parts["ph"] + 2.3 * rel)         # またたき
+    val = parts["b"] * live * tw
+    im = Image.new("L", (W * 2, H * 2), 0)
+    d = ImageDraw.Draw(im)
+    for (x, y), zz, sz, a in zip(xy, z, parts["sz"] * (1 - 0.35 * p), val):
+        if zz <= 0.05 or a < 0.02:
+            continue
+        q = max(0.6, float(sz)) * 2
+        d.ellipse((x * 2 - q, y * 2 - q, x * 2 + q, y * 2 + q), fill=int(min(255, 255 * a)))
+    return np.asarray(im.resize((W, H), Image.BILINEAR), np.float32) / 255
+
+
+def mix_key(rgb: np.ndarray, color: str):
+    """半分すけた物（オバケのばちの尾）の抜き: 緑みのある所を「その物の色と緑の混ざり」とみて、混ざり具合を透明度にし、緑を引いて元の色に戻す。
+    ふつうの抜き（key_green）は、うすく緑の混ざった尾を絵として残し、黄緑の尾になってしまう"""
+    im = rgb.astype(np.float32)
+    G = np.array([0, 255, 0], np.float32)
+    Wd = _rgb(color) * 255
+    ex = im[..., 1] - np.maximum(im[..., 0], im[..., 2])
+    mix = np.clip(((im - G) @ (Wd - G)) / float((Wd - G) @ (Wd - G)), 0, 1)
+    a = np.where(ex > 8, mix, 1.0)
+    fg = (im - (1 - a)[..., None] * G) / np.maximum(a, 1e-3)[..., None]
+    fg[..., 1] = np.minimum(fg[..., 1], np.maximum(fg[..., 0], fg[..., 2]))
+    return np.clip(fg, 0, 255), a
+
+
+# ---------------------------------------------------------------- 1 カット
+
+class CutEditor:
+    def __init__(self, scene: Path, cfg: dict, cut: dict, spec: dict, seq: dict, keyed_cache: dict):
+        self.scene, self.cfg, self.cut, self.spec = scene, cfg, cut, spec
+        self.art = scene / "art"
+        self.out = self.art / "src" / "previz"
+        self.bgd = self.out / "bg"
+        self.fps = int(cfg.get("fps", 24))
+        self.W, self.H = cfg.get("size", [1920, 1080])
+        self.person = (cfg.get("draw") or {}).get("name", "dancer")
+        meta = json.loads((self.out / "keys" / "keys.json").read_text(encoding="utf-8"))
+        self.ox, self.oy = meta["offset"]
+        mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
+        self.mot = json.loads(mp.read_text(encoding="utf-8"))["joints"]
+        cn = cut["name"]
+        self.n_prev = max(1, round((cut["to"] - cut["from"]) * self.fps))
+        src = {nm: i for i, nm in seq.get(cn, [])}
+        self.frames = parse_sheet(spec["sheet"], cn) if spec.get("sheet") else self._default_sheet(seq.get(cn, []))
+        self.n = len(self.frames)
+        self.src = {}
+        for nm in set(self.frames):
+            if nm in COVER:
+                continue
+            short = nm[len(cn):]
+            if short in (spec.get("src") or {}):
+                v = spec["src"][short]
+                self.src[nm] = src[_full(v, cn)] if isinstance(v, str) else int(v)
+            elif nm in src:
+                self.src[nm] = src[nm]
+            else:
+                base = [k for k in src if nm.startswith(k)]
+                if not base:
+                    raise SystemExit(f"{nm} の元のコマが分かりません（edit.cuts.{cn}.src に書く）")
+                self.src[nm] = src[max(base, key=len)]
+            if not (self.art / "src" / "draw" / f"{self.person}_{nm}.png").exists():
+                raise SystemExit(f"絵がありません: art/src/draw/{self.person}_{nm}.png")
+        self.cache = keyed_cache
+        self.fx = spec.get("fx", [])
+        self._prep_fx()
+        self.others = [self._other(o) for o in spec.get("others", [])]   # 2 人目からの人
+        for _, who, _e in self.nudges:
+            for w in who - {self.person} - {O["name"] for O in self.others}:
+                raise SystemExit(f"edit.cuts.{cn} の nudge の who の {w} は、このカットにいません")
+        self.book, self._arms = None, {}
+        if spec.get("book"):                        # 主の人より手前の机など
+            b = spec["book"]
+            self.book = {"im": self._book_image(b["image"]), "at": resolve_at(b.get("at", 0), self.frames, cn), "arms": b.get("arms"), "for": b.get("arms_for")}
+
+    def _default_sheet(self, have):
+        fr = []
+        for k in range(self.n_prev):
+            ks = [nm for i, nm in have if i <= k]
+            fr.append(ks[-1] if ks else have[0][1])
+        return fr
+
+    # カメラのコマ: 表がプリビズと同じ長さならそのまま、違えば割合で
+    def cam_index(self, i: int) -> int:
+        if self.n == self.n_prev or self.n <= 1:
+            return min(i, self.n_prev - 1)
+        return round(i * (self.n_prev - 1) / (self.n - 1))
+
+    def _prep_fx(self):
+        cn = self.cut["name"]
+        self.shake = {}
+        self.lines, self.nudges, self.inverts = [], [], []
+        self.sinks, self.rings, self.lifts, self.lant = [], [], [], None
+        self.lift_raise = []
+        for e in self.fx:
+            if "shake" in e:
+                a = resolve_at(e["at"], self.frames, cn)
+                for k, d in enumerate(shake_offsets(e["shake"], float(e.get("amp", 28)), int(e.get("frames", 12)), int(e.get("seed", 7)))):
+                    if a + k < self.n:
+                        ox, oy = self.shake.get(a + k, (0.0, 0.0))
+                        self.shake[a + k] = (ox + d[0], oy + d[1])
+            elif "lines" in e:
+                a = resolve_at(e["at"], self.frames, cn)
+                fs = [e["lines"]] if isinstance(e["lines"], str) else e["lines"]
+                maps = [EF.lines_map(Image.open(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) for f in fs]
+                self.lines.append((a, a + int(e.get("frames", self.n - a)), int(e.get("every", 2)), maps))
+            elif "nudge" in e:
+                who = e.get("who") or [self.person]
+                self.nudges.append((resolve_at(e["at"], self.frames, cn), {who} if isinstance(who, str) else set(who), e))
+            elif "invert" in e:
+                a = resolve_at(e["at"], self.frames, cn)
+                self.inverts.append((a, a + int(e.get("frames", 1))))
+            elif "sink" in e:
+                self.sinks.append((resolve_at(e["at"], self.frames, cn), resolve_at(e.get("to", e["at"]), self.frames, cn),
+                                   sink_target(self.W, self.H, e["sink"], e.get("low")), float(e.get("keep", 0.0))))
+            elif "ring" in e:
+                if e.get("style") == "dust":
+                    e = {**e, "_parts": [dust_parts(int(e.get("n", 220)) if q == 0 else int(int(e.get("n", 220)) * 0.6), int(e.get("seed", 11)) + q,
+                                                    tuple(e.get("size", (1.0, 2.6))), float(e.get("spread", 0.06)))
+                                         for q in range(int(e.get("count", 2)))]}
+                self.rings.append((resolve_at(e["at"], self.frames, cn), e))
+            elif "lift" in e:
+                names = set(e["lift"])
+                self.lifts += [it for it in self.cfg["set"]["items"] if it.get("name") in names and it.get("type") == "wall"]
+                if e.get("raise"):
+                    self.lift_raise = [(resolve_at(a, self.frames, cn), float(dz)) for a, dz in e["raise"]]
+            elif "lanterns" in e:
+                L = e["lanterns"]
+                ex = L.get("extra", [])
+                lan = lanterns_of(self.cfg, cn, ex)
+                if "only" in L:              # 光らせる玉を名前でしぼる（描いた提灯と重なる玉だけ。[] なら玉は使わず marks だけ）
+                    keep = set(L["only"])
+                    lan = [q for q in lan if q.get("name") in keep]
+                if L.get("skip"):            # 光らせない玉（綱の名前か玉の名前。提灯が描かれていない綱）
+                    drop = set(L["skip"])
+                    lan = [q for q in lan if q.get("name") not in drop and q.get("name", "").rsplit("_b", 1)[0] not in drop]
+                ctr = np.array(L.get("center", [0, 0]), float)
+                hits = [resolve_at(h, self.frames, cn) for h in L.get("hits", [])]
+                rad = list(L.get("radius", []))
+                sp = float(L.get("speed", 18.0)) / self.fps          # m/コマ
+                for q in lan:
+                    d = float(np.linalg.norm(q["c"][:2] - ctr))
+                    q["d"] = d
+                    on = None
+                    prev = 0.0
+                    for h, R in zip(hits, rad):
+                        if d < R:
+                            on = h + (d - prev) / sp
+                            break
+                        prev = R
+                    if on is None and hits:
+                        on = hits[-1] + int(L.get("rest_after", 0)) + (d - prev) / sp
+                    q["on"] = on
+                    if L.get("from_start"):  # はじめから光らせる（打つたびにともさない）
+                        q["on"] = -1e9
+                self.lant = (lan, Occluders(self.cfg["set"]["items"] + list(((self.cfg.get("bg") or {}).get("fg") or {}).get(cn, {}).get("extra", [])),
+                                            skip=set(ex)), L)
+
+    # ------------------------------------------------ 絵
+    def cel(self, nm: str):
+        """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は edit/_cels/ に残し、元の絵が新しくなるまで使い回す"""
+        if nm not in self.cache:
+            from .greenkey import key_green, to_rgba
+            if len(self.cache) > 24:
+                self.cache.pop(next(iter(self.cache)))
+            src = self.art / "src" / "draw" / f"{self.person}_{nm}.png"
+            short = nm[len(self.cut["name"]):]
+            mix = (self.spec.get("mix_key") or {}).get(short)
+            cd = self.out / "edit" / "_cels"
+            cd.mkdir(parents=True, exist_ok=True)
+            cp = cd / f"{nm}{'_mix' if mix else ''}.png"
+            if cp.exists() and cp.stat().st_mtime >= src.stat().st_mtime:
+                self.cache[nm] = Image.open(cp).convert("RGBA")
+                return self.cache[nm]
+            rgb = np.asarray(Image.open(src).convert("RGB"))
+            if mix:
+                fg, a = mix_key(rgb, mix)
+            else:
+                fg, a, _ = key_green(rgb)
+            self.cache[nm] = to_rgba(fg, a)          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
+            self.cache[nm].save(cp)
+        return self.cache[nm]
+
+    def joints(self, j: int) -> np.ndarray:
+        mf = motion_index(self.cfg, round(self.cut["from"] * self.fps) + j, len(self.mot))
+        J = self.mot[mf]
+        return np.array([J[k] for k in J], float)
+
+    def place(self, nm: str, k: int):
+        """絵 nm（元のコマ j）を、カメラのコマ k の画面に置いた (色 0〜1, 透明度)"""
+        a = self._place(self.cel(nm), self.src[nm], k)
+        return a[..., :3], a[..., 3:4]
+
+    def _place(self, im: Image.Image, j: int, k: int, d=(0.0, 0.0)) -> np.ndarray:
+        """台紙の絵 im（元のコマ j）を、カメラのコマ k の画面に置く。d は画面の px のずらし"""
+        s, t = 1.0, np.zeros(2)
+        if (self.cut.get("to_camera") or self.cut["camera"].get("tb")) and j != k:   # カメラが動くか、枠が変わる（tb）
+            P = self.joints(j)
+            a, _ = Cam(self.cut, j, self.fps, self.W, self.H).proj(P)
+            b, _ = Cam(self.cut, k, self.fps, self.W, self.H).proj(P)
+            s, t = fit_sim(a, b)
+        t = t + np.asarray(d, float)
+        if abs(s - 1) < 1e-4 and np.abs(t).max() < 0.05:
+            w = im.crop((round(self.ox), round(self.oy), round(self.ox) + self.W, round(self.oy) + self.H))
+        else:
+            w = im.transform((self.W, self.H), Image.AFFINE,
+                             (1 / s, 0, -t[0] / s + self.ox, 0, 1 / s, -t[1] / s + self.oy), resample=Image.BICUBIC)
+        return np.asarray(w, np.float32) / 255
+
+    def _nudge(self, who: str, i: int) -> tuple[float, float]:
+        x = y = 0.0
+        for a, names, e in self.nudges:
+            if who in names:
+                dx, dy = EF.nudge_at(e, a, i, self.W / 1920)
+                x, y = x + dx, y + dy
+        return x, y
+
+    # ------------------------------------------------ 手前の机と、机の上に出す腕（"book" と "arms"）
+    def _book_image(self, f: str) -> Image.Image:
+        """手前の物の濃さ（L）。白黒の濃さの絵か透明度つきの絵はそのまま。1 色の地に「机だけ残して」描かせた絵は型にする"""
+        im = Image.open(self.art / f)
+        if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
+            return im.getchannel("A")
+        rgb = np.asarray(im.convert("RGB")).astype(int)
+        if (rgb.max(-1) - rgb.min(-1)).max() < 24:      # 色がない = 濃さの絵
+            return im.convert("L")
+        return Image.fromarray((EF.flat_keep(rgb) * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.0))
+
+    def _arm(self, pattern: str, names, full: str, short: str, cel: Image.Image) -> Image.Image | None:
+        """絵 full の、机の上に出す所（L、台紙の大きさ）"""
+        if names and short not in names:
+            return None
+        f = pattern.replace("{}", full)
+        if f not in self._arms:
+            p = self.art / f
+            if not p.exists():
+                raise SystemExit(f"腕の型がありません: {p}（腕が机にかからない絵なら、arms_for に型のある絵だけを書く）")
+            im = Image.open(p)
+            if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
+                m = im.getchannel("A")
+                m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
+            else:
+                m, sh, d = EF.part_mask(im, cel, what=f)
+                print(EF.part_note(f, sh, d))
+            self._arms[f] = m
+        return self._arms[f]
+
+    # ------------------------------------------------ 2 人目からの人（"others"）
+    def _other(self, o: dict) -> dict:
+        cn = self.cut["name"]
+        frames = parse_sheet(o["sheet"], cn)
+        if len(frames) != self.n:
+            raise SystemExit(f"edit.cuts.{cn}.others の {o['name']} の露出の表は {len(frames)} コマ（主の表の {self.n} コマにそろえる）")
+        meta = json.loads((self.art / o["keys"]).read_text(encoding="utf-8"))
+        mot = json.loads((self.art / o["motion"]).read_text(encoding="utf-8"))["joints"]
+        src = {}
+        for nm in set(frames):
+            short = nm[len(cn):]
+            if short not in (o.get("src") or {}):
+                raise SystemExit(f"edit.cuts.{cn}.others の {o['name']} の src に {short} を描いたコマがありません")
+            src[nm] = int(o["src"][short])
+            if not (self.art / "src" / "draw" / f"{o['name']}_{nm}.png").exists():
+                raise SystemExit(f"絵がありません: art/src/draw/{o['name']}_{nm}.png")
+        book = None
+        if o.get("book"):
+            book = (self._book_image(o["book"]["image"]), int(o["book"]["at"]))
+        return {"name": o["name"], "frames": frames, "src": src, "q": float(meta["size"][0]) / self.W,
+                "off": (float(meta["offset"][0]), float(meta["offset"][1])), "mot": mot, "book": book, "cels": {},
+                "arms": (o.get("book") or {}).get("arms"), "for": (o.get("book") or {}).get("arms_for")}
+
+    def _ocel(self, O: dict, nm: str):
+        """緑を抜いた絵 (RGBA の台紙, 絵のある所の枠)。抜いた絵は edit/_cels/ に残す"""
+        if nm not in O["cels"]:
+            from .greenkey import key_green, to_rgba
+            src = self.art / "src" / "draw" / f"{O['name']}_{nm}.png"
+            cd = self.out / "edit" / "_cels"
+            cd.mkdir(parents=True, exist_ok=True)
+            cp = cd / f"{O['name']}_{nm}.png"
+            if cp.exists() and cp.stat().st_mtime >= src.stat().st_mtime:
+                im = Image.open(cp).convert("RGBA")
+            else:
+                fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
+                im = to_rgba(fg, a)
+                im.save(cp)
+            ys, xs = np.nonzero(np.asarray(im.getchannel("A")) > 0)
+            O["cels"][nm] = (im, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+        return O["cels"][nm]
+
+    def _osim(self, O: dict, j: int, k: int):
+        """元のコマ j のカメラ → コマ k のカメラ（その人の人形の関節の写りから。p_k = s·p_j + t）"""
+        if (self.cut.get("to_camera") or self.cut["camera"].get("tb")) and j != k:
+            mf = motion_index(self.cfg, round(self.cut["from"] * self.fps) + j, len(O["mot"]))
+            P = np.array(list(O["mot"][mf].values()), float)
+            a, _ = Cam(self.cut, j, self.fps, self.W, self.H).proj(P)
+            b, _ = Cam(self.cut, k, self.fps, self.W, self.H).proj(P)
+            return fit_sim(a, b)
+        return 1.0, np.zeros(2)
+
+    def _ocomp(self, O: dict, fr: np.ndarray, i: int, k: int) -> np.ndarray:
+        """コマ i（カメラのコマ k）に、その人の絵を重ねる。手前の背景（book）の所は重ねない"""
+        nm = O["frames"][i]
+        full, (bx0, by0, bx1, by1) = self._ocel(O, nm)
+        s, t = self._osim(O, O["src"][nm], k)
+        t = t + np.asarray(self._nudge(O["name"], i), float)
+        q, (ox, oy) = O["q"], O["off"]
+        f = s / q                                  # 台紙の 1 px → 画面の px（台紙 c = q·p_j + o、p_k = s·p_j + t）
+        m = math.ceil(1 / f) + 4                   # 画面の枠を整数に広げた分（台紙で 1/f px）より広く切る
+        cx0, cy0 = max(0, bx0 - m), max(0, by0 - m)
+        im = full.crop((cx0, cy0, min(full.width, bx1 + m), min(full.height, by1 + m)))
+        X0 = max(0, math.floor((bx0 - ox) * f + t[0]))
+        Y0 = max(0, math.floor((by0 - oy) * f + t[1]))
+        X1 = min(self.W, math.ceil((bx1 - ox) * f + t[0]))
+        Y1 = min(self.H, math.ceil((by1 - oy) * f + t[1]))
+        if X1 <= X0 or Y1 <= Y0:
+            return fr
+        to_c = lambda X, Y: ((X - t[0]) / f + ox, (Y - t[1]) / f + oy)   # 画面の px の角 → 台紙
+        (u0, v0), (u1, v1) = to_c(X0, Y0), to_c(X1, Y1)
+        tile = im.resize((X1 - X0, Y1 - Y0), Image.LANCZOS, box=(u0 - cx0, v0 - cy0, u1 - cx0, v1 - cy0))
+        T = np.asarray(tile, np.float32) / 255
+        rgb, a = T[..., :3], T[..., 3:4]
+        if O["book"]:
+            bim, at = O["book"]
+            sb, tb = self._osim(O, at, k)
+            fb = sb / q
+            c0 = ((X0 - tb[0]) / fb + ox, (Y0 - tb[1]) / fb + oy)
+            c1 = ((X1 - tb[0]) / fb + ox, (Y1 - tb[1]) / fb + oy)
+            bk = np.asarray(bim.resize((X1 - X0, Y1 - Y0), Image.LANCZOS, box=(*c0, *c1)), np.float32)[..., None] / 255
+            if O["arms"]:                          # 机の上に出す腕の所は、机に穴をあける
+                am = self._arm(O["arms"], O["for"], f"{O['name']}_{nm}", nm[len(self.cut["name"]):], full)
+                if am is not None:
+                    at_ = am.crop((cx0, cy0, cx0 + im.width, cy0 + im.height))
+                    at_ = at_.resize((X1 - X0, Y1 - Y0), Image.LANCZOS, box=(u0 - cx0, v0 - cy0, u1 - cx0, v1 - cy0))
+                    bk = bk * (1 - np.asarray(at_, np.float32)[..., None] / 255)
+            a = a * (1 - bk)
+        fr = fr.copy()
+        fr[Y0:Y1, X0:X1] = fr[Y0:Y1, X0:X1] * (1 - a) + rgb * a
+        return fr
+
+    # ------------------------------------------------ 1 コマ
+    def frame(self, i: int) -> np.ndarray:
+        W, H, cn = self.W, self.H, self.cut["name"]
+        nm = self.frames[i]
+        if nm in COVER:
+            return EF.solid(W, H, COVER[nm])
+        k = self.cam_index(i)
+        cam = Cam(self.cut, k, self.fps, W, H)
+        plate = np.asarray(Image.open(plate_path(self.bgd, cn, k)).convert("RGB").resize((W, H)), np.float32) / 255
+        fp = front_path(self.bgd, cn, k)
+        front = np.asarray(Image.open(fp).convert("RGBA").resize((W, H)), np.float32) / 255 if fp else None
+        # 提灯
+        if self.lant:
+            plate = self._lanterns(plate, cam, i)
+        # 心の中
+        for a, b, tgt, keep in self.sinks:
+            u = _smooth((i - a) / max(1, b - a)) if i >= a else 0.0
+            if u > 0:
+                plate = plate * (1 - u) + tgt * u
+                if front is not None and keep < 1:
+                    front = front.copy()
+                    front[..., :3] = front[..., :3] * (1 - u * (1 - keep)) + tgt * u * (1 - keep)
+        w = self._place(self.cel(nm), self.src[nm], k, self._nudge(self.person, i))
+        rgb, al = w[..., :3], w[..., 3:4]
+        if self.book:                  # 手前の机の後ろに入れる。腕の所だけ机の上に出す
+            bk = self._place(Image.merge("RGBA", [self.book["im"]] * 4), self.src_at(self.book["at"]), k)[..., 3:4]
+            if self.book["arms"]:
+                am = self._arm(self.book["arms"], self.book["for"], f"{self.person}_{nm}", nm[len(cn):], self.cel(nm))
+                if am is not None:
+                    bk = bk * (1 - self._place(Image.merge("RGBA", [am] * 4), self.src[nm], k, self._nudge(self.person, i))[..., 3:4])
+            al = al * (1 - bk)
+        fr = plate * (1 - al) + rgb * al
+        # 手前の壁（幕）
+        if self.lifts:
+            hips = self.joints(self.src[nm])[0]
+            m = self._lift_mask(cam, hips, self._raise_at(i))
+            if m is not None:
+                fr = fr * (1 - m[..., None]) + plate * m[..., None]
+        for O in self.others:          # 2 人目からの人（主の人より手前）
+            fr = self._ocomp(O, fr, i, k)
+        if front is not None:
+            fr = fr * (1 - front[..., 3:]) + front[..., :3] * front[..., 3:]
+        # 光の輪
+        for a, e in self.rings:
+            fr = self._ring(fr, cam, i - a, e, (al[..., 0], self.joints(self.src[nm])))
+        for a, b, every, maps in self.lines:
+            if a <= i < b:
+                fr = fr * maps[((i - a) // every) % len(maps)]
+        if any(a <= i < b for a, b in self.inverts):
+            fr = 1 - np.clip(fr, 0, 1)
+        if i in self.shake:
+            fr = _shift(fr, *self.shake[i])
+        return np.clip(fr, 0, 1)
+
+    def src_at(self, i: int) -> int:
+        """カットのコマ i のカメラのコマ（手前の机を取ったコマ）"""
+        return self.cam_index(i)
+
+    def _raise_at(self, i: int) -> float:
+        R = self.lift_raise
+        if not R:
+            return 0.0
+        xs = [a for a, _ in R]
+        return float(np.interp(i, xs, [dz for _, dz in R]))
+
+    def _lift_mask(self, cam: Cam, hips: np.ndarray, dz: float = 0.0):
+        im = Image.new("L", (self.W * 2, self.H * 2), 0)
+        d = ImageDraw.Draw(im)
+        any_ = False
+        for it in self.lifts:
+            a, b = np.array(it["from"], float), np.array(it["to"], float)
+            z0, z1 = it["z"]
+            n = np.array([-(b - a)[1], (b - a)[0]])
+            sc = float(n @ (cam.pos[:2] - a))
+            sh = float(n @ (hips[:2] - a))
+            if sc * sh >= 0:            # カメラと人物が壁の同じ側 → 手前ではない
+                continue
+            Q = np.array([[*a, z0], [*b, z0], [*b, z1 + 0.03 + dz], [*a, z1 + 0.03 + dz]])
+            xy, z = cam.proj(Q)
+            if (z < 0.3).any():
+                continue
+            d.polygon([(float(x) * 2, float(y) * 2) for x, y in xy], fill=255)
+            any_ = True
+        if not any_:
+            return None
+        im = im.resize((self.W, self.H), Image.BILINEAR).filter(ImageFilter.GaussianBlur(0.8))
+        return np.asarray(im, np.float32) / 255
+
+    def _ring(self, fr, cam, rel: int, e: dict, cel=None):
+        frames = int(e.get("frames", 9))
+        col = _rgb(e.get("color", "#fff1cf"))
+        out = fr
+        R = e["ring"]
+        # 真ん中の光（当たった所）
+        if 0 <= rel < 4:
+            if e.get("flash_at"):   # 描いた絵の当たる所（画面の px）
+                cx, cy = float(e["flash_at"][0]), float(e["flash_at"][1])
+            else:
+                c, _ = cam.proj(np.array(R["center"], float)[None, :])
+                cx, cy = c[0]
+            yy, xx = np.mgrid[0:self.H, 0:self.W]
+            rr = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / float(e.get("flash_px", 320))
+            g = np.exp(-rr * rr * 2.2) * (0.85 * (1 - rel / 4) ** 1.5)
+            out = 1 - (1 - out) * (1 - g[..., None] * col)
+        for q in range(int(e.get("count", 2))):
+            r_ = rel - q * int(e.get("gap", 2))
+            if 0 <= r_ < frames and e.get("_parts"):
+                p = r_ / max(1, frames - 1)
+                dots = dust_layer(cam, R, p, e["_parts"][q], self.W, self.H, rel, vis=self._dust_vis(cam, e, cel))
+                glow = _blur(dots, 5)
+                k = (1 - p) ** 0.9 * (1.0 if q == 0 else 0.7) * float(e.get("gain", 1.0))
+                out = out + (dots * 1.1 + glow * 1.4)[..., None] * col * k
+            elif 0 <= r_ < frames:
+                p = r_ / max(1, frames - 1)
+                line = ring_layer(cam, R, p, self.W, self.H, width=float(e.get("width", 7)) * (1 - 0.6 * p))
+                glow = _blur(line, 14)
+                k = (1 - p) ** 1.3 * (1.0 if q == 0 else 0.6)
+                out = out + (line * 0.95 + glow * 1.6)[..., None] * col * k
+        return out
+
+    def _dust_vis(self, cam: Cam, e: dict, cel):
+        """光の粒が見えるか（粒ごとに 0 か 1）: カメラから粒までの間に太鼓・台（e["occluders"]）があれば隠す。
+        人物の絵の上に来る粒は、近くの関節より奥なら隠す（人物の前を通る粒は見せる）"""
+        names = set(e.get("occluders", ["drum", "drum_stand"]))
+        occ = e.get("_occ")
+        if occ is None:
+            occ = e["_occ"] = Occluders([it for it in self.cfg["set"]["items"] if it.get("name") in names], set())
+        W, H = self.W, self.H
+
+        def vis(P, xy, z):
+            ok = np.array([0.0 if occ.hidden(cam.pos, q, margin=0.01) else 1.0 for q in P])
+            if cel is not None:
+                alpha, J = cel
+                jxy, jz = cam.proj(J)
+                inside = (xy[:, 0] >= 0) & (xy[:, 0] < W) & (xy[:, 1] >= 0) & (xy[:, 1] < H)
+                xi = np.clip(np.round(xy[:, 0]).astype(int), 0, W - 1)
+                yi = np.clip(np.round(xy[:, 1]).astype(int), 0, H - 1)
+                a = np.where(inside, alpha[yi, xi], 0.0)
+                d2 = ((xy[:, None, :] - jxy[None, :, :]) ** 2).sum(-1)
+                behind = z > jz[d2.argmin(1)] - 0.03
+                ok = ok * (1 - ((a > 0.4) & behind))
+            return ok
+        return vis
+
+    def _lanterns(self, plate, cam: Cam, i: int):
+        lan, occ, L = self.lant
+        W, H = self.W, self.H
+        warm = _rgb(L.get("color", "#ffd089"))
+        emit = np.zeros((H, W), np.float32)
+        out = plate.copy()
+        for q in lan:
+            if q["on"] is None or i < q["on"]:
+                continue
+            u = min(1.0, (i - q["on"]) / 3.0 + 0.34)
+            c, z = cam.proj(q["c"][None, :])
+            z = float(z[0])
+            if z < 0.3:
+                continue
+            cx, cy = c[0]
+            rx = q["r"] / z * cam.f * 1.18
+            ry = q["h"] / 2 / z * cam.f * 1.12
+            if cx + rx < 0 or cx - rx > W or cy + ry < 0 or cy - ry > H or rx < 0.8:
+                continue
+            if occ.hidden(cam.pos, q["c"]):
+                continue
+            x0, x1 = max(0, int(cx - rx - 2)), min(W, int(cx + rx + 3))
+            y0, y1 = max(0, int(cy - ry - 2)), min(H, int(cy + ry + 3))
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            e = ((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - cy) / ry) ** 2
+            m = np.clip((1.0 - e) / 0.35, 0, 1) * u
+            base = out[y0:y1, x0:x1]
+            mx = base.max(-1)
+            w_ = np.clip((mx - 0.28) / 0.45, 0, 1) * m       # 明るい紙と赤い所ほど光る。黒い口金は光らない
+            lit = np.clip(warm * (0.5 + 0.62 * base), 0, 1)
+            out[y0:y1, x0:x1] = base * (1 - w_[..., None]) + lit * w_[..., None]
+            emit[y0:y1, x0:x1] = np.maximum(emit[y0:y1, x0:x1], w_ * min(1.0, rx / 6))
+        sc = W / 1920.0
+        for mk in L.get("marks", []):   # 3D の玉のない描いた提灯（画面の px、1920 幅。いつも光る）
+            # [cx, cy, rx, ry] は止まった楕円。{"keys": [[コマ, cx, cy, rx, ry], ...], "p": 4} はコマの間をつなぎ（カメラが動くカット）、
+            # p は形（2 が楕円、大きいほど角ばる。たる形の大きな提灯に）
+            p = 2.0
+            if isinstance(mk, dict):
+                p = float(mk.get("p", 2.0))
+                ks = sorted(mk["keys"], key=lambda r: r[0])
+                if i <= ks[0][0]:
+                    cx, cy, rx, ry = ks[0][1:5]
+                elif i >= ks[-1][0]:
+                    cx, cy, rx, ry = ks[-1][1:5]
+                else:
+                    j = next(n for n in range(1, len(ks)) if ks[n][0] >= i)
+                    t = (i - ks[j - 1][0]) / max(1e-9, ks[j][0] - ks[j - 1][0])
+                    cx, cy, rx, ry = [a + (b - a) * t for a, b in zip(ks[j - 1][1:5], ks[j][1:5])]
+            else:
+                cx, cy, rx, ry = mk[:4]
+            cx, cy, rx, ry = cx * sc, cy * sc, rx * sc, ry * sc
+            x0, x1 = max(0, int(cx - rx - 2)), min(W, int(cx + rx + 3))
+            y0, y1 = max(0, int(cy - ry - 2)), min(H, int(cy + ry + 3))
+            if x1 <= x0 or y1 <= y0:
+                continue
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            e = np.abs((xx + 0.5 - cx) / rx) ** p + np.abs((yy + 0.5 - cy) / ry) ** p
+            m = np.clip((1.0 - e) / 0.35, 0, 1)
+            base = out[y0:y1, x0:x1]
+            w_ = np.clip((base.max(-1) - 0.28) / 0.45, 0, 1) * m
+            lit = np.clip(warm * (0.5 + 0.62 * base), 0, 1)
+            out[y0:y1, x0:x1] = base * (1 - w_[..., None]) + lit * w_[..., None]
+            emit[y0:y1, x0:x1] = np.maximum(emit[y0:y1, x0:x1], w_ * min(1.0, rx / 6))
+        if emit.max() > 0:
+            g = _blur(emit, float(L.get("glow_px", 26)), down=2) * float(L.get("glow", 0.55))
+            out = 1 - (1 - out) * (1 - np.clip(g[..., None] * warm, 0, 1))
+        return out
+
+    def sfx_events(self, t0: float) -> list[dict]:
+        ev = []
+        for s in self.spec.get("sfx", []):
+            a = resolve_at(s["at"], self.frames, self.cut["name"])
+            ev.append({**s, "t": t0 + a / self.fps, "cut_end": t0 + self.n / self.fps, "label": f"{self.cut['name']}+{a}"})
+        return ev
+
+
+# ---------------------------------------------------------------- 書き出し
+
+def _writer(mp4: Path, W: int, H: int, fps: int):
+    from .render import ffmpeg_exe
+    return subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                             "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(mp4)],
+                            stdin=subprocess.PIPE)
+
+
+SR_OUT = 48000   # 編集の音は 48 kHz のステレオ（声の場面は 24 kHz の 1 ch）
+
+
+def _curve(pts, n: int, sr: int, default: float) -> np.ndarray:
+    """[[秒, 値], ...]（音の頭からの秒）→ 1 サンプルごとの値（間はまっすぐつなぐ。前後は端の値のまま）"""
+    if not pts:
+        return np.full(n, default, np.float64)
+    t = np.arange(n) / sr
+    xs = [float(a) for a, _ in pts]
+    ys = [float(b) for _, b in pts]
+    return np.interp(t, xs, ys)
+
+
+def _sfx_clip(e: dict, scene: Path, k: int) -> np.ndarray:
+    """1 つの音（events の 1 つ）→ (サンプル数, 2) の 48 kHz。
+    file（builtin:名前 か 場面フォルダからの場所）・start（ファイルの何秒目から）・dur（長さ）・fade_in / fade_out（秒）・
+    gain（倍）と gain_db・env（[[秒, dB], ...] 音の頭からの秒で大きさを変える）・lowpass（[[秒, Hz], ...] こもらせる。遠のく音）・
+    level（鳴っている所の大きさを、この dB にそろえる。そのあとに gain を掛ける）・loop（dur の長さまでくり返す）"""
+    import soundfile as sf
+    from math import gcd
+    from scipy.signal import resample_poly, lfilter
+    from .sfx import SR, load
+    src = e["file"]
+    if src.startswith("builtin:"):
+        y = load(src, scene, seed=k % 4, dur=e.get("dur"))
+        y = resample_poly(y.astype(np.float64), SR_OUT // gcd(SR_OUT, SR), SR // gcd(SR_OUT, SR))
+        y = np.stack([y, y], 1)
+    else:
+        y, sr = sf.read(scene / src, dtype="float64", always_2d=True)
+        y = np.repeat(y, 2, 1) if y.shape[1] == 1 else y[:, :2]
+        if sr != SR_OUT:
+            g = gcd(SR_OUT, sr)
+            y = resample_poly(y, SR_OUT // g, sr // g, axis=0)
+        y = y[int(float(e.get("start", 0)) * SR_OUT):]
+        if e.get("loop") and e.get("dur") and len(y):
+            y = np.tile(y, (math.ceil(float(e["dur"]) * SR_OUT / len(y)), 1))
+        if e.get("dur"):
+            y = y[: int(float(e["dur"]) * SR_OUT)]
+    y = y.copy()
+    n = len(y)
+    if not n:
+        return y
+    if e.get("level") is not None:
+        r = active_rms(y)
+        if r > 0:
+            y *= 10 ** (float(e["level"]) / 20) / r
+    for key, head in (("fade_in", True), ("fade_out", False)):
+        f = min(n, int(float(e.get(key, 0)) * SR_OUT))
+        if f > 0:
+            w = 0.5 - 0.5 * np.cos(np.linspace(0, np.pi, f))
+            if head:
+                y[:f] *= w[:, None]
+            else:
+                y[n - f:] *= w[::-1, None]
+    if e.get("lowpass"):   # こもらせる（1 次のローパスを 256 サンプルごとに切りかえる）
+        hz = _curve(e["lowpass"], n, SR_OUT, 20000.0)
+        zi = np.zeros((1, 2))
+        for a in range(0, n, 256):
+            b = min(n, a + 256)
+            c = np.exp(-2 * np.pi * min(float(hz[a]), SR_OUT * 0.45) / SR_OUT)
+            for ch in range(2):
+                y[a:b, ch], zi[:, ch] = lfilter([1 - c], [1, -c], y[a:b, ch], zi=zi[:, ch])
+    g = float(e.get("gain", 1.0)) * 10 ** (float(e.get("gain_db", 0.0)) / 20)
+    if e.get("env"):
+        g = g * 10 ** (_curve(e["env"], n, SR_OUT, 0.0) / 20)
+        return y * g[:, None]
+    return y * g
+
+
+def _loud(y: np.ndarray, w: int) -> np.ndarray:
+    """w サンプルごとの大きさ（RMS）"""
+    m = y.mean(1) if y.ndim == 2 else y
+    n = len(m) // w
+    return np.sqrt((m[: n * w].reshape(n, w) ** 2).mean(1)) if n else np.zeros(1)
+
+
+def active_rms(y: np.ndarray, sr: int = SR_OUT) -> float:
+    """鳴っている所（いちばん大きい所の 2 割より大きい所）だけの大きさ。間や余韻の長さに左右されない"""
+    r = _loud(y, sr // 50)
+    return float(np.sqrt((r[r > r.max() * 0.2] ** 2).mean())) if r.max() > 0 else 0.0
+
+
+def onset(y: np.ndarray, sr: int = SR_OUT) -> int:
+    """声の立ち上がり（いちばん大きい所より 18 dB 小さい大きさを、初めて越える所）のサンプル番号。5 ms きざみ"""
+    w = sr // 200
+    r = _loud(y, w)
+    return int(np.argmax(r > r.max() * 10 ** (-18 / 20))) * w if r.max() > 0 else 0
+
+
+def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) -> Path:
+    """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。
+    align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）"""
+    import soundfile as sf
+    from .render import ffmpeg_exe
+    y = np.zeros((int(dur * SR_OUT) + SR_OUT, 2), np.float64)
+    for k, e in enumerate(events):
+        s = _sfx_clip(e, scene, k)
+        a = int(round(e["t"] * SR_OUT))
+        if e.get("align") == "voice" and len(s):
+            on = onset(s)
+            end = e["t"] + (len(s) - on) / SR_OUT
+            over = end - e.get("cut_end", 1e9)
+            print(f"  声 {e.get('name') or Path(e['file']).name}: {e.get('label', '')} コマ目、{e['t']:.2f}〜{end:.2f} 秒"
+                  + (f"（カットの終わりを {over:.2f} 秒 越えている）" if over > 0.005 else ""))
+            a -= on
+            if a < 0:
+                s, a = s[-a:], 0
+        if 0 <= a < len(y) and len(s):
+            b = min(len(y), a + len(s))
+            y[a:b] += s[: b - a]
+    y = y[: int(dur * SR_OUT)]
+    pk = np.abs(y).max()
+    if pk > 0.98:
+        print(f"  音: いちばん大きい所が {20 * np.log10(pk):+.1f} dB → 全体を {20 * np.log10(0.98 / pk):.1f} dB 下げた")
+        y *= 0.98 / pk
+    wav = out.with_name(f"_{out.stem}_{os.getpid()}.wav")      # 途中の音。同じ名前の音のファイルを消さないように
+    sf.write(wav, y.astype(np.float32), SR_OUT, subtype="PCM_24")
+    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(video), "-i", str(wav), "-c:v", "copy", "-c:a", "aac",
+                    "-b:a", "256k", "-shortest", str(out)], check=True)
+    wav.unlink()
+    return out
+
+
+def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
+    sp = dict((E.get("cuts") or {}).get(name) or {})
+    if variant:
+        for k in ("sheet", "fx", "sfx", "src"):
+            if k in variant:
+                sp[k] = variant[k]
+        if "shake" in variant:
+            sp["fx"] = [{**e, "shake": variant["shake"], **({"amp": variant["amp"]} if "amp" in variant else {})}
+                        if "shake" in e else e for e in sp.get("fx", [])]
+    return sp
+
+
+def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, playhead: int | None = None,
+                marks: list[dict] | None = None) -> Image.Image:
+    """露出の表を帯で描く（行 = 案、横 = コマ）。原画は濃く、中割りはうすく、白コマは白、黒コマは黒、うその絵は橙"""
+    im = Image.new("RGB", (W, H), (24, 24, 28))
+    d = ImageDraw.Draw(im)
+    f1, f2 = _font(max(12, H // 22)), _font(max(10, H // 34))
+    n = max(len(r[1]) for r in rows)
+    left, right, top = int(W * 0.03), int(W * 0.97), int(H * 0.12)
+    rh = (H - top - int(H * 0.06)) / len(rows)
+    cw = (right - left) / n
+    d.text((left, int(H * 0.025)), f"露出の表 {cut}（横 = コマ、1 マス = 1/24 秒）", fill=(230, 230, 230), font=f1)
+    for ri, (lab, fr) in enumerate(rows):
+        y0 = top + ri * rh
+        d.text((left, y0 + 2), lab, fill=(240, 240, 240), font=f1)
+        by0, by1 = y0 + rh * 0.38, y0 + rh * 0.92
+        k = 0
+        while k < len(fr):
+            e = k
+            while e + 1 < len(fr) and fr[e + 1] == fr[k]:
+                e += 1
+            nm = fr[k]
+            short = nm[len(cut):] if nm.startswith(cut) else nm
+            col = ((250, 250, 250) if nm == "白" else (0, 0, 0) if nm == "黒" else (52, 52, 58) if nm in ("-", "なし") else (235, 140, 40) if re.search(r"obake|オバケ", nm)
+                   else (60, 110, 190) if re.fullmatch(r"k\d+", short) else (140, 170, 210) if re.fullmatch(r"k\d+t\w+", short)
+                   else (175, 195, 215))
+            x0, x1 = left + k * cw, left + (e + 1) * cw
+            d.rectangle([x0 + 1, by0, x1 - 1, by1], fill=col)
+            if (e - k + 1) * cw > 26:
+                d.text((x0 + 3, by0 + 2), short, fill=(10, 10, 10), font=f2)
+            k = e + 1
+        for mk in (marks or []):
+            if mk.get("row") == ri:
+                x = left + mk["at"] * cw
+                d.polygon([(x, by1 + 2), (x - 6, by1 + 12), (x + 6, by1 + 12)], fill=mk.get("color", (255, 210, 60)))
+    for s in range(0, n + 1, 24):
+        x = left + s * cw
+        d.line([x, top - 6, x, H - int(H * 0.05)], fill=(90, 90, 100), width=1)
+        d.text((x + 2, H - int(H * 0.05)), f"{s // 24}秒", fill=(150, 150, 160), font=f2)
+    if playhead is not None:
+        x = left + (playhead + 0.5) * cw
+        d.line([x, top - 8, x, H - int(H * 0.06)], fill=(255, 70, 70), width=2)
+    return im
+
+
+def run(scene: Path, only=None, dry: bool = False) -> None:
+    scene = Path(scene)
+    cfg = load_cfg(scene)
+    E = cfg.get("edit")
+    if not E:
+        raise SystemExit("art.json の previz に \"edit\"（露出の表と撮影の効果）がありません（書き方は celkit/previz_edit.py の先頭）")
+    art = scene / "art"
+    out = art / "src" / "previz"
+    ed = out / "edit"
+    ed.mkdir(parents=True, exist_ok=True)
+    fps = int(cfg.get("fps", 24))
+    W, H = cfg.get("size", [1920, 1080])
+    seq = douga_seq(cfg, out)
+    cuts = {c["name"]: c for c in cfg["cuts"]}
+    cache: dict = {}
+    film = E.get("film") or [c["name"] for c in cfg["cuts"]]
+    from . import sfx
+    used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
+    used += [v for G in (E.get("try") or {}).values() if not only or G["cut"] in only for v in G["variants"].values()]
+    sfx.check([s.get("file") for sp in used for s in sp.get("sfx", [])], scene, "previz.edit の ")
+    print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+
+    def editor(name, variant=None):
+        return CutEditor(scene, cfg, cuts[name], _spec_for(E, name, variant), seq, cache)
+
+    def follow_iter(name):
+        sp = (E.get("cuts") or {}).get(name) or {}
+        plan_p = out / "bg" / f"{sp['follow']}_follow.json"
+        plan = json.loads(plan_p.read_text(encoding="utf-8"))
+        cdir = ed / f"_{name}_frames"
+        cdir.mkdir(exist_ok=True)
+        n = len(plan["travel"])
+        push = sp.get("push")
+        def _files():
+            return {L["name"]: [L["file"], round((out / "bg" / L["file"]).stat().st_mtime, 1)] for L in plan["layers"]}
+        files0 = _files()
+        for L in plan["layers"]:         # 層の絵の差しかえ（"layer_files": {"yagura": "<ファイル>"}。舞台に人を描き足した層など）
+            if L["name"] in (sp.get("layer_files") or {}):
+                L["file"] = sp["layer_files"][L["name"]]
+        files = _files()
+        have = 0                       # 前に作ったコマ（流し方を変えたあとのもの）の続きから作る
+        while have < n and (cdir / f"{have:04d}.png").exists() and (cdir / f"{have:04d}.png").stat().st_mtime >= plan_p.stat().st_mtime:
+            have += 1
+        sig_p = cdir / "_push.json"      # 寄り（push）を変えたら寄りにかかるコマから、層の絵を変えたら頭から作り直す
+        old_sig = json.loads(sig_p.read_text(encoding="utf-8")) if sig_p.exists() else {}
+        if not isinstance(old_sig, dict) or "files" not in old_sig:       # 前の形（寄りだけを書いていた、または何も書いていない）: 層は差しかえていなかった
+            old_sig = {"push": old_sig or None, "files": files0}
+        if old_sig["files"] != files:
+            have = 0
+        if old_sig.get("push") != push:
+            cut = [x for x in (push_start(old_sig.get("push")), push_start(push)) if x is not None]
+            if cut:
+                have = min(have, min(cut))
+        if have < n:
+            print(f"  {name}: 層を等倍で流す（{have} コマ目から {n} コマまで。作ったコマは次からも使う）")
+            for i, acc in enumerate(follow_frames(out / "bg", plan, scale=1.0, start=have, push=push), start=have):
+                im = Image.fromarray((np.clip(acc, 0, 1) * 255).astype(np.uint8))
+                if im.size != (W, H):
+                    im = im.resize((W, H), Image.LANCZOS)
+                im.save(cdir / f"_{i:04d}.png")
+                (cdir / f"_{i:04d}.png").replace(cdir / f"{i:04d}.png")   # 書きかけのコマを残さない
+        sig_p.write_text(json.dumps({"push": push, "files": files}, ensure_ascii=False), encoding="utf-8")
+        for i in range(n):
+            yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
+
+    # ---- 見比べる案
+    for gname, G in (E.get("try") or {}).items():
+        cn = G["cut"]
+        if only and cn not in only:
+            continue
+        vs = list(G["variants"].items())
+        eds = [(lab, editor(cn, v)) for lab, v in vs]
+        n = max(e.n for _, e in eds)
+        safe = re.sub(r"[\\/:*?\"<>| ]+", "_", gname)
+        print(f"  見比べ「{gname}」: " + " / ".join(f"{lab}（{e.n} コマ）" for lab, e in eds))
+        rows = [(lab, e.frames) for lab, e in eds]
+        marks = []
+        for ri, (_, e) in enumerate(eds):
+            for s in e.spec.get("sfx", []):
+                marks.append({"row": ri, "at": resolve_at(s["at"], e.frames, cn)})
+        sheet_chart(rows, cn, 1920, 540, marks=marks).save(ed / f"try_{safe}_sheet.png")
+        if dry:
+            continue
+        # 案ごとの等倍（音つき）。コマは並べた画面にも使うので、半分の大きさで取っておく
+        small = {}
+        for lab, e in eds:
+            sl = re.sub(r"[\\/:*?\"<>| ]+", "_", lab)
+            tmp = ed / f"_try_{safe}_{sl}.mp4"
+            pr = _writer(tmp, W, H, fps)
+            small[lab] = []
+            for i in range(e.n):
+                px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
+                pr.stdin.write(px.tobytes())
+                small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
+            pr.stdin.close()
+            pr.wait()
+            _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4")
+            tmp.unlink()
+        # 並べた 1 画面（左上・右上・左下 = 案、右下 = 露出の表）。音なし。最後のコマで止めて 0.5 秒
+        pr = _writer(ed / f"try_{safe}.mp4", W, H, fps)
+        f_lab = _font(30)
+        hold = fps // 2
+        for i in range(n + hold):
+            ii = min(i, n - 1)
+            canvas = Image.new("RGB", (W, H), (12, 12, 14))
+            for pi, (lab, e) in enumerate(eds[:3]):
+                fr = small[lab][min(ii, e.n - 1)].copy()
+                dd = ImageDraw.Draw(fr)
+                dd.rectangle([0, 0, 16 + 17 * len(lab) + 60, 44], fill=(0, 0, 0))
+                dd.text((10, 4), f"{lab}  {min(ii, e.n - 1):02d}", fill=(255, 255, 255), font=f_lab)
+                canvas.paste(fr, ((pi % 2) * (W // 2), (pi // 2) * (H // 2)))
+            canvas.paste(sheet_chart(rows, cn, W // 2, H // 2, playhead=ii, marks=marks), (W // 2, H // 2))
+            pr.stdin.write(np.asarray(canvas).tobytes())
+        pr.stdin.close()
+        pr.wait()
+        print(f"    → {ed / f'try_{safe}.mp4'}（並べた画面）と try_{safe}_<案>.mp4（等倍・音つき）")
+
+    # ---- つないだ 1 本
+    names = [nm for nm in film if not only or nm in only]
+    if dry:
+        for nm in names:
+            if (E.get("cuts") or {}).get(nm, {}).get("follow"):
+                continue
+            e = editor(nm)
+            for i in sorted({0, e.n // 2, e.n - 1} | set(e.shake)):
+                Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}.png")
+            sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
+        print(f"  決めるためのコマ → {ed}")
+        return
+    tmp = ed / "_edit.mp4"
+    pr = _writer(tmp, W, H, fps)
+    t0, events, total, lum = 0.0, [], 0, []
+    for nm in names:
+        sp = (E.get("cuts") or {}).get(nm) or {}
+        if sp.get("follow"):
+            k = 0
+            for fr in follow_iter(nm):
+                lum.append(EF.luma(fr))
+                pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
+                k += 1
+            for s in sp.get("sfx", []):
+                events.append({**s, "t": t0 + float(s.get("at", 0)) / fps, "cut_end": t0 + k / fps, "label": f"{nm}+{s.get('at', 0)}"})
+            print(f"  {nm}: {k} コマ（層を流す）")
+        else:
+            e = editor(nm)
+            for i in range(e.n):
+                fr = e.frame(i)
+                lum.append(EF.luma(fr))
+                pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
+            events += e.sfx_events(t0)
+            sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
+            k = e.n
+            print(f"  {nm}: {k} コマ")
+        t0 += k / fps
+        total += k
+    pr.stdin.close()
+    pr.wait()
+    EF.print_flashes(lum, fps)
+    final = _mux(tmp, events, total / fps, scene, ed / "edit.mp4")
+    tmp.unlink()
+    print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

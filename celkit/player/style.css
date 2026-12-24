@@ -1,0 +1,28 @@
+html, body { margin: 0; background: #0b0b0e; color: #ddd; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; }
+#frame { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; transform-origin: 0 0; }
+#frame canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#look { pointer-events: none; }
+#hud { pointer-events: none; }
+
+/* 字幕: 白い字に黒いふち。動かさない */
+#sub {
+  position: absolute; left: 0; right: 0; bottom: 64px; text-align: center;
+  font: 800 54px/1.3 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: #fff; letter-spacing: 0.04em;
+  text-shadow: 0 0 6px #000, 0 0 3px #000, 3px 3px 0 #000, -3px 3px 0 #000, 3px -3px 0 #000, -3px -3px 0 #000;
+}
+#sub .line { display: inline-block; background: rgba(8, 10, 20, 0.5); padding: 6px 26px 10px; border-radius: 8px; }
+#sub .who { font-size: 0.6em; opacity: 0.85; margin-right: 0.5em; }
+/* 心の声: 箱をうすくし、字を細く小さめに、少しあたたかい白で（声に出した台詞と見分ける） */
+#sub .line.inner { background: rgba(8, 10, 20, 0.22); font-weight: 600; font-size: 0.9em; color: #fff4dc; }
+
+/* ニュースのテロップ（左上） */
+#telop { position: absolute; left: 56px; top: 48px; display: none; }
+#telop .box { display: inline-block; background: rgba(255,255,255,0.94); color: #111; padding: 10px 26px 12px 18px;
+  font: 900 46px/1.2 "Yu Gothic UI", "Hiragino Sans", sans-serif; border-left: 14px solid #d22; }
+#telop .tag { display: inline-block; background: #d22; color: #fff; padding: 10px 18px 12px; font: 900 46px/1.2 "Yu Gothic UI", sans-serif; }
+
+#ui { display: flex; gap: 14px; align-items: center; padding: 10px 16px; font-size: 14px; }
+#ui input[type=range]#seek { flex: 1; }
+#ui button { background: #f2b544; border: 0; padding: 6px 14px; font-weight: 700; border-radius: 4px; cursor: pointer; }
+body.render #ui { display: none; }

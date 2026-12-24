@@ -1,0 +1,312 @@
+# 作り方の手引き — 80〜90 年代のアニメの表現と、段ごとの点検
+
+> コマンドと設定の書き方は [reference.ja.md](reference.ja.md)。この文書は、**どう見せると伝わるか**と、**どこでまちがえやすいか**をまとめたものです。
+
+celkit で短いアニメを作り、見て、直した結果から、ほかの作品でも使えることだけを残しました。
+
+- コマ数は 24 コマ/秒です。1 本の短いギャグアニメ（24 秒）でうまくいった数なので、はじめの目安にして、流して見て決めてください。
+- 設定の例は、どれも art.json の `"film"` の `"cuts"` に入れる 1 カット分です（`celkit film`）。ファイルの名前は、自分の絵に読み替えてください。
+
+もくじ: [表現の早見表](#表現の早見表) ／ [それぞれの作り方](#それぞれの作り方) ／ [画像 AI への頼み方](#画像-ai-への頼み方) ／ [段ごとの点検表](#段ごとの点検表) ／ [よくある失敗](#よくある失敗) ／ [不具合が出たときの手順](#不具合が出たときの手順)
+
+## 表現の早見表
+
+どれも、たくさん描かずに強く見せる技です。
+
+| 表現 | 描く枚数 | コマ数の目安 | celkit での書き方 |
+|---|---|---|---|
+| 当たりで止める | 当たりの絵 1〜2 枚 | 白 1 → 止め 20 以上 | 表に `白 1`、または `fx` の `white` |
+| 一瞬で寄って、すぐ離れる | 大きな絵 1 枚 | 寄る 2 → 止め 8 → 戻る 4 | `zoom`・`zoom_at` |
+| 集中線 | 線の絵 2 枚 | 2 コマずつ交互 | `fx` の `lines` |
+| 突いて、はじく | 構え・当たり・おばけ | 溜め 20 → おばけ 1 → 沈む 9 → はじき始め 2 → 飛ぶ 6〜10 | `sheet`・`nudge`・`over`・`shake` |
+| けんかの煙玉 | 煙玉 3 枚 | 2 コマずつ、黒 1 を 2 回 | 表に `0/1/2 2 60`、`fx` の `black` |
+| 「うっ！」の暗転と反転 | 顔 1 枚、稲妻の背景 1 枚 | 顔 6 → 黒 3 → 反転 8 → 戻る 7 | `fx` の `black`・`invert` |
+| 絵柄を一瞬だけ替える（劇画・二頭身） | その絵柄の絵 1 枚 | 40〜60 | 表で絵を替えるだけ |
+| 手足をありえないほど大きく描く | 1 枚 | 止めて 20 | 表 |
+| 画材の止め絵 | 1 枚 | 50 以上、ゆっくり引く | 別のカットにして `zoom` |
+| 回り込み | 1 人 25 枚ほど（60 コマ） | はじめと終わりは 3 コマずつ、真ん中は 2 コマずつ | [下](#回り込み)（Blender が要る） |
+
+`examples/oogesa` に、寄り・集中線・突いてはじく・黒コマ・反転の動く見本があります。
+
+## それぞれの作り方
+
+### 当たりで止める
+
+速く動かし続けるより、当たった形で止めた方が強く見えます。当たりのコマに白を 1 コマ入れ、そのあとは止めます。
+
+```jsonc
+"ataru": {
+  "bg": "src/bg.png",
+  "layers": [{"name": "ko", "file": "src/ko_{}.png", "sheet": "nobasu 3, tochu 3, 白 1, atari 9, osu/atari 3 18"}]   // 最後は、押し合う 2 枚を 3 コマずつ交互に
+}
+```
+
+### 一瞬で寄って、すぐ離れる
+
+大きく描いた絵 1 枚を、撮影で寄せます。寄った大きさで見てもぼけない細かさで描いておきます。
+
+```jsonc
+"yoru": {
+  "bg": "src/bg.png",
+  "layers": [{"name": "kao", "file": "src/kao.png", "sheet": "kao 14"}],
+  "zoom": [[0, 1], [2, 2.2], [9, 2.2], [13, 1]], "zoom_at": [0.44, 0.5],
+  "fx": [{"lines": ["src/lines_0.png", "src/lines_1.png"], "center": [0.44, 0.66], "at": 2, "every": 2}]
+}
+```
+
+### 集中線
+
+- **中心は、見せたい所に合わせる。** にらむ顔なら眉間です。画面の真ん中や、顔の真ん中にすると、線と気持ちが合いません。
+- 眉間の場所は、**寄りきったコマ**を書き出して（`--dry`）、画面の上で測ります。寄りの分だけ、元の絵と場所が変わります。
+- 線の絵は、中心を絵の真ん中にして 2 枚。2 コマずつ交互に出すと、少ない枚数でも線が止まりません。
+
+### 突いて、はじく
+
+小さい物が一瞬で飛ぶ動きは、速いままだと「瞬間移動」に見えます。突く所をゆっくりにするだけでも足りません。
+**溜める → 一瞬で突く → 当たって沈む → ゆっくり離れる → 速く飛ぶ**、の順で伝わります。コマ数の表は [reference.ja.md](reference.ja.md) の「効果」に、動く見本は `examples/oogesa` にあります。
+
+- **突く物の先と、的を合わせる。** 当たりのコマで、先が的の中に少し入るように置きます（1920 幅で 15 px ほど）。下絵の人形の位置のままだと、少し届いていないことがあります。
+- **飛ぶ物は、同じ絵 1 枚を回す。** 向きごとに描いた絵を何枚も替えると、コマごとに形が変わって見えます。
+- **カメラのすぐ前を通さない。** 急に大きくなり、こちらへ飛んで来たように見えます。
+- **次のカットの始まりを見る。** 飛んだはずの物が、元の大きさ・元の所にあると、もどってきたように見えます。
+- **的の後ろに人や物を重ねない。** 飛ぶ道も、すいた所を通します。
+
+### 黒コマ・白コマ
+
+- **真っ黒か真っ白を、1 コマだけ。** 半分だけ暗くして長く見せると、ただ暗い映像に見えます。
+- 稲妻のように光らせたいときは、点滅させずに、`bg_gain` で背景をゆっくり明るくして戻します。
+- **大きな明暗の切りかえは、1 秒に 3 回まで。** 強い点滅は、見る人の体に障ることがあります。celkit は書き出すときに数えて知らせます。
+  効果を足したときだけでなく、**外したとき**も増えることがあります（長く出していた集中線を途中で消すと、消える所が 1 回に数えられます）。
+
+### けんかの煙玉
+
+```jsonc
+"kenka": {
+  "frames": 60, "bg": "src/bg.png",
+  "layers": [{"name": "kemuri", "file": "src/kemuri_{}.png", "sheet": "0/1/2 2 60", "width": 0.56, "at": [0.5, 0.6]}],
+  "fx": [{"black": 1, "at": 20}, {"black": 1, "at": 44}]
+}
+```
+
+- 大きく出します。画面の幅の 0.36 倍では小さく見え、0.56 倍で迫力が出ました。
+- 口が見えなくても、言い争う声を入れます。声がないと、煙が動いているだけに見えます。前の人が言い終わる前に、次の人をかぶせます。
+
+### 「うっ！」の暗転と反転
+
+```jsonc
+"u": {
+  "frames": 24, "bg": "src/bg.png",
+  "layers": [{"name": "kao", "file": "src/kao.png"}],
+  "fx": [{"black": 3, "at": 6}, {"invert": true, "at": 9, "frames": 8, "bg": "src/inazuma.png"}]
+}
+```
+
+- `"bg"` に書いた絵も、一緒に反転します。暗い空に明るい稲妻の絵なら、明るい空に暗い稲妻になります。
+- `"hide": [層]` で、反転の間だけ机などを消せます。背景の絵にも机が描いてあるときは、`"bg"` も一緒に替えてください（机の層だけ消すと、足が机の手前に出ます）。
+- この形だけで、明暗の切りかえを 3 回使います（黒に入る・反転に替わる・元に戻る）。前後の 1 秒には、白・黒や、明るさの大きく違うカットのつなぎを置かないようにします。
+
+### 絵柄を一瞬だけ替える・手足を大きく描く
+
+- いきなり替えて、いきなり戻します。溶かしてつなぎません。
+- ふつう・劇画・二頭身など、使う絵柄の設定画を、原画の前に全部作っておきます。服と髪の形を同じにすると、絵柄が変わっても同じ人だと分かります。
+- ありえないほど大きな手は、動かすより、止めて溜めに使うと効きました。
+- 手の形は、画像 AI がまちがえやすい所です。うまくいかないときは、同じ向き・同じ持ち方の手の写真を見本に渡します（左右の向きに気をつける）。
+
+### 画材の止め絵
+
+動いていた絵が、最後に絵の具やパステルの 1 枚に変わる終わり方です（ハーモニーと呼ばれます）。
+
+```jsonc
+"tomeru": {"frames": 54, "bg": "src/gazai.png", "zoom": [[0, 1.08], [53, 1]]}
+```
+
+- 動いている絵の**最後のコマ**を画像 AI に渡し、線の場所はそのままで、塗りだけを画材に替えさせます。切りかえても、絵がずれません。
+- 白く光らせず、そのまま切りかえます。台詞があるなら、言い終わりに合わせます。
+- 止めても、カメラはゆっくり引きます。
+- 歓声のような盛り上げの音は、足さない方がよいことが多いです。
+
+### くりかえし
+
+同じ一瞬を、角度を変えて何回か見せる表現です。むずかしいので、使う前に次を確かめてください。
+
+- どの角度でも、**ポーズ・物の位置・始まりと終わりの形を同じ**にします。違うと、くりかえしでなく、別の場面に見えます。
+- 前のカットで飛んだ物が、次のカットで元の所にあると、「もどった」と受け取られやすいです。
+- 1 回の動きを見せたいだけなら、くりかえさず、角度を変えながら 1 回の動きを続けて見せる方が伝わります。
+
+### 回り込み
+
+人のまわりを、カメラがぐるりと回る表現です。描いた部屋の絵を、部屋の形（3D の箱）に貼って、その中でカメラを回します（`celkit previz --bg`。Blender が要る）。
+動く見本は `examples/mawari` にあります（[README](../examples/mawari/README.md)）。
+
+**なぜ 1 枚の絵では回れないか**: 絵には、描いた所から見える面しか描けません。カメラが回ると、描いていない面が写ります。そこに手前の物の色が貼られて、テレビや棚が二重に見えます。
+そこで、部屋の絵を役目ごとに分けて描きます。
+
+| 絵 | 何を描くか | 分けるわけ |
+|---|---|---|
+| 部屋の絵 | 部屋の真ん中から、ぐるりと見回した 1 枚。壁から出ている物は描かず、影だけを残す | どの向きの壁も、1 枚でつながる |
+| 天井の絵・床の絵 | 真下から見上げた 1 枚、真上から見下ろした 1 枚 | 見回した絵では、真上と真下がのびてしまう |
+| 出っぱった物の絵 | テレビ・棚など、1 つずつ。写る面が全部見える所から描く | 裏に隠れた壁が見えるので、部屋の絵から外す |
+| 柱などの、見えない面の絵 | 部屋の真ん中から見えない面だけ | 大きな面は部屋の絵のまま、横の面だけ足りない |
+| 丸い物の絵 | 皿・茶碗・丸いすなど、1 枚 | 絵をカメラと一緒に回すので、継ぎ目が出ない |
+| 切り抜いた絵 | つるした明かり・植木など、1 枚 | いつもカメラへ向けて立てる |
+
+**手順**
+
+1. 部屋の形と、カメラの動きを `art.json` に書きます（書き方は [reference.ja.md](reference.ja.md#部屋を回り込むカメラの背景previzbgrooms)）。
+2. `celkit previz <場面> --bg` を動かします。絵を描く所を自分で決めて下絵を写し、下絵のまま回した動画も作ります。**絵を描かせる前に、この動画で動きを決めます。**
+3. 「どの絵にも描けない所」という知らせと、赤い印の写し（`<カット>_check.jpg`）を見ます。名前の出た物を、知らせのとおりに別の絵へ分けます。知らせが細い筋だけになるまでくり返します。
+4. 絵を描かせます。**部屋の絵が先**です。できた部屋の絵を、ほかの絵を描かせるときの見本に渡します（`--nb3` は、この順で頼みます）。
+5. もう一度 `--bg` を動かし、`<カット>/0000.png …` を `film` の `bg` に、手前の物の `<カット>_front/` を `book` に書いて、人を重ねます。
+
+**気をつける所**
+
+- カメラの通り道は、部屋の壁より内側に置きます。横長の部屋では、`camera` に `"oval": [1.2, 0.8]`（横・奥行きの倍率）を書いて、通り道を平たくします。
+- 背景は毎コマ動かし、人は 2〜3 コマずつ替えます。人の絵は、カメラの向きに合わせて描きます（180° 回るなら、25〜30 枚）。
+- 回っている間に、持ち物の手が左右で入れかわっていないかを、中割りの前に原画どうしで見ます。
+- 小道具を向きごとに描かせると、皿や茶碗が、絵ごとに別の物に入れかわることがあります。物と絵の表を作って、色と形をそろえてから貼ります。
+- 自分で 1 コマずつ写した背景も、`"bg": "src/bg/c1/{i:04d}.png"` で `film` に読み込めます。
+
+## 画像 AI への頼み方
+
+実際にうまくいった文を、ほかの絵でも使えるように直したものです（Nano Banana 3、英語）。人の名前・服・持ち物は `{ }` にしたので、自分の絵に合わせて書きます。
+1 回で当たるとは限らないので、同じ文で何枚か描かせて選びます。4K で落とせるなら 4K で。
+
+**集中線**（白の上に黒い線。そのまま `lines` に使えます）
+
+```text
+Hand-drawn focus lines (speed lines) effect cel from a 1980s-90s TV anime, used over a dramatic close-up: many sharp black ink lines of different thickness and length, coming in from all four edges of the frame and converging toward the center, each line tapering to a fine point. The middle of the picture, an oval about 60% of the height and 45% of the width, is completely empty. Pure white background, black lines only, no grey, no color, no other shapes, no text.
+```
+
+**おばけ**（構えの絵を 1 枚目、当たりの絵を 2 枚目に渡す）
+
+```text
+Picture 1 and picture 2 are two key frames of the same late-1980s TV anime cel on a green screen. From picture 1 to picture 2, {the character} jabs {the stick} forward very fast. Draw the ONE frame between them as a classic hand-drawn anime smear frame that shows the speed of the jab: the forearm, the hand and {the stick} are drawn as 3 overlapping copies spread along the path, from where they are in picture 1 to where they are in picture 2, all in flat opaque cel paint with black outlines, the copy nearest picture 2 drawn fully and clearly, the other copies simpler and slightly stretched. Add 4 or 5 short straight black speed lines along the jab direction behind the hand. The head, face, hair, body, clothes and legs stay exactly as in picture 2. Background flat pure green #00FF00. Same framing, position and size as the pictures.
+```
+
+**けんかの煙玉**（設定画を渡す。3 つに切り分けて使います）
+
+```text
+Animation cels of a comical fight cloud, in the style of a 1980s-90s TV anime cel (clean dark outlines, flat cel colors with one shadow tone): the characters from the attached character sheet are brawling, completely hidden inside one big round puffy white-grey dust cloud. Out of the cloud poke a few of their arms and legs ({sleeve colors, socks}), {small objects} and a few little yellow stars. Draw THREE versions of the same cloud side by side in three columns, the cloud the same size and at the same height in each, but with different arms, legs and objects poking out, so they can loop as an animation. The background is a perfectly flat pure green (#00FF00), no shadows on the background, no ground, no text.
+```
+
+**稲妻の背景**（反転の `bg` に）
+
+```text
+Background art for an over-the-top dramatic moment in a 1980s-90s TV anime, hand-painted cel animation background (poster color paint, visible brush strokes): a stormy night sky in deep indigo, violet and black, with several huge jagged lightning bolts in white and pale yellow that branch and cross behind the center of the picture, glowing edges and a soft bright halo where they cross. Dramatic, symmetrical-ish composition, full frame filled. No people, no characters, no buildings, no ground, no text, no letters.
+```
+
+**腕だけを残す**（`arms` の型に。色の地は、その人が着ていない色にします）
+
+```text
+Edit this picture. Keep ONLY {the two arms (both sleeves, from the shoulders to the wrists), both hands and the chopsticks}, exactly as they are: same position, same outlines, same colors, nothing redrawn or moved. Paint everything else as one flat solid pure green #00FF00: {the head, hair, the body of the sweater, the skirt, legs and socks}, and the background. Same framing and size.
+```
+
+**ぐるりと見回した部屋の絵**（回り込みの部屋の絵。1 枚目に下絵、2 枚目に色と描き方の見本を渡す。縦横比は下絵と同じにする）
+
+```text
+Image 1 is a 3D layout of {a small Japanese living room} seen as a very wide cylindrical panorama from the middle of the room (flat plain shapes, no people). Because it is a panorama, straight beams, rails and ceiling boards look curved; keep those curves exactly. Repaint image 1 as one finished hand-painted anime background painting of exactly this panorama, in the same style, colors and lighting as image 2. LAYOUT: keep the projection, the perspective and the framing of image 1 exactly. Every wall corner, pillar, beam and window frame stays at exactly the same place, size and curved shape as in image 1, so that the painting lies exactly on top of image 1. Do not straighten the curves, do not zoom, do not crop, fill the whole picture to every edge. ROOM, from left to right: {the bookcase wall, the window wall, the door wall}. No people, no {table}, no text, no logos, no frame.
+```
+
+**物を消して、影だけを残す**（描けた部屋の絵を 1 枚目、物のない下絵を 2 枚目に渡す）
+
+```text
+Edit image 1: make {the television and its stand} INVISIBLE, but leave their SHADOWS on the wall and on the floor exactly where and how they are. Where {the television and its stand} were, paint the wall, the baseboard and the floor that were hidden behind them, with every line running exactly as in image 2, the 3D layout of the same panorama without {the television}. Everything else in image 1 stays exactly as it is, pixel for pixel: same place, same size, same colors, same curved lines. Do not add any new object.
+```
+
+**同じ物を、別の所から見た絵**（その所からの下絵を 1 枚目、部屋の絵からその物を切り出した絵を 2 枚目に渡す）
+
+```text
+Image 1 is a 3D layout of one camera view of {the corner of a room with a television on a stand} (flat plain shapes). Repaint image 1 as a finished hand-painted anime background painting. {The television and the stand} must be the SAME objects as in image 2, now seen from {the front left}: same design, same colors, same material. In image 1 you also see {the side panel}: paint it in the same {wood} as in image 2, a little darker, in shade. Image 2 is cut from a panorama, so its straight lines look a little curved; in your painting every edge is straight, as in image 1. LAYOUT: keep the camera, the perspective and the framing of image 1 exactly, so that the painting lies exactly on top of image 1. No people, no new objects, no text, no frame.
+```
+
+- 見回した絵は、とても横長の下絵を渡しても、3:2 などの決まった縦横比で返ってくることがあります。下絵を、頼める縦横比で作っておきます（celkit の下絵は、16:9・3:2・4:3・1:1 などにそろえてあります）。
+- 返ってきた絵は、下絵に重ねて、柱と壁の角がずれていないかを見ます。のばして合わせず、描き直してもらいます。
+- 残す所と塗りつぶす所を、両方とも言葉で並べると外れにくくなります。
+- 人が小さく写っている絵は、その人の所を切り出して大きくしてから渡し、描けた型を元の場所へ戻します。
+- 「はじく」「食べる」のように、ほかの物の名前が入る言葉を書くと、その物まで描かれます。別の絵で重ねる物は「描かない」と書きます。
+
+## 段ごとの点検表
+
+段の始めに読み、終わりに確かめます。段ごとに止めて、人が見てから次へ進むと、作り直しが減ります。
+
+### どの段でも、始める前に
+
+- このカットで見せたい表現を、1 行で書く。作りやすさや、現実の数字（速さや距離）に合わせて、その表現を外していないかを見る。
+- 何が正しいかを先に書く。同じ物は、同じ所・同じ大きさ・同じ向き。変わってよいのは、カメラの動きと、決めた表現だけ。
+
+### 下見（コンテ・プリビズ）
+
+- 動きの分からない物や、道具を持つ動きは、実物の動画を見てから形を決める。
+- 人形のひざとつま先が、体と同じ向きか。手首が折れすぎていないか。
+- 手の形が、持つ物に合っているか。箸とばちでは、握り方が違う。**描いた絵は下絵の人形に従う**ので、ここのまちがいは全部の絵に出る。
+- 大きく引くカットは、背景の絵 1 枚の上でカメラを引く。画像 AI に「引いても中身が合う絵」を何枚も描かせる計画にしない。
+
+### 原画
+
+- **手に持つ物は、手の所を拡大して 1 枚ずつ見る。** 本数、持ち方、手を突き抜けていないか。1 本ずつ、どこから手に入って、どこへ抜けるかをたどる。
+- **隣の絵と重ねる。** 前のカットの終わり、後のカットの始め。同じ物の所・大きさ・向きが合っているか。
+- **前後の表を作る。** 縦にカット、横に重なる物（人と机、棒と的など）を並べ、どちらが手前かを書く。1 つのカットの前後を直したら、同じ組み合わせのカットを、この表で全部見る。
+
+### 部品と重ね
+
+- 机の前に座る人は、足は机の下、腕は机の上。体 → 机 → 腕の順に重ねる（[reference.ja.md](reference.ja.md) の「体 → 机 → 腕の順に重ねる」）。
+- 動かす部品は、隠れて見えない所まで描いてもらう。動いたときに、そこが見える。
+- 切る線は、切る前の元の絵を見て決める。
+
+### 中割り
+
+- 1 枚ずつ大きくして、目で見る。とび・止まり・大きさの変化がないか。
+- 直す前に、そこが画面に映るかを見る。画面の外や、小さく一瞬だけの所は、深追いしない。
+
+### 背景
+
+- 動くカットは、最初と最後のコマを見る。物が二重になっていないか。
+- 奥行きで速さの違う流しは、アニメの見どころなので残す。
+
+### 撮影と効果
+
+- 光や集中線や揺れの場所は、下絵の計算の位置でなく、**描いた絵**の上で測って決める。
+- 明暗の切りかえは、1 秒に 3 回まで。
+
+### 編集と間
+
+- 大事な動きの前と後に、溜めがあるか。
+- 物の行き先が、カットをまたいで続いて見えるか。急に別の人の手に渡っていないか。
+- 間を直すときは、絵を描き直す前に、止める長さと順番を変えてみる。`film` の効果と音は「層:絵」で時刻を書けるので、コマ数を変えてもついてくる。
+
+### 音と声
+
+- 言い争う・ぶつかる・驚く場面に、声があるか。
+- 台詞は、1 つずつ決めたコマに置く（`celkit voicecut` と `"align": "voice"`）。まとめて作った声は、台詞の間が絵と合わない。
+- 当たりが 1 回なら、音も 1 回。台詞の終わりが、カットの終わりを越えていないか。
+- 盛り上げるためだけの音は、うるさいだけのことがある。外した版と聞き比べる。
+
+### 見せる前
+
+- **初めて見る人の目で、頭から通して見る。** カットごとに「誰が、何をして、物はどこへ行ったか」を 1 行で書く。書けない所は、伝わっていない。
+- 絵が切りかわる所の前後と、カットのつなぎ目は、1 コマずつ見る。
+- 直したときは、前の版と全部のコマを比べ、変わったのが狙った所だけかを確かめる。
+
+## よくある失敗
+
+| 見えること | 本当の原因 | 直し方 |
+|---|---|---|
+| 机の手前に、足が出ている | 体と腕が 1 枚の絵で、机の前か後ろにしか置けない | 体 → 机 → 腕に分ける。同じ机のほかのカットも、一度に直す |
+| 物が、急に消えた・瞬間移動した | 速すぎて、溜めも、当たりの位置合わせもない | 当たって沈む所と、離れ始めの 2 コマをゆっくりにする |
+| 飛んだ物が、次のカットでもどっている | 角度を変えたくりかえしが、くりかえしに見えていない | 1 回の動きを続けて見せるか、ポーズと位置をそろえる |
+| 箸や棒が、手を突き抜けている | 下絵の人形の手が、持つ物に合っていない | 人形の手を作り直す。合う手の写真を見本に渡す |
+| 回り込みや寄りで、物が二重になる | 隣のカットの絵を別々に描いた。または、描いた場所から見えない面に、手前の物の色が貼られた | 作る前に隣の絵と重ねて合わせる。物だけを別の絵に分ける（どれを分けるかは `celkit previz --bg` が知らせる。[回り込み](#回り込み)） |
+| 引いていくと、町や部屋が途中で変わる | 寄り・途中・引きの背景を、別々に描かせた | 背景は 1 枚にして、その上でカメラを引く |
+| 直すたびに、別の所がおかしくなる | 合わない絵を、のばす・混ぜる・塗るなどのコードで隠している | 隠すのをやめて、元の絵や部品を直す |
+| 絵と声が、少しずつずれる | まとめて作った声を、そのまま敷いている | 台詞ごとに切って、決めたコマに置く |
+| 直したはずの所が、まだ残っている | 言われた秒に映るカットが 2 つあった。同じ作りのカットがほかにもあった | その秒の全部のコマと、同じ作りのカットを、先に書き出す |
+
+## 不具合が出たときの手順
+
+1. **止まって、書く。** 何秒の、どの物が、どう見えるか。
+2. **そのコマを大きくして見る。** 部品ごとに色を変えて重ねると、どの絵から出ているかが分かる。
+3. **元をたどる。** 計画 → 下絵の人形とカメラ → 頼んだ文 → 描いた絵 → 切り方と重ねの順 → 効果の場所。上から順に、どこで食い違ったかを見る。
+4. **同じ元から作った所を、全部書き出す。**
+5. **元を直す。** 出た所だけを隠さない。
+6. **前の版と全部のコマを比べる。** 変わったのが狙った所だけかを確かめる。
+7. **同じ所を 2 回直したら、作り方そのものを見直す。**

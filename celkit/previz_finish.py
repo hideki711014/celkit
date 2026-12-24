@@ -1,0 +1,290 @@
+"""仕上げ: 背景の写し（`--bg`）に、描いた絵（原画・中割り）を重ねて、1 本の動画にする（python -m celkit previz <場面> --finish）。
+
+- 人物の色: 場面の光に合わせて、明るい所と影の所に別の色を掛ける（夕方なら、明るい所はだいだい、影は紫がかる）。
+- ふちの光: 日のある側の、人物のふちに細い光を入れる（日の向きは previz.set.sun と、そのコマのカメラから決める）。
+- 人物の影: 描いた絵の形を、日の向きに合わせて床へ倒す（人物の足もとに、カメラの方を向いた板を立てたと考えて、
+  床の点から日の方へたどって板に当たる所が、絵の中で人物なら影）。3D の人形の影は使わない（形は描いた絵のまま）。
+  影の色は、背景に描かれた影と同じにする（日なたの色に掛ける色）。影は床（set の floor）の上だけ。
+
+    "previz": {
+      "finish": {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},   人物に掛ける色（明るい所・影の所・掛ける強さ）
+                 "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},   ふちの光（線の内側に width px。line は線の太さ。0 で消す）
+                 "shadow": {"color": "#aba8ca", "soft": 1.0}}             人物の影の色（日なたに掛ける）とぼかし（px）
+    }
+
+出すもの（art/src/previz/finish/）: finish.mp4（1920×1080、音なし）。`--dry` なら、カットごとのはじめ・まん中・終わりのコマだけを
+stills/ に出す（色や影を決めるとき）。
+"""
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+from .previz import cam_u, load_cfg, motion_index
+from .previz_bg import douga_seq, front_path, plate_path
+
+DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
+       "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
+       "shadow": {"color": "#aba8ca", "soft": 1.0}}
+
+
+def _rgb(h: str) -> np.ndarray:
+    h = h.lstrip("#")
+    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
+
+
+def _lin(c):
+    return np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+
+
+def _srgb(c):
+    c = np.clip(c, 0, 1)
+    return np.where(c > 0.0031308, 1.055 * c ** (1 / 2.4) - 0.055, c * 12.92)
+
+
+def _smooth(u):
+    return u * u * (3 - 2 * u)
+
+
+def cam_pose(c0: dict, c1: dict | None, u: float):
+    """celkit/tools/previz_cam.py と同じカメラ（位置・前・右・上・lens）。follow と roll は使わないカット向け"""
+    def get(k, d):
+        a = c0.get(k, d)
+        b = c1.get(k, a) if c1 else a
+        if isinstance(a, list):
+            return np.array([x + (y - x) * _smooth(u) for x, y in zip(a, b)], float)
+        return a + (b - a) * _smooth(u)
+    yaw, dist, h, lens = get("yaw", 0.0), get("dist", 5.0), get("height", 1.0), get("lens", 35.0)
+    aim = get("aim", [0.0, 0.0, 1.0])
+    y = math.radians(yaw)
+    ox, oy = get("oval", [1.0, 1.0])
+    pos = aim + np.array([math.sin(y) * dist * ox, -math.cos(y) * dist * oy, 0.0])
+    pos[2] = h
+    fw = aim - pos
+    fw /= np.linalg.norm(fw)
+    rt = np.cross(fw, [0, 0, 1.0])
+    rt /= np.linalg.norm(rt)
+    up = np.cross(rt, fw)
+    return pos, fw, rt, up, lens * cam_tb(c0, c1, u)[0]
+
+
+def cam_tb(c0: dict, c1: dict | None, u: float):
+    """撮影台の T.B.（celkit/tools/previz_cam.py の tb と同じ）: (lens にかける倍率, shift_x, shift_y)。
+    shift は枠の横幅が 1。画面の点は、横 -shift_x·W、縦 +shift_y·W ずれる"""
+    T = c0.get("tb")
+    if not T:
+        return 1.0, 0.0, 0.0
+    if c1:
+        raise SystemExit("camera の tb は to_camera と一緒に使えません（tb はカメラを動かさず、枠だけを広げる）")
+    cx, cy, w = (float(x) for x in T["from"])
+    s = _smooth(u)
+    cx, cy, w = cx * (1 - s), cy * (1 - s), w + (1 - w) * s
+    return 1.0 / w, cx / w, cy / w
+
+
+def _cel(path: Path, ox: float, oy: float, W: int, H: int):
+    """描いた絵（緑の台紙）を枠の大きさに切り、色（0〜1）と透明度（0〜1、ふちはなめらか）にする"""
+    im = np.asarray(Image.open(path).convert("RGB"))[round(oy): round(oy) + H, round(ox): round(ox) + W].astype(np.float32) / 255
+    mx = np.maximum(im[..., 0], im[..., 2])
+    gd = im[..., 1] - mx
+    a = np.clip(1 - (gd - 0.06) / 0.16, 0, 1)
+    im[..., 1] = np.minimum(im[..., 1], mx + 0.02)   # ふちの緑みを落とす
+    return im, a
+
+
+def tint(rgb, a, light, shadow, amount=0.7):
+    """明るい所に light、暗い所に shadow を掛ける（amount: 0 で元のまま、1 で全部）"""
+    lin = _lin(rgb)
+    L = lin @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    t = _smooth(np.clip((L - 0.03) / 0.32, 0, 1))[..., None]
+    m = _lin(shadow) + (_lin(light) - _lin(shadow)) * t
+    m = 1 + (m - 1) * amount
+    return _srgb(lin * m)
+
+
+def _shift(a, d: int):
+    """a を横に d px ずらす（+ は右へ。はみ出しは 0）"""
+    if d == 0:
+        return a
+    if d > 0:
+        return np.pad(a, ((0, 0), (d, 0)), constant_values=0)[:, :-d]
+    return np.pad(a, ((0, 0), (0, -d)), constant_values=0)[:, -d:]
+
+
+def rim(rgb, a, side: int, R: dict):
+    """日のある側（side: -1 = 左、+1 = 右）の、人物の線のすぐ内側に光を塗る（線の上には塗らない）"""
+    w, gap = int(R.get("width", 4)), int(R.get("line", 4))
+    if w <= 0 or side == 0:
+        return rgb
+    inside = a > 0.5
+    # 日の側へ gap px（線の太さ）までは人物の中、gap + w px 進むと外 → 線の内側の帯
+    band = inside & (_shift(a, -side * gap) > 0.5) & (_shift(a, -side * (gap + w)) < 0.5)
+    L = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    band &= L > 0.18                                   # 黒い線そのものには塗らない
+    m = np.asarray(Image.fromarray((band * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)), np.float32) / 255
+    m = (m * (L > 0.18))[..., None]
+    k = m * float(R.get("strength", 0.85))
+    c = _rgb(R.get("color", "#ffd49a"))
+    return 1 - (1 - rgb) * (1 - c * k)
+
+
+BONES = [("Hips", "Spine1"), ("Spine1", "Spine2"), ("Spine2", "Neck"), ("Neck", "Head"), ("Head", "HeadTop_End"),
+         ("Spine2", "LeftShoulder"), ("LeftShoulder", "LeftArm"), ("LeftArm", "LeftForeArm"), ("LeftForeArm", "LeftHand"),
+         ("Spine2", "RightShoulder"), ("RightShoulder", "RightArm"), ("RightArm", "RightForeArm"), ("RightForeArm", "RightHand"),
+         ("Hips", "LeftUpLeg"), ("LeftUpLeg", "LeftLeg"), ("LeftLeg", "LeftFoot"), ("LeftFoot", "LeftToeBase"), ("LeftToeBase", "LeftToe_End"),
+         ("Hips", "RightUpLeg"), ("RightUpLeg", "RightLeg"), ("RightLeg", "RightFoot"), ("RightFoot", "RightToeBase"), ("RightToeBase", "RightToe_End")]
+
+
+def shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors):
+    """人物の影（0〜1、画面の大きさ）。描いた絵の 1 点ずつに、いちばん近い人形の骨の奥行きを借りて 3D の点にし、
+    日と反対の向きに床まで落として画面に写す（影の形は描いた絵のまま。人形からは奥行きだけを借りる）。
+    J: そのコマの人形の関節 {名前: [x, y, z]}。sun: (方位, 高さ) 度。floors: [(x0, x1, y0, y1, z)]"""
+    out = np.zeros((H, W), np.float32)
+    bones = [(np.array(J[p], float), np.array(J[c], float)) for p, c in BONES if p in J and c in J]
+    if not bones or not floors:
+        return out
+    az, el = math.radians(sun[0]), math.radians(max(1.0, sun[1]))
+    v = np.array([math.cos(az) / math.tan(el), math.sin(az) / math.tan(el), 1.0])   # 床から日の方へ 1 m 上がるごとの向き
+    f = lens / 36.0 * W
+
+    def proj(P):
+        q = P - pos
+        z = q @ fw
+        return (q @ rt) / z * f + W / 2, H / 2 - (q @ up) / z * f, z
+    ys, xs = np.nonzero(a > 0.35)
+    if len(xs) == 0:
+        return out
+    # 1 画素を 2×2 に分けて落とす（床で引き伸ばされても穴があかないように）
+    px = np.stack([(xs[:, None] + 0.5 + np.array([-0.25, 0.25, -0.25, 0.25])).ravel(),
+                   (ys[:, None] + 0.5 + np.array([-0.25, -0.25, 0.25, 0.25])).ravel()], 1)
+    best = np.full(len(px), np.inf)
+    depth = np.zeros(len(px))
+    for A, B in bones:
+        ax, ay, az_ = proj(A)
+        bx, by, bz = proj(B)
+        d = np.array([bx - ax, by - ay])
+        L2 = max(1e-6, d @ d)
+        t = np.clip(((px[:, 0] - ax) * d[0] + (px[:, 1] - ay) * d[1]) / L2, 0, 1)
+        dist = (px[:, 0] - ax - t * d[0]) ** 2 + (px[:, 1] - ay - t * d[1]) ** 2
+        k = dist < best
+        best[k] = dist[k]
+        depth[k] = (az_ + t * (bz - az_))[k]
+    P = pos[None, :] + depth[:, None] * (fw[None, :] + ((px[:, 0] - W / 2) / f)[:, None] * rt[None, :]
+                                          - ((px[:, 1] - H / 2) / f)[:, None] * up[None, :])
+    for x0, x1, y0, y1, z in floors:
+        h = np.maximum(P[:, 2] - z, 0)
+        F = P - h[:, None] * v[None, :]
+        F[:, 2] = z
+        ok = (F[:, 0] >= x0) & (F[:, 0] <= x1) & (F[:, 1] >= y0) & (F[:, 1] <= y1)
+        sx, sy, zf = proj(F[ok])
+        k = (zf > 0.05) & (sx >= 0) & (sx < W) & (sy >= 0) & (sy < H)
+        out[sy[k].astype(int), sx[k].astype(int)] = 1.0
+    return np.asarray(Image.fromarray((out * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)), np.float32) / 255
+
+
+def lit_factor(bg) -> np.ndarray:
+    """背景の床で、もう影に描かれている所は 0、日なたは 1（影を二重に暗くしないため）。
+    まわり（約 1/12 の幅）でいちばん明るい所とくらべて、0.72 倍より暗ければ影とみなす"""
+    L = bg @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    H, W = L.shape
+    sm = Image.fromarray((L * 255).astype(np.uint8)).resize((W // 4, H // 4), Image.BILINEAR)
+    ref = sm.filter(ImageFilter.MaxFilter(11)).filter(ImageFilter.GaussianBlur(3)).resize((W, H), Image.BILINEAR)
+    r = L / np.maximum(np.asarray(ref, np.float32) / 255, 1e-3)
+    return np.clip((r - 0.72) / 0.18, 0, 1)
+
+
+def sun_side(pos, fw, rt, sun) -> int:
+    az = math.radians(sun[0])
+    s = np.array([math.cos(az), math.sin(az), 0.0])
+    return -1 if s @ rt < 0 else 1
+
+
+def run(scene: Path, only=None, dry: bool = False) -> None:
+    from .render import ffmpeg_exe
+    scene = Path(scene)
+    art = scene / "art"
+    cfg = load_cfg(scene)
+    S = cfg.get("set") or {}
+    Fz = {k: {**DEF[k], **((cfg.get("finish") or {}).get(k) or {})} for k in DEF}
+    out = art / "src" / "previz"
+    bgd = out / "bg"
+    fin = out / "finish"
+    (fin / "stills").mkdir(parents=True, exist_ok=True)
+    fps = int(cfg.get("fps", 24))
+    W, H = cfg.get("size", [1920, 1080])
+    name = (cfg.get("draw") or {}).get("name", "dancer")
+    meta = json.loads((out / "keys" / "keys.json").read_text(encoding="utf-8"))
+    ox, oy = meta["offset"]
+    mot = json.loads((out / "motion.json").read_text(encoding="utf-8"))
+    sunc = S.get("sun", {"azimuth": 150, "elevation": 16})
+    sun = (float(sunc.get("azimuth", 150)), float(sunc.get("elevation", 16)))
+    floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
+    seq = douga_seq(cfg, out)
+    light, shad = _rgb(Fz["tint"]["light"]), _rgb(Fz["tint"]["shadow"])
+    scol = _rgb(Fz["shadow"]["color"])
+    cuts = [c for c in cfg["cuts"] if not only or c["name"] in only]
+    if not all(plate_path(bgd, c["name"], 0) for c in cuts):
+        raise SystemExit("背景の写しがありません。先に celkit previz <場面> --bg で背景を作る")
+    print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+    proc = None
+    if not dry:
+        mp4 = fin / "finish.mp4"
+        proc = subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                                 "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(mp4)],
+                                stdin=subprocess.PIPE)
+    cache = {}
+    for cut in cuts:
+        cn = cut["name"]
+        n = max(1, round((cut["to"] - cut["from"]) * fps))
+        nf = round(cut["to"] * fps) - round(cut["from"] * fps)
+        hold = int(round(float(cut.get("hold", 0)) * fps))
+        have = [(i, nm) for i, nm in seq.get(cn, []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
+        pick = {0, n // 2, n - 1} if dry else None
+        for i in range(n + hold):
+            ii = min(i, n - 1)
+            if pick is not None and (i >= n or ii not in pick):
+                continue
+            if cut["camera"].get("tb"):
+                raise SystemExit(f"{cn}: tb（撮影台の T.B.）のカットは、この仕上げではまだ写せません（影の位置がずれる）。--edit を使う")
+            pos, fw, rt, up, lens = cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps))
+            bg = np.asarray(Image.open(plate_path(bgd, cn, ii)).convert("RGB").resize((W, H)), np.float32) / 255
+            ks = [x for x in have if x[0] <= ii]
+            if ks:
+                j, nm = ks[-1]
+                if nm not in cache:
+                    cache.clear()
+                    rgb, a = _cel(art / "src" / "draw" / f"{name}_{nm}.png", ox, oy, W, H)
+                    cache[nm] = (tint(rgb, a, light, shad, float(Fz["tint"].get("amount", 0.7))), a)
+                rgb, a = cache[nm]
+                rgb = rim(rgb, a, sun_side(pos, fw, rt, sun), Fz["rim"])
+                mf = motion_index(cfg, round(cut["from"] * fps) + j, len(mot["joints"]))
+                J = mot["joints"][mf]
+                sm = shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors)
+                if Fz["shadow"].get("soft", 0) > 0:
+                    sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(
+                        ImageFilter.GaussianBlur(float(Fz["shadow"]["soft"]))), np.float32) / 255
+                bg = bg * (1 - (sm * lit_factor(bg))[..., None] * (1 - scol))
+                fr = bg * (1 - a[..., None]) + rgb * a[..., None]
+            else:
+                fr = bg
+            fp = front_path(bgd, cn, ii)
+            if fp is not None:   # 人物より手前の物（previz.bg.fg の "front"。太鼓など）を上に重ねる
+                f4 = np.asarray(Image.open(fp).convert("RGBA").resize((W, H)), np.float32) / 255
+                fr = fr * (1 - f4[..., 3:]) + f4[..., :3] * f4[..., 3:]
+            px = (np.clip(fr, 0, 1) * 255 + 0.5).astype(np.uint8)
+            if dry:
+                Image.fromarray(px).save(fin / "stills" / f"{cn}_{ii:04d}.png")
+            else:
+                proc.stdin.write(px.tobytes())
+        print(f"  {cn}: {'決めるためのコマ' if dry else str(n + hold) + ' コマ'}")
+    if proc:
+        proc.stdin.close()
+        proc.wait()
+        print(f"  仕上げ → {fin / 'finish.mp4'}")
+    else:
+        print(f"  決めるためのコマ → {fin / 'stills'}")
