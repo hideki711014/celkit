@@ -20,7 +20,7 @@
   python -m celkit play    <場面フォルダ か 場面をまとめたフォルダ> [--port 8765 --no-open]  撮影台のページをブラウザで開く
   python -m celkit live    <live.json のあるフォルダ> [--fake --record --port 8766 --no-open]  Gemini Live と話しながら、人物の顔と体をその場で動かす（試作。お金がかかる。--fake はつながない）
   python -m celkit vowels  <live.json のあるフォルダ> [--src 場面 ...]  同じ声の台詞から、声の響きで母音を見分ける見本（vowels.json）を作る（live の口の形）
-  python -m celkit contact <mp4>                      コマの一覧画像を作る（見直し用）
+  python -m celkit contact <mp4>                      コマの一覧画像を作る（見直し用。--from 1.8 --to 2.6 で、その間を 1 コマずつ）
   python -m celkit facecrops <場面フォルダ>           顔の描き直しの元を書き出す（art.json の faces）
   python -m celkit cutout  <場面フォルダ> [--only 名前 --redo 名前 --dry]  緑の背景の絵を Nano Banana 3 で切り抜かせる（"key": "nb3"。お金がかかる）
   python -m celkit faces   <場面フォルダ> [--only 名前 --redo 名前.キー --dry]  口や目の所だけ Nano Banana 3 で描き直させる（faces の "redraw"。お金がかかる）
@@ -45,8 +45,8 @@ def main(argv=None):
     p.add_argument("cmd", choices=["doctor", "demo", "previz", "draw", "puppet", "art", "voice", "lipsync", "render", "all", "contact", "facecrops", "cutout", "faces", "split", "lights", "stills", "play", "live", "vowels", "narrate", "film", "voicecut", "chara"])
     p.add_argument("scene", nargs="?", help="場面のフォルダ（contact は mp4、play は場面をまとめたフォルダでもよい。doctor・demo は要らない）")
     p.add_argument("--force", action="store_true", help="voice: 同じ台詞も作り直す")
-    p.add_argument("--from", dest="t0", type=float, default=None, help="render: ここ（秒）から書き出す")
-    p.add_argument("--to", dest="t1", type=float, default=None, help="render: ここ（秒）まで書き出す")
+    p.add_argument("--from", dest="t0", type=float, default=None, help="render: ここ（秒）から書き出す。contact: ここから並べる（48 コマまでなら 1 コマずつ全部）")
+    p.add_argument("--to", dest="t1", type=float, default=None, help="render: ここ（秒）まで書き出す。contact: ここまで並べる")
     p.add_argument("--scale", type=float, default=None, help="render・demo・stills・previz・film: 大きさの倍率（stills は既定 0.5、ほかは既定 1）")
     p.add_argument("--out", default=None, help="render・stills・contact・film: 書き出す先のファイル")
     p.add_argument("--view", default="", help="render・stills: 撮り方（scene.json の views の名前。例 making）")
@@ -96,7 +96,7 @@ def main(argv=None):
         if not (target / "narration.json").is_file():
             raise SystemExit(f"{target} に narration.json がありません")
     elif (a.cmd not in ("play", "live", "vowels", "previz", "film") and not (target / "scene.json").is_file()
-          and not (a.cmd in ("split", "art") and (target / "art" / "art.json").is_file())):   # split はプリビズだけの場面（背景の層）、art は絵だけ先に試すときにも使う
+          and not (a.cmd in ("split", "art", "draw") and (target / "art" / "art.json").is_file())):   # split はプリビズだけの場面（背景の層）、art・draw は絵だけ先に用意するとき（film で撮るなら scene.json はいらない）にも使う
         raise SystemExit(f"{target} は場面のフォルダではありません（scene.json がありません）")
 
     if a.cmd == "play":
@@ -181,7 +181,7 @@ def main(argv=None):
         return
     if a.cmd == "contact":
         from . import contact
-        contact.run(a.scene, out=a.out)
+        contact.run(a.scene, out=a.out, t0=a.t0, t1=a.t1)
         return
     if a.cmd in ("art", "all"):
         from . import art

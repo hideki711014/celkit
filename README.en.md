@@ -172,11 +172,23 @@ The settings people look for first (search for these names in the reference; it 
 |---|---|
 | `"tail": 8` | seconds after the last line; with no lines, this is the length of the scene |
 | `layers[]`: `id`, `cel`, `depth`, `overscan`, `blur`, `label` | one picture at a distance from the camera, listed from back to front. `overscan` enlarges it so its edges stay off screen |
-| `"frameFit": "height"` | for artwork wider than the screen: fit by height, so a long pan has room |
+| `"frameFit": "height"` | for artwork wider than the screen: fit by height, so a long pan has room. Also set `"frame": [width, height]` in `art/art.json` to the size of your artwork (all pictures the same size) |
 | `camera[]`: `t`, `x`, `y`, `zoom`, `orbit`, `tilt`, `ease` | camera keys. `x` + is right and **`y` + is down** (in pixels); `ease` is `linear`, `in`, `out`, `inOut` (default) or `step` |
 | `anim[]`: `layer`, `prop`, `keys` | move one layer; `prop` is `x`, `y`, `scale`, `opacity`, `rot` or `swing` |
-| a layer with `"type": "particles"` | snow, steam or dust. `area` is `[left, top, width, height]` in pixels |
+| a layer with `"type": "particles"` | snow, steam, bubbles or dust (examples below the table) |
 | a layer with `"type": "glow"` | soft light: `at`, `color`, `rings: [[radius, strength], ...]` |
+
+Particles are layers too. Falling snow, and bubbles that rise from one point (`[a, b]` picks a value between a and b for each particle):
+
+```jsonc
+{ "id": "snow", "type": "particles", "depth": 7, "count": 120, "area": [-200, -200, 2320, 1480],   // area = [left, top, width, height] in pixels
+  "size": [3, 8], "speed": [60, 110], "wind": 20, "sway": [6, 14], "swayPeriod": [2, 4], "opacity": [0.5, 0.9], "color": "#ffffff" },
+{ "id": "bubbles", "type": "particles", "mode": "rise", "depth": 7.9, "count": 40, "from": [1412, 822], "life": [1.6, 2.4],   // life in seconds
+  "rise": 160, "spread": 30, "size": [6, 14], "sway": [6, 14], "opacity": [0.3, 0.7], "color": "#ffffff" }
+```
+
+How far the camera can move before an edge shows: a layer slides on screen by `x × focusDepth ÷ depth` pixels, and the spare width on each side is
+`(overscan − 1) × 960` pixels (plus half of whatever your artwork has beyond 1920). Check the first and last frame with `stills`.
 
 An English making-of: put English text in the layers' `label`, then add this to `scene.json` and run `python -m celkit render my-scene --view making`:
 
@@ -188,11 +200,16 @@ An English making-of: put English text in the layers' `label`, then add this to 
     "camera": [{ "t": 0, "orbit": 40, "tilt": 10, "zoom": 0.5, "x": 80 }, { "t": 6.5, "orbit": 40, "tilt": 10, "zoom": 0.5, "x": 80 }, { "t": 8, "orbit": 0, "tilt": 0, "zoom": 1, "x": 0 }],
     "spread": [[0, 1], [6.5, 1], [8, 0]], "frustum": true, "frustumUntil": 6.5,
     "reveal": [[0.5, "sky"], [2, "hills"], [3.5, "tree"]],          // the ids of your layers, from back to front
+    "revealHold": 1.4, "revealDim": 0.35,                           // dim a layer 1.4 s after it is placed, so the new one stands out
     "lines": [[0.5, "Each layer is one flat drawing"], [4, "The camera moves, the layers stay"]]
   } ] } }
 ```
 
+If a layer is cut off on the right in the making-of, lower `zoom` and raise `x` in the first two camera keys (artwork 1920 px wide: 0.5 and 80; 2880 px wide: about 0.4 and 330),
+then look at `python -m celkit stills my-scene --view making --at 9 12`.
+
 `python -m celkit --help` lists all options. **The messages celkit prints, `--help` and the buttons in `play` are in Japanese only.**
+In `play`: 「▶ 再生」 = play, the slider 「分解して見る」 = pull the layers apart, 「本編」 = the main cut (the list next to it switches to `making`).
 The full reference for `scene.json`, `art.json`, the making-of views (`views.*.after`), walk cycles, swaying, scrolling window scenery and more is in
 [docs/reference.ja.md](docs/reference.ja.md) (Japanese).
 

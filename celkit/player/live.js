@@ -204,7 +204,7 @@ export class Person {
     const K = { t, name, amt, e, fr: {}, m: {}, sel: {}, segs: {} };
     for (const r of this.regions) {
       // face の部分は、候補の並びか、[[気持ちのキーからの秒, 候補], ...]（秒ごとに替える。mood.py と同じ）
-      const spec = e.face[r] || [], tr = t + (e.enter[r] ?? e.enter._other);
+      const spec = e.face[r] || [], tr = t <= 0 ? t : t + (e.enter[r] ?? e.enter._other);   // はじめの気持ちは、はじめからその顔（mood.py と同じ）
       K.fr[r] = this.F(tr);
       K.segs[r] = (isPattern(spec) ? spec : [[0, spec]]).map(([dt, cands]) => {
         const [sel, m] = this.resolve(r, cands);

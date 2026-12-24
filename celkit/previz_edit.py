@@ -1092,8 +1092,15 @@ def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, pla
                    else (175, 195, 215))
             x0, x1 = left + k * cw, left + (e + 1) * cw
             d.rectangle([x0 + 1, by0, x1 - 1, by1], fill=col)
-            if (e - k + 1) * cw > 26:
+            tw = d.textlength(short, font=f2)
+            if tw + 6 <= x1 - x0:
                 d.text((x0 + 3, by0 + 2), short, fill=(10, 10, 10), font=f2)
+            elif nm not in ("-", "なし", "黒") and x1 - x0 >= 6:   # 幅が足りない（1〜3 コマの絵）ときは、名前を縦に寝かせて書く
+                t = Image.new("L", (int(tw) + 2, int(f2.size * 1.3)), 0)
+                ImageDraw.Draw(t).text((0, 0), short, fill=255, font=f2)
+                t = t.rotate(-90, expand=True)
+                t = t.crop((0, 0, min(t.width, int(x1 - x0)), min(t.height, max(1, int(by1 - by0) - 2))))
+                im.paste((10, 10, 10), (int(x0 + max(0, (x1 - x0 - t.width) / 2)), int(by0) + 2), t)
             k = e + 1
         for mk in (marks or []):
             if mk.get("row") == ri:

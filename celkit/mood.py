@@ -470,7 +470,7 @@ def apply(sc, who: str, tr: dict, frames: int, fps: int, T, lines: list, lead: i
         got = []
         for r in regions:
             spec = e["face"].get(r, [])
-            t_r = t + e["enter"].get(r, e["enter"]["_other"])
+            t_r = t if t <= 0 else t + e["enter"].get(r, e["enter"]["_other"])   # 場面の頭の気持ちは、はじめのコマからその顔
             segs = spec if _is_pattern(spec) else [[0, spec]]
             said = []
             for dt, cands in segs:

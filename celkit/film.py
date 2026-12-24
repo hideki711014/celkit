@@ -403,12 +403,14 @@ class Cut:
         inv = next((e for a, b, e in self.inverts if a <= i < b), None)
         fr = np.zeros((H, W, 3), np.float32)
         f, bg, bw, bat = self._bg(i)
+        gain = None
         if inv is not None and inv.get("bg"):
             self._comp(fr, self._put(("bg", inv["bg"]), self.p.rgb(inv["bg"]), 1.0, (0.5, 0.5), i))
         elif bg is not None:
             self._comp(fr, self._put(("bg", f), bg, bw, bat, i))
             if self.spec.get("bg_gain"):
-                fr = np.clip(fr * _keys(self.spec["bg_gain"], i, ease=True)[0], 0, 1)
+                gain = _keys(self.spec["bg_gain"], i, ease=True)[0]
+                fr = np.clip(fr * gain, 0, 1)
         hide = set(inv.get("hide", [])) if inv is not None else set()
         hole = None                                                        # 机に穴をあける所（腕の型）
         shown = {}
@@ -420,6 +422,8 @@ class Cut:
                 bf = L["book"].format(i=i) if "{" in L["book"] else L["book"]
                 t = self._put(("book", bf), self.p.book(bf, bg, f),
                               float(L.get("width", bw)), L.get("at", bat), i)
+                if gain is not None and t is not None:                      # 手前の物は背景の絵の一部なので、背景と同じ明るさにする
+                    t = (*t[:4], np.clip(t[4] * gain, 0, 1), t[5])
                 self._comp(fr, t, None if hole is None else 1 - hole)
                 continue
             pic = self.sheets[nm][i] if nm in self.sheets else ""
@@ -451,11 +455,20 @@ class Cut:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
                     hole[q[0]:q[1], q[2]:q[3]] = 1 - (1 - s) * (1 - q[5][..., 0])
+            tc = None if t is None else t[4]
             for a, b, tgt, by in self.overs:                                # 的と重なる所だけ、突く側を手前に
-                if tgt == nm and a <= i < b and t is not None and shown.get(by) is not None:
-                    m = np.zeros((H, W), np.float32)
-                    m[t[0]:t[1], t[2]:t[3]] = t[5][..., 0]
-                    self._comp(fr, shown[by], m)
+                s = shown.get(by)
+                if tgt == nm and a <= i < b and t is not None and s is not None:
+                    # 的の色を、突く側の色に置きかえる（的の上から重ねると、半分すけた的のふちが細い線で残る）
+                    y0, y1, x0, x1 = max(t[0], s[0]), min(t[1], s[1]), max(t[2], s[2]), min(t[3], s[3])
+                    if y1 <= y0 or x1 <= x0:
+                        continue
+                    ti = (slice(y0 - t[0], y1 - t[0]), slice(x0 - t[2], x1 - t[2]))
+                    si = (slice(y0 - s[0], y1 - s[0]), slice(x0 - s[2], x1 - s[2]))
+                    d = s[5][si] * (s[4][si] - tc[ti])
+                    fr[y0:y1, x0:x1] += t[5][ti] * d
+                    tc = tc.copy()
+                    tc[ti] += d
         for a, b, fs, e in self.lines:
             if a <= i < b:
                 k = ((i - a) // int(e.get("every", 2))) % len(fs)

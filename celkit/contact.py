@@ -4,7 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 
-def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str | None = None) -> Path:
+def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str | None = None,
+        t0: float | None = None, t1: float | None = None) -> Path:
+    """t0・t1（秒）: この間だけを並べる。48 コマまでなら 1 コマずつ全部（速い動きや、絵が替わる所を見るとき）。"""
     import cv2
     from PIL import Image, ImageDraw
 
@@ -15,9 +17,18 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
     fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
     if n <= 0:
         raise SystemExit(f"{v} のコマを読めませんでした")
+    a = 0 if t0 is None else max(0, round(t0 * fps))
+    b = n if t1 is None else min(n, round(t1 * fps) + 1)
+    if a >= b:
+        raise SystemExit(f"--from と --to の間にコマがありません（動画は {n / fps:.2f} 秒）")
+    part = t0 is not None or t1 is not None
+    if part:
+        cols, count = 6, min(48, b - a)
+        if not out:
+            outp = v.with_name(f"{v.stem}_contact_{a}-{b - 1}.jpg")
     shots = []
     for k in range(count):
-        f = min(n - 1, int((k + 0.5) * n / count))   # 区間のまん中のコマ
+        f = min(b - 1, a + int((k + 0.5) * (b - a) / count))   # 区間のまん中のコマ
         cap.set(cv2.CAP_PROP_POS_FRAMES, f)
         ok, img = cap.read()
         if not ok:
@@ -25,7 +36,7 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
         im = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
         im = im.resize((width, round(im.height * width / im.width)))
         t = f / fps
-        label = f"{int(t // 60):02d}:{t % 60:05.2f}"
+        label = f"{int(t // 60):02d}:{t % 60:05.2f}" + (f"  #{f}" if part else "")
         d = ImageDraw.Draw(im)
         d.rectangle((4, 4, 12 + 7 * len(label), 22), fill=(0, 0, 0))
         d.text((8, 7), label, fill=(255, 255, 255))

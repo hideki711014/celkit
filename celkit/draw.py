@@ -2043,7 +2043,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 print("  この回は 1 枚も描けなかったので止めます（画像の枠が尽きたときなど）。同じコマンドで続きから描けます。")
             break
     left = [f"{P['name']}_{p}" for P in people for p in pose_cels(art, P)[3]]
-    print(f"  {'置いた' if place else '描いた'}絵 {total_new} 枚。" + (f"まだない絵: {'、'.join(left)}" if left else "全部そろいました。次は python -m celkit art"))
+    print(f"  {'置いた' if place else '描いた'}絵 {total_new} 枚。" + (f"まだない絵: {'、'.join(left)}" if left else "全部そろいました。次は python -m celkit art（film で撮るなら、src/draw/ の絵をそのまま film の層に書けます）"))
 
 
 def check(scene_dir: str) -> None:
