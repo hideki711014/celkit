@@ -26,7 +26,7 @@ celkit makes short anime-style videos the way traditional cel animation was shot
 
 ## What it cannot do / limitations
 
-- **It does not animate drawings by itself.** You draw the artwork, or have an image model draw it one picture at a time. Motion comes from swapping drawings and moving or bending layers. Continuous full-body action (running, dancing) is hard to make look natural.
+- **It does not animate drawings by itself.** You draw the artwork, or have an image model draw it one picture at a time. Motion comes from swapping drawings and moving or bending layers. Continuous full-body action (running, dancing) takes many drawings: settle the motion with a previz first, then draw on top of it (see "Making your own scene").
 - **Tested on Windows 11 only.** macOS and Linux are untested (on Linux without a Japanese font, the making-of captions may not show).
 - **Python**: the sample was run end to end on 3.11, 3.12 and 3.13. The Japanese lip-sync package (pyopenjtalk) **installs only on Python 3.10 and 3.11**.
 - **Needs an internet connection**: the player loads Three.js from a CDN (cdn.jsdelivr.net) when rendering and viewing. The first run also downloads the rendering browser (Chromium) and, for lip-sync, a dictionary (about 23 MB, from GitHub).

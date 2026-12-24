@@ -38,6 +38,7 @@ BG = "#f6f1e7"
 COLORS = ["#3f8f74", "#e8664a", "#4f7fb0", "#9a6bb5"]   # 字幕の名前の色（cast の color で替えられる）
 DEF_LIPSYNC = {"mode": "vowel", "map": {"N": "X"}}       # 閉じ口（ん・ま・ば・ぱ）を、文字からの時刻取りで出す（声の大きさの口パクでは出ない）
 MARKS = ("point", "talk", "nod")
+CAST_KEYS = ("from", "layer", "viewTop", "style", "voice", "name", "corner", "flip", "color", "mood")   # cast.<人> に書ける名前
 TAIL = 1.2
 FPS = 24
 
@@ -70,6 +71,9 @@ class Project:
         self.extra = 0.0                      # 後ろの動画が台詞より長いとき、最後の間に足す秒
         self.corner = {}
         for w in self.who:
+            for k in self.cast[w]:
+                if k not in CAST_KEYS and not k.startswith(("_", "/", "note")):
+                    print(f"  ⚠ cast.{w} の「{k}」は、narration.json では効きません（書けるのは {'・'.join(CAST_KEYS)}）")
             c = self.cast[w].get("corner") or ("right" if w == self.who[0] else "left")
             if c not in ("right", "left"):
                 raise SystemExit(f"cast.{w}.corner は right か left です: {c}")
@@ -158,7 +162,8 @@ def cast_entry(P: Project, who: str) -> dict:
     if who not in src:
         raise SystemExit(f"{P.cast[who]['from']} の cast に {who} がいません")
     c = src[who]
-    c["mood"], c["acts"] = [[0, "ふつう"]], []
+    # mood: 台詞の間に気持ちを替える（[["L2.end+0.5", "ふつう"], ...]）。元の場面の mood は使わない
+    c["mood"], c["acts"] = [[0, "ふつう"], *P.cast[who].get("mood", [])], []
     for k in ("style", "voice", "name"):
         if k in P.cast[who]:
             c[k] = P.cast[who][k]

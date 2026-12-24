@@ -1444,7 +1444,11 @@ def run(scene_dir: str) -> None:
         index["view"] = spec["view"]
 
     for c in spec.get("copies", []):
-        im = Image.open(art / c["src"]).convert("RGB")
+        im = Image.open(art / c["src"])
+        if im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getextrema()[3][0] < 255:
+            print(f"  ⚠ {c['name']}: 透明な所のある絵が copies にあります。copies は透明を残さず、奥の層を隠します。"
+                  f'cels に {{"name": "{c["name"]}", "src": "{c["src"]}", "key": "alpha"}} と書いてください')
+        im = im.convert("RGB")
         im.save(outdir / f"{c['name']}.png")
         index["cels"][c["name"]] = {"file": f"cels/{c['name']}.png", "box": [0, 0, im.width, im.height]}
         print(f"  {c['name']}: そのまま")
