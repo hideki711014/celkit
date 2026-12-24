@@ -100,6 +100,18 @@ python -m pip install -e ".[lipsync]"     # Python 3.10 and 3.11 only (installs 
 
 A scene is one folder, and it can live anywhere (it does not have to be inside the celkit folder).
 
+**Decide two things before you draw.**
+
+1. **Always put what moves (people, animals, vehicles) and what stays still (ground, fences, buildings) in separate pictures on separate layers.**
+   A layer is moved and bent as a whole: if a cat and the fence behind it are one picture, swinging the tail bends the fence too.
+   Give both layers nearly the same `depth` (ground 11, cat 10.9) so the feet do not slide when the camera moves.
+2. **Unless the piece is abstract (shapes and patterns only), we recommend starting with a previz:** a short video of the motion alone, made with stick figures or a 3D doll.
+   This matters most when a body moves: running, walking, dancing. If you notice odd motion only after drawing, everything has to be redrawn.
+   - No extra tools: draw 6–12 stick figures and play them with `celkit film` from an `art.json` like this (`2 48` = each drawing for 2 frames, 48 frames in all):
+     `"film": { "cuts": { "run": { "bg": "src/bg_rough.png", "layers": [ { "name": "stick", "file": "src/stick_{}.png", "sheet": "0/1/2/3/4/5/6/7 2 48" } ] } } }`
+   - Whole-body motion with Blender and a Mixamo motion you downloaded: `python -m celkit previz <scene>`.
+   - Look for feet that slide on the ground, an arm and leg on the same side swinging together, and missing pauses before and after the action.
+
 ```
 my-scene/
   scene.json        lines, layers, camera, animation, views

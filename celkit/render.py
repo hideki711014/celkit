@@ -195,12 +195,29 @@ def _open(p, url: str, W: int, H: int, scale: float):
     return browser, page
 
 
+def warn_rig(scene: Path, data: dict) -> None:
+    """網で曲げる層（rig）の絵が、画面の左はしから右はしまで続いていたら知らせる。網は絵を丸ごと曲げるので、
+    人や動物と一緒に描いた柵や地面まで曲がって動く（動かす物は、別の絵・別の層にする）。"""
+    f = scene / "art" / "cels" / "index.json"
+    if not f.exists():
+        return
+    ix = read_json(f)
+    W = (ix.get("frame") or [1920])[0]
+    for L in data.get("layers", []):
+        bones = [b for b in (L.get("rig") or {}).get("bones", []) if b.get("mesh") is not False]
+        box = ((ix.get("cels") or {}).get(L.get("cel")) or {}).get("box") if isinstance(L.get("cel"), str) else None
+        if bones and box and box[0] <= W * 0.01 and box[0] + box[2] >= W * 0.99:
+            print(f"  ⚠ 層 {L.get('id')} は、画面のはしからはしまである絵を、網（rig）で曲げています。地面や柵などの背景が同じ絵に入っていると、"
+                  "背景まで曲がって動きます。動かす人・動物だけを別の絵・別の層にしてください")
+
+
 def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
+    warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     ffmpeg = ffmpeg_exe()
     # alpha（scene.json か views の "alpha": true）: 背景を抜いて、透明つきの .mov（ProRes 4444。編集ソフトに置ける）に書く。
@@ -263,6 +280,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
+    warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     srv, port = serve(scene=scene)
     url = page_url(port, view)
