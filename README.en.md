@@ -187,7 +187,7 @@ Particles are layers too. Falling snow, and bubbles that rise from one point (`[
   "rise": 160, "spread": 30, "size": [6, 14], "sway": [6, 14], "opacity": [0.3, 0.7], "color": "#ffffff" }
 ```
 
-How far the camera can move before an edge shows: a layer slides on screen by `x × focusDepth ÷ depth` pixels, and the spare width on each side is
+How far the camera can move before an edge shows: a layer slides on screen by `x × focusDepth ÷ depth` pixels (`focusDepth` is 8 unless you set it in scene.json), and the spare width on each side is
 `(overscan − 1) × 960` pixels (plus half of whatever your artwork has beyond 1920). Check the first and last frame with `stills`.
 
 An English making-of: put English text in the layers' `label`, then add this to `scene.json` and run `python -m celkit render my-scene --view making`:
