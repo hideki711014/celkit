@@ -1510,6 +1510,12 @@ def run(scene_dir: str) -> None:
                 print(f"  {P['name']}_{C['name']}: 部品を動かして描いた {n} 枚、{C['step']} コマずつ。"
                       f"地面は 1 枚あたり {info['even']:.2f} px（足はすべらない）")
                 continue
+            if C.get("move"):   # 自分で決めて描いた歩き: 踏んでいる足が 1 枚ごとに動く量（絵の px）を、測らずに書いてある数にする
+                n, even = len(C["names"]), abs(float(C["move"])) * (1 if C["facing"] == "left" else -1)
+                cycles[C["name"]] = {"poses": C["names"], "moves": [even] * n, "even": round(even, 2), "offsets": [0.0] * n,
+                                     "step": C["step"], "facing": C["facing"]}
+                print(f"  {P['name']}_{C['name']}: {n} 枚。背景は、書いてある move のとおり、1 枚あたり {even:.1f} px の一定の速さ")
+                continue
             mv = cycle_moves(art, P, C)
             if not mv or not mv["moves"]:
                 print(f"  {P['name']}_{C['name']}: 地面を踏んでいる足が見つからず、背景の動きを決められない")

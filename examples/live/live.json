@@ -9,7 +9,7 @@
   "scene": "voice",
   "steps": [
    ["tool", "set_plan", {"sentences": [
-     {"mood": "考える"}, {"mood": "ふつう", "action": "首をかしげる"}, {"mood": "喜び"}, {"mood": "驚き", "action": "びくっとする"}, {"mood": "喜び", "action": "くすっと笑う"}
+     {"mood": "考える"}, {"mood": "ふつう", "action": "首をかしげる"}, {"mood": "喜び"}, {"mood": "驚き", "action": "びくっとする"}, {"mood": "喜び"}, {"mood": "喜び", "action": "くすっと笑う"}
    ]}],
    ["line", 0], ["pause", 0.8],
    ["line", 1], ["pause", 0.8],

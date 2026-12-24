@@ -1048,7 +1048,9 @@ export async function createLive({ scene, sheet, getJSON }) {
   // 文の始まりを決める（gemini-4-live で測って決めた）:
   //   文字起こしは声と時刻が合わない（0.1〜1.3 秒ずれ、語ごとの時刻は Live では使えない）。そこで、文の前にある字の数と話す速さ
   //   （1 秒に何字。返事ごとに測り直す）から文の始まりを見積もり、その近くの声の出始め（静かな所のあと）に寄せる。
-  //   文の区切りは静かな所が長いことが多いので、静かな所が長い出始めほど選ばれやすくする（点 = 見積もりとの差 − 静かな長さ）。
+  //   前の文の始まりから数え直す（返事の頭から数えると、文のあいだの間の分だけ見積もりが遅れていき、3 文目あたりから外れる）。
+  //   文の区切りは静かな所が長いことが多いので、静かな所が長い出始めほど選ばれやすくする（点 = 見積もりとの差 × 0.7 − 静かな長さ）。
+  //   本物の返事 96 本で、文の始まりの当たり（0.3 秒以内）は 113 文のうち 109。文を 3〜6 つつないだ声では 88% → 97%
   //   1 文目は、命令のあとの最初の声の出始め。見積もりの 1 秒あとまでの声が届くのを待つが、間に合わなくなりそうなら待たない
   const resolvePending = (fin) => {
     while (plan && plan.pending.length) {
@@ -1062,19 +1064,21 @@ export async function createLive({ scene, sheet, getJSON }) {
         if (on) plan.v0 = on.t;
       } else {
         if (plan.v0 === undefined && !fin) return;   // 1 文目の声がまだ
-        est = (plan.v0 ?? plan.t0) + chars / rate;
+        est = plan.lastOn > -1e8 ? plan.lastOn + (chars - plan.lastChars) / rate : (plan.v0 ?? plan.t0) + chars / rate;
         const urgent = L.now() > est - planLead - 0.15;
         if (!fin && !urgent && SPK.queueEnd < est + 1.0) return;
         let best = Infinity;
         for (const o of ons) {
-          if (o.t <= plan.lastOn + 0.4 || Math.abs(o.t - est) > 1.6) continue;
-          const sc = Math.abs(o.t - est) - Math.min(o.p, 0.6);
+          // 声がまだそろわないうちに決めるときは、見積もりから遠い出始めは選ばない（本当の出始めは、これから届くことが多い）
+          if (o.t <= plan.lastOn + 0.4 || Math.abs(o.t - est) > (!fin && SPK.queueEnd < est + 1.0 ? 0.45 : 1.6)) continue;
+          const sc = 0.7 * Math.abs(o.t - est) - Math.min(o.p, 0.6);
           if (sc < best) { best = sc; on = o; }
         }
       }
       const want = on ? on.t - planLead : est - planLead, t = Math.max(want, plan.lastT + 0.3, plan.free);
       const K = applyItem(plan.items[k], t, k, (t > want + 0.05 && t === plan.free ? `前の気持ちの顔が向き終わって ${turnHold} 秒見せるまで待った。` : "") + (on ? `声の出始め ${on.t.toFixed(2)} 秒（その前の静かな所 ${on.p.toFixed(2)} 秒）の ${planLead} 秒前。見積もり ${est.toFixed(2)} 秒` : `声の出始めが見つからず、見積もり ${est.toFixed(2)} 秒から`));
       plan.lastOn = on ? on.t : est;
+      plan.lastChars = chars;
       plan.lastT = t;
       plan.free = K && K.yawEnd ? K.yawEnd + turnHold : -1e9;
       plan.pending.shift();
@@ -1083,9 +1087,11 @@ export async function createLive({ scene, sheet, getJSON }) {
   // 話す速さ（1 秒に何字。読みがなと句読点も数える）。返事が終わるたびに、その返事で測り直す
   let rate = cfg.rate ?? 5.5;
   const measureRate = (ln) => {
-    const S = SPK.segs[SPK.segs.length - 1];
-    if (!ln || !S) return;
-    const n = clean(ln.full).length, d = S.b - S.a;
+    // この返事の声の長さ。声が途中で途切れると区間（segs）が分かれるので、返事ごとの声（turns）を全部足す
+    //   （前は最後の区間だけで測っていて、途切れると 5 字/秒 が 11 字/秒 になり、次の返事の見積もりが外れた）
+    const T = SPK.turns.get(SPK.turn - 1);
+    if (!ln || !T) return;
+    const n = clean(ln.full).length, d = T.chunks.reduce((s, c) => s + Math.max(0, Math.min(c.n / SR_OUT, T.cut === null ? 1e9 : T.cut - c.a)), 0);
     if (d > 2 && n > 8) { rate = 0.5 * rate + 0.5 * clamp(n / d, 3, 9); log("", `話す速さ: この返事 ${(n / d).toFixed(1)} 字/秒 → 次は ${rate.toFixed(1)} 字/秒で見積もる`); }
   };
   L.onAudio = () => resolvePending(false);

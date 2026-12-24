@@ -170,7 +170,7 @@ def _cycle_specs(D: dict) -> list[dict]:
         out.append({"name": name, "sheets": sheets, "names": names, "sheet_of": sheet_of,
                     "facing": C.get("facing", "right"), "prompt": C.get("prompt", ""), "step": C.get("step", 3),
                     "height": C.get("height", 1.0), "guide": G, "glue": C.get("glue", 1.0),
-                    "head": C.get("head")})
+                    "head": C.get("head"), "move": C.get("move")})
     return out
 
 
@@ -1952,6 +1952,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                           + ("切り分ける" if j.kind in ("動きの紙", "繰り返し") else "元の絵に重ねる"))
                     continue
                 print(f"\n  [{j.kind}] {j.P['name']}_{j.pose}  見本: {', '.join(j.refs)}\n    {j.prompt}")
+                if j.kind == "繰り返し" and j.cycle.get("guide") and file_of(j.P, j.P["base"]).is_file():
+                    print(f"    棒人間の下絵: {sheet_inputs(j)[-1]}")   # 足の運びを、絵を描く前に見られるように
                 if j.kind == "動きの紙" and j.move.get("ends") and not nb3:
                     print(f"    ⚠ {NO_GPT_INBETWEEN}")
             print("\n  （--dry: 描かずに、最初に描く絵の指示だけ出しました。中割りは、前の絵ができてから順に描きます）")

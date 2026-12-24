@@ -189,7 +189,7 @@ python -m celkit stills my-scene --at 0 2 4
 | 動き | プリビズの作り方 | 要る物 |
 |---|---|---|
 | 走る・跳ぶ・投げる・振り向くなど | 関節を線でつないだ棒人間を 6〜12 枚描き（Pillow でよい）、`celkit film` の露出の表で流す（下の例） | なし |
-| 横向きの歩きのくり返し | art.json の `draw.cycles` に `guide` を書き、`python -m celkit draw <場面> --dry --only walk`。足の運びを決めた棒人間の紙が `art/src/draw/in/` に出る（「歩きの絵」） | なし |
+| 横向きの歩きのくり返し | art.json の `draw.cycles` に `guide` を書き、`python -m celkit draw <場面> --dry --only walk`。足の運びを決めた棒人間の紙が `art/src/draw/in/` に出る（描かせないので、お金はかからない。「歩きの絵」） | 立った絵 1 枚（`base`。大きさを決めるだけなので、仮の絵でよい） |
 | 踊り・全身の細かい動き・カメラが人のまわりを動くカット | `python -m celkit previz <場面>`（「Mixamo のプリビズ」） | Blender と、使う人が Mixamo からダウンロードした FBX |
 
 ```jsonc
@@ -1404,10 +1404,12 @@ python -m celkit voicecut my-scene/sound/all.wav --split      # 効果音や音�
 1. 緑の背景に横 1 列で 4 人ずつ描いた紙を、`src/draw/raw/boy_walk_s1.png`・`boy_walk_s2.png` に置く。
 2. `python -m celkit draw <場面> --place --only walk` で切り分ける。`guide` は、自分の絵でも要る（足の動きを測る目安）。`sheets`（1 枚ずつの文）は、画像 AI に頼むときだけでよい。
 3. `python -m celkit art <場面>` が、足の動く量を測る。`下絵とのずれ ⚠` は、**下絵を見て描いた絵**のための知らせ。自分で決めた歩き方なら、書き出して足がすべらなければ、直さなくてよい。
+   長ぐつや大きな靴だと、筒の後ろをかかとと測って、背景が遅く（速く）なることがある。**踏んでいる足が 1 枚ごとに何 px 下がるかを自分で決めて描いたなら、`cycles` に `"move": 37.26`（絵の px）と書く。** 測らずに、背景がその速さで流れる。
 4. 層は `{"id": "boy", "depth": 8, "poses": "boy", "pose": [[0, "walk"]]}`。背景は下の `loop.with` で流す。
 
 足音は、足の着くコマに `sfx` を並べる。1 歩の秒 = `step` × 1 歩の枚数 ÷ 24（上の例は 3 × 4 ÷ 24 = 0.5 秒ごと）。足音の `builtin` はないので、自分の wav を使う:
-`"sfx": [{"t": 0, "file": "sound/step_a.wav"}, {"t": 0.5, "file": "sound/step_b.wav"}, ...]`。風（`builtin:wind`）を敷くなら `"gain": 0.2` くらいから。
+`"sfx": [{"t": 0, "file": "sound/step_a.wav"}, {"t": 0.5, "file": "sound/step_b.wav"}, ...]`。風（`builtin:wind`）を敷くなら `"gain": 0.2`〜`0.5` くらいで、足音との大きさを聞いて決める。
+流す背景の絵は、`frame` より横長でよい（人だけ `frame` の大きさにする。例: 人 1920 px、道と山 3840 px）。
 
 ### 足に合わせて背景を流す（scene.json の `loop.with`）
 
@@ -2751,7 +2753,7 @@ python -m celkit live <フォルダ>                # Gemini につないで話�
 | `scene` | 声を借りる場面。台詞に `"file"`（用意した音）があるか、`celkit voice` を済ませてあること。台詞が 1 本もない場面では流せない |
 | `steps` | 命令と台詞の並び。`["tool", "set_plan", {...}]`・`["line", 台詞の番号（0 から）]`・`["pause", 秒]`。書かなければ、ある台詞で作る |
 
-`set_plan` の `sentences` は、**台詞ごとではなく、文ごと**（「。」「！」「？」で区切った数）に 1 つずつ書く。台詞 1 本に 2 文あれば 2 つ要る。数がずれると、そのあとの気持ちが全部 1 文ずつずれる。
+`set_plan` の `sentences` は、**台詞ごとではなく、文ごと**（「。」「！」「？」で区切った数）に 1 つずつ書く。台詞 1 本に 2 文あれば 2 つ要る（作例は、台詞 5 本・6 文で 6 つ）。数がずれると、そのあとの気持ちが全部 1 文ずつずれる。
 読点（、）が多い文や、とても短い文は、声の切れ目を文の終わりと取り違えることがある。`--fake` の台詞は、短く言い切る文にするとずれにくい。
 気持ちと動きの名前は「気持ちの辞書」の表のもの。
 

@@ -307,7 +307,11 @@ class AlignWorker:
             print(f"  口: 文字からの時刻取りの python を動かせませんでした（{self.py}: {e}）。声の響きだけで口を決めます", flush=True)
             return
         self.ok = True
+        # はじめての 1 回は、読みの辞書を取りに行くので 1 分ほどかかる。黙っていると、使えているのか分からない
+        note = asyncio.get_running_loop().call_later(6, lambda: print(
+            "  口: 文字からの時刻取りを用意しています（はじめての 1 回は辞書を取りに行くので、1 分ほどかかります。用意できたら知らせます）", flush=True))
         r = await self.request(b"\0\0" * SR_OUT, "あ", True)   # 辞書と domino を読みこんでおく
+        note.cancel()
         if not r or "error" in r:
             self.ok = False
             why = (r or {}).get("error") or (self.dir / "stderr.txt").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:]
@@ -607,9 +611,11 @@ FAKE_SCRIPT_PLAN = [   # 命令の形 plan のとき: 頭で文ごとの予定�
 def _pcm24(path: Path) -> bytes:
     import numpy as np
     import soundfile as sf
+    from .voice import trim
     y, sr = sf.read(str(path), dtype="float32")
     if y.ndim > 1:
         y = y.mean(1)
+    y = trim(y, sr)   # 用意した音は前後に長い無音があることがある（Windows の読み上げは終わりに 0.75 秒）。celkit voice と同じく切る
     if sr != 24000:
         n = int(round(len(y) * 24000 / sr))
         y = np.interp(np.arange(n) * sr / 24000, np.arange(len(y)), y).astype("float32")
@@ -671,6 +677,7 @@ async def run_fake(ws, clips: list, sc_full: dict, steps: list, worker: AlignWor
 
     async def play_steps():
         chunk = 24000 * 2 // 25    # 40 ms ぶん（バイト）
+        t0, sent = asyncio.get_running_loop().time(), 0.0   # 送り始めた時刻と、送った声の長さ（秒）
         allpcm, alltext = bytearray(), ""
         for step in steps:
             if step[0] == "tool":
@@ -697,7 +704,10 @@ async def run_fake(ws, clips: list, sc_full: dict, steps: list, worker: AlignWor
                         ta.add_text(pc)
                 await ws.send_bytes(pcm[i:i + chunk])
                 ta.audio(pcm[i:i + chunk])
-                await asyncio.sleep(0.02)   # 鳴らす速さの 2 倍で送る（Gemini も鳴らす速さより早く送ってくる）
+                # 鳴らす速さの 2 倍で送る（Gemini も鳴らす速さより早く送ってくる）。1 回ごとに 0.02 秒待つと、Windows では待ちが長めになって
+                # 2 倍に届かず、文の始まりを決めるのに声が間に合わなかった。送り始めからの時計に合わせる
+                sent += 0.04
+                await asyncio.sleep(max(0.0, t0 + sent / 2 - asyncio.get_running_loop().time()))
         await ws.send_json({"type": "turn_complete"})
         ta.end()
         if hearer and hearer.ok and alltext.strip():
