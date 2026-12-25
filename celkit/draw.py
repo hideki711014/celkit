@@ -1317,15 +1317,25 @@ def _paste_fig(canvas: np.ndarray, fig: np.ndarray, head_x: float, top: float, f
     canvas[Y0:Y1, X0:X1] = np.clip(src * al + dst * (1 - al), 0, 255).astype(np.uint8)
 
 
+def _placed(art: Path, P: dict, pose: str) -> np.ndarray:
+    """台紙の大きさに置いたポーズの絵。描けた絵がなければ、手で用意した絵（cels）"""
+    f = drawn_file(art, P, pose)
+    return _imread(f if f.exists() else art / P["cels"][pose])
+
+
 def _ends_guide(art: Path, P: dict, M: dict) -> Path:
     """原画と原画の間の紙の下絵: 棒人間の下絵の、はしの 2 つのます目を白くして、描けた原画を、下絵の人形の目じるし
-    （頭の横の位置・頭のてっぺん・靴の底）に合わせて貼る。art/src/draw/in/<人>_<動き>_guide_ends.png"""
+    （頭の横の位置・靴の底）に合わせて貼る。art/src/draw/in/<人>_<動き>_guide_ends.png
+
+    大きさは、2 枚とも同じ倍率にする（はじめの原画を人形の背に合わせた倍率。プリビズの下絵は、その縮尺）。
+    1 枚ずつ人形の頭の高さに合わせると、原画の背が人形と少し違うだけで原画がのび縮みし、間の絵から原画へ移る所で背が変わる"""
     G = json.loads((art / M["guide"]).with_suffix(".json").read_text(encoding="utf-8"))
     img = _imread(art / M["guide"])
     cols, rows = M["grid"]
     H, W = img.shape[:2]
     cw, ch = W / cols, H / rows
     cells = _move_cells(M)
+    unit = G["scale"] if M["align"] == "guide" else None   # 下絵の紙の px ÷ 台紙の px
     for i in (0, len(cells) - 1):
         fig = _hires_figure(art, P, cells[i])
         if fig is None:
@@ -1333,7 +1343,10 @@ def _ends_guide(art: Path, P: dict, M: dict) -> Path:
         c, r = i % cols, i // cols
         img[int(r * ch) : int((r + 1) * ch), int(c * cw) : int((c + 1) * cw)] = 255
         C = G["cells"][i]
-        _paste_fig(img, fig, C["head_x"], C["head_top"], C["foot_y"])
+        m = _not_green(_placed(art, P, cells[i])) > 0
+        tall = _feet_anchor(m)[1] - _figure(m)["top"]      # 台紙に置いた原画の、てっぺんから靴の底まで
+        unit = unit or (C["foot_y"] - C["head_top"]) / tall
+        _paste_fig(img, fig, C["head_x"], C["foot_y"] - tall * unit, C["foot_y"])
     out = art / "src" / "draw" / "in" / f"{P['name']}_{M['name']}_guide_ends.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     import cv2

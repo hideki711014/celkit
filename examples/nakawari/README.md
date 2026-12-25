@@ -41,6 +41,8 @@ python -m celkit film examples/nakawari
   入力欄で「/」→「/image」を選ぶと、渡した絵と文のまま描きます。縦横比は 3:2 にします。絵は一覧の並びが入れかわることがあるので、1 枚ずつ名前を見て付けてください。
   出た紙を `art/src/draw/raw/ko_naka_sheet.png`（原画の紙は `ko_genga_sheet.png`）に置いて、`python -m celkit draw examples/nakawari --place`。
   落とすときは、選べれば 4K にします。JPG で届いても、名前を `ko_naka_sheet.png` に変えて置くだけで読めます。
+  原画の紙を置きかえたら、`--place` のあとに `python -m celkit draw examples/nakawari --dry --nb3 --redo ko_naka_sheet` をもう一度動かしてください。
+  中割りに渡す下絵の両はしが、新しい原画に変わります（動かさないと、前の原画が貼られたままです）。
 - 自分で描いた紙も、同じ名前で置けば並べられます。背景は緑（#00FF00）です。
 - 見本の紙に戻すときは `python examples/nakawari/make_sheets.py --mihon`。
 
@@ -102,7 +104,7 @@ python -m celkit draw examples/nakawari --nb3 --redo ko_naka_sheet    # the 6 in
 python -m celkit film examples/nakawari
 ```
 
-In the Google Flow web app, type `/` and choose `/image`, set the aspect ratio to 3:2, attach the pictures from step 2 in order (check each name: the list can change its order), paste the text of `prompt.txt`, save the result as `art/src/draw/raw/ko_naka_sheet.png` (`ko_genga_sheet.png` for the keys) and run `--place`. Download it in 4K if you can; a JPG works too, just rename it to that `.png` name. Your own drawings on a green background go the same way. `make_sheets.py --mihon` restores the samples.
+In the Google Flow web app, type `/` and choose `/image`, set the aspect ratio to 3:2, attach the pictures from step 2 in order (check each name: the list can change its order), paste the text of `prompt.txt`, save the result as `art/src/draw/raw/ko_naka_sheet.png` (`ko_genga_sheet.png` for the keys) and run `--place`. Download it in 4K if you can; a JPG works too, just rename it to that `.png` name. After replacing the key sheet, run `--place` and then `python -m celkit draw examples/nakawari --dry --nb3 --redo ko_naka_sheet` again: this pastes your new keys at both ends of the in-between guide. Your own drawings on a green background go the same way. `make_sheets.py --mihon` restores the samples.
 
 The same request gives a different picture every time, so redraw and choose. **Check** the film first, then each drawing at full size next to its stick figure; the printed overlap with the keys is normally 0.95 or more, and `--check` should show small steps at both ends and larger ones in the middle (4, 17, 19, 16, 19, 15, 10% for the sample).
 
