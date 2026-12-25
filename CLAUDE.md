@@ -5,6 +5,19 @@ When someone asks to "try" or "run" this repository, the goal is to render the s
 to mp4 and show them where the files are. The sample is drawn in code: it needs no image AI, no voice AI and no API key.
 Messages printed by celkit are in Japanese; reply to the user in their language.
 
+## Before making a scene of your own: two decisions (not needed just to run the sample)
+
+Read these before writing a scene or drawing anything. Details and working examples: docs/reference.ja.md「はじめに決める 2 つのこと」.
+
+1. **Always keep what moves and what stays still in separate layers.** A person, an animal or a vehicle that moves is its own
+   picture and its own layer; the still background (ground, fence, buildings) is another. `rig` and `anim` move the whole picture
+   of a layer, so a fence drawn in the same picture as a cat bends when the cat's tail swings.
+2. **Unless the picture is abstract (only shapes or patterns), recommend starting from a previz**: a short video of the motion
+   alone, made with stick figures or a 3D doll before any finished drawing. Do this for cuts where a person, an animal or a
+   vehicle moves, or the camera moves a lot, also when you draw the limbs in code. Sliding feet and pauses that are too short
+   do not show in still pictures; found after the finished drawings, they mean redrawing everything. Stick figures need nothing
+   extra: 6–12 drawings played with `celkit film`. This is a recommendation, not a gate: if the user prefers to go without a previz, go on.
+
 ## Steps
 
 1. **Python.** Use Python 3.11 (3.10–3.13 work; the Japanese lip-sync extra installs only on 3.10 and 3.11).
@@ -64,9 +77,13 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    Use what is there before inventing a new path; if something new is needed, say so to the user first.
 2. **Previz** (a 3D doll or stick figures, e.g. `celkit/walk3d.py` for walks): render a previz video in the scene's camera and
    check the motion in numbers (joint angles, foot contacts, turn per drawing). **Show it to the user and stop** until they approve.
-   For a person moving the whole body (dance, full-body action), use a Mixamo person and motion with `PY -m celkit previz <scene>`
-   (Blender; art.json `"previz"`, docs/reference.ja.md「Mixamo のプリビズ」). It renders each cut's camera, measures the beat,
-   and writes the doll drawings used later as guides. The user downloads the Mixamo FBX files; never commit or share them.
+   For a person moving the whole body, stick figures or a Mixamo person are both fine:
+   - Stick figures: 6–12 drawings of joints and lines played with `PY -m celkit film <scene>`. No Blender, no download
+     (docs/reference.ja.md「はじめに決める 2 つのこと」). Enough for a run, a jump, a throw or a turn.
+   - A Mixamo person and motion with `PY -m celkit previz <scene>` (Blender; art.json `"previz"`, docs/reference.ja.md
+     「Mixamo のプリビズ」). Handy for a dance, fine full-body motion, or a camera moving around the person. It renders each cut's
+     camera, measures the beat, and writes the doll drawings used later as guides. The user downloads the Mixamo FBX files;
+     never commit or share them.
 3. **原画 (key drawings)** from the approved previz. When there are several, draw them first in one pass with Nano Banana 3,
    **show them and stop**; once the user approves, clean them up at 4K (or at the size chosen under "Drawing tool").
    For a Mixamo previz, write the key times in art.json `previz.keys` and the character in `previz.draw`, then
