@@ -394,6 +394,9 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
     B = first / "build"
     info = load(B / "lines.json")
     LS, total = info["lines"], info["duration"]
+    if len(LS) != len(P.lines):
+        raise SystemExit(f"台詞の数が変わっています（声は {len(LS)} 本、narration.json は {len(P.lines)} 本）。--compose を外して、声と口からやり直してください"
+                         "（文と声の同じ台詞は、声を作り直しません）")
     detail = load(B / "timesheet.json")["detail"]
     L = layout(P)
     content = P.data.get("content") or {}
@@ -423,7 +426,7 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
         an = slides.anim(cur[1]) if slides and cur[1] is not None and hasattr(slides, "anim") else None
         if an:
             seq, loop = an
-            n = f - int(round(cur[0] * FPS))
+            n = f - max(0, math.ceil((cur[0] - 1e-6) * FPS))   # 画面が最初に出るコマ（上の a <= t と同じ数え方）から、1 枚目を見せる
             k = seq[n] if n < len(seq) else seq[loop:][(n - len(seq)) % len(seq[loop:])]
         sub = ([i for a, i in subs if a <= t + 1e-6] or [None])[-1]
         if t > sub_end + 1e-6:

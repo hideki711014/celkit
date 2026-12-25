@@ -795,6 +795,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         return
     pl_p = bgd / "plates.json"
     pl = json.loads(pl_p.read_text(encoding="utf-8")) if pl_p.exists() else {}
+    was = dict(pl)
     paints, stale = {}, []
     for n in have:
         P = meta["cuts"][n]
@@ -841,9 +842,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         want_front = bool(F and fimg and not Ly and F.get("front"))
         if not _same_sig(pl.get(n), s) or not (bgd / n / "0000.png").exists() or (want_front and not (bgd / f"{n}_front" / "0000.png").exists()):
             stale.append(n)
-            pl[n] = _sig(s)
+        pl[n] = _sig(s)   # 前の版の形（秒まで）の控えも、ここで今の形に書き替える
         if not want_front and (bgd / f"{n}_front").exists():   # front をやめたら、前の写しを消す
             shutil.rmtree(bgd / f"{n}_front")
+    if not stale and pl != was:
+        pl_p.write_text(json.dumps(pl, ensure_ascii=False, indent=1), encoding="utf-8")
     if stale:
         print(f"[previz --bg] 描いた背景を形に映して、コマごとに写す（{', '.join(stale)}）")
         run_blender({**base, "mode": "plates", "out": str(bgd), "only": stale, "paints": paints}, bgd, "job_bg_plates.json", TOOL)

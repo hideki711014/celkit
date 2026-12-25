@@ -409,6 +409,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     # 3. 貼って、1 コマずつ写す
     sp = bgd / "plates_room.json"
     old = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
+    was = dict(old)
     dp = bgd / "room_drawn.json"             # 部屋の絵を、どの parts を外した下絵で描いたか
     drawn = json.loads(dp.read_text(encoding="utf-8")) if dp.exists() else {}
     pics, want = {}, []
@@ -437,8 +438,10 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             g, d = geo_of(v), drawn.get(f"{r}_{n}")
             if not d or not _same_file(d["sig"], p):
                 drawn[f"{r}_{n}"] = {"sig": _file_sig(p), "geo": g}
-            elif not same_geo(d["geo"], g):
-                old_ones.append(n)
+            else:
+                d["sig"] = _file_sig(p)       # 前の版の形（秒まで）の控えを、今の形に
+                if not same_geo(d["geo"], g):
+                    old_ones.append(n)
         if old_ones:
             print(f"  ⚠ {r}: 描いたあとで、描く所や範囲が変わった絵があります（{'・'.join(old_ones)}）。前の絵のまま貼ると、ゆがむ・ずれる。"
                   "新しい下絵で描き直すか、カメラ・部屋の形・parts を描いたときに戻す"
@@ -448,8 +451,9 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             out = sorted({i for P in (R.get("parts") or {}).values() if P.get("only") != "back" for i in P["items"]})
             d = drawn.get(r)
             if not d or not _same_file(d["sig"], painted):
-                drawn[r] = {"sig": _file_sig(painted), "out": out}
-            elif d["out"] != out:
+                d = drawn[r] = {"sig": "", "out": out}
+            d["sig"] = _file_sig(painted)
+            if d["out"] != out:
                 more, less = [i for i in out if i not in d["out"]], [i for i in d["out"] if i not in out]
                 print(f"  ⚠ {r}: {painted.name} は、parts を変える前の下絵で描いた絵です。"
                       + (f"{'・'.join(more)} が部屋の絵に残っていて、別に描いた絵と二重になります。" if more else "")
@@ -466,8 +470,10 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
                 continue
             if not _same_sig(old.get(c), s) or not (bgd / c / "0000.png").exists():
                 want.append(c)
-                old[c] = _sig(s)
+            old[c] = _sig(s)
     dp.write_text(json.dumps(drawn, ensure_ascii=False, indent=1), encoding="utf-8")
+    if not want and old != was:
+        sp.write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
     if want:
         print(f"[previz --bg] 絵を部屋の形に貼って、コマごとに写す（{'・'.join(want)}）")
         go = {r: R for r, R in use.items() if set(R["cuts"]) & set(want)}

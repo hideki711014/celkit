@@ -433,7 +433,8 @@ def edge_lineless(fr: dict) -> np.ndarray:
                 ys, xs = np.nonzero(s)
                 hit[hit] = ~(minl[s][hit] < _line_max(_fill_lum(lum, ma, ys[hit], xs[hit])))
             if hit.any():                    # 6〜9 px の太い線は、広めに見た塗りと比べる（明るい筋に引っぱられるので、はっきり暗いときだけ線と見る）
-                hit[hit] = ~(minl[s][hit] < 0.52 * _fill_lum(lum, ma, ys[hit], xs[hit], 12))
+                fill = _fill_lum(lum, ma, ys[hit], xs[hit], 12)   # 黒に近い塗り（35〜55）は、割合だと黒い線（25 前後）が外れるので、差で見る
+                hit[hit] = ~(minl[s][hit] < np.maximum(0.52 * fill, np.minimum(30, fill - 8)))
             t = np.zeros_like(s)
             t[s] = hit
             out |= t
