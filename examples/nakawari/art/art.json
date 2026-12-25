@@ -7,7 +7,7 @@
    "draw": {
     "who": "the character: a full-body side view of a schoolgirl facing right (2020s TV anime style: crisp thin even lines, flat cel colors with one hard-edged shadow tone)",
     "pronoun": "her",
-    "movePrompt": "In image 2 each stick figure is a circle head with a small dark triangle for the nose, a gray board for the upper body, gray legs, a dark gray shoe and a red line for the near arm. Match exactly the angle of the upper body, where the head is, which way the face points and where the hand is. The feet never move: the shoes stay flat on the same ground line and the legs stay straight. The hands stay clasped together in front of the thighs and slide down toward the knees as she bows. The bob hair swings forward and hangs down from the head, more in the deeper drawings. The pleated skirt hangs naturally and barely moves.",
+    "movePrompt": "In image 2 each stick figure is a circle head with a small dark triangle for the nose, a gray board for the upper body, gray legs, a dark gray shoe and a red line for the near arm. Match exactly the angle of the upper body, where the head is, which way the face points and where the hand is. The feet never move: the shoes stay flat on the same ground line. The legs stay straight, and lean back a little from the ankles as she bows, exactly as in the stick figures, so the hips move backward. The hands stay clasped together in front of the thighs and slide down toward the knees as she bows. The bob hair swings forward and hangs down from the head, more in the deeper drawings. The pleated skirt hangs naturally and barely moves.",
     "moves": {
      "genga": {
       "guide": "src/genga_guide.png",

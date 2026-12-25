@@ -36,16 +36,19 @@ ANGLES = [DEEP * (1 - math.cos(math.pi * i / (N - 1))) / 2 for i in range(N)]
 
 
 def pose(theta: float, H: float) -> dict:
-    """かかとを原点、上を +y、前（右）を +x にした関節の位置。腰を軸に上体が倒れ、手は太ももの前をすべって下がる"""
+    """足もとの左を原点、上を +y、前（右）を +x にした関節の位置。腰を軸に上体が倒れ、手は太ももの前をすべって下がる。
+
+    腰は、倒れるほどうしろへ引く（つり合いを取るため）。下絵の腰が原画と食いちがうと、原画に移る所で体が横にとぶので、
+    腰・頭・手の位置は、原画の絵を測って合わせてある（自分のキャラでも、はじめと終わりの原画に合わせる）"""
     a, k = math.radians(theta), theta / DEEP
-    ankle, hip = (0.03 * H, 0.045 * H), (0.02 * H - 0.04 * H * k, 0.50 * H)
+    ankle, hip = (0.09 * H, 0.045 * H), (0.10 * H - 0.09 * H * k, 0.50 * H)
     knee = ((ankle[0] + hip[0]) / 2 + 0.004 * H, 0.27 * H)
-    up, hd = (math.sin(a), math.cos(a)), (math.sin(a * 1.15), math.cos(a * 1.15))   # 頭は少し深く
+    up, hd = (math.sin(a), math.cos(a)), (math.sin(a * (1 + 0.4 * k * k)), math.cos(a * (1 + 0.4 * k * k)))   # 頭は少し深く
     sh = (hip[0] + up[0] * 0.30 * H, hip[1] + up[1] * 0.30 * H)
     neck = (hip[0] + up[0] * 0.33 * H, hip[1] + up[1] * 0.33 * H)
     head = (neck[0] + hd[0] * 0.085 * H, neck[1] + hd[1] * 0.085 * H)
-    t = 0.30 + 0.35 * k
-    hand = (hip[0] + (knee[0] - hip[0]) * t + 0.055 * H, hip[1] + (knee[1] - hip[1]) * t)
+    t = 0.40 * k
+    hand = (hip[0] + (knee[0] - hip[0]) * t + (0.088 - 0.028 * k) * H, hip[1] + (knee[1] - hip[1]) * t)
     # ひじ（うしろへ曲がる）
     dx, dy = hand[0] - sh[0], hand[1] - sh[1]
     d = max(1e-6, math.hypot(dx, dy))
@@ -67,7 +70,7 @@ def stick(d: ImageDraw.ImageDraw, ox: float, oy: float, H: float, theta: float) 
 
     w, half = max(4, int(H * 0.045)), 0.07 * H
     d.line([q(P["hip"]), q(P["knee"]), q(P["ankle"])], fill=GRAY, width=int(w * 1.3), joint="curve")
-    d.polygon([q((0, 0)), q((0.17 * H, 0)), q((0.15 * H, 0.035 * H)), q((0, 0.05 * H))], fill=DARK)          # 靴
+    d.polygon([q((0.065 * H, 0)), q((0.205 * H, 0)), q((0.19 * H, 0.03 * H)), q((0.065 * H, 0.055 * H))], fill=DARK)          # 靴
     nx, ny = P["up"][1], -P["up"][0]
     hip, sh = P["hip"], P["shoulder"]
     d.polygon([q((hip[0] - nx * half, hip[1] - ny * half)), q((hip[0] + nx * half * 0.9, hip[1] + ny * half * 0.9)),

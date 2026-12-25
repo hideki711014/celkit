@@ -38,7 +38,9 @@ python -m celkit film examples/nakawari
 
 - `--nb3` は Nano Banana 3 の API（環境変数 `GEMINI_API_KEY`）で描かせます。4K の紙 1 枚で約 0.2 ドルかかります。
 - Google Flow の画面で描かせるときは、2 の `--dry --nb3` で出た絵を番号の順に渡し、`prompt.txt` の文で頼みます。
+  入力欄で「/」→「/image」を選ぶと、渡した絵と文のまま描きます。縦横比は 3:2 にします。絵は一覧の並びが入れかわることがあるので、1 枚ずつ名前を見て付けてください。
   出た紙を `art/src/draw/raw/ko_naka_sheet.png`（原画の紙は `ko_genga_sheet.png`）に置いて、`python -m celkit draw examples/nakawari --place`。
+  落とすときは、選べれば 4K にします。JPG で届いても、名前を `ko_naka_sheet.png` に変えて置くだけで読めます。
 - 自分で描いた紙も、同じ名前で置けば並べられます。背景は緑（#00FF00）です。
 - 見本の紙に戻すときは `python examples/nakawari/make_sheets.py --mihon`。
 
@@ -59,6 +61,7 @@ python -m celkit film examples/nakawari
 | 絵ごとに、顔や背の高さが変わる | 1 枚ずつ別々に頼んだ | 原画と原画の間を、1 枚の紙にまとめて頼む |
 | 確かめた原画まで、描き変わっている | 原画も一緒に描かせた | 紙の両はしに原画を貼って渡す（`"ends"`）。動画には、紙の中の絵でなく、確かめた原画を使う |
 | 間の絵が、片方の原画とほとんど同じ。途中でとぶ | 「真ん中を描いて」のように、文だけで割りを頼んだ | 棒人間の下絵を渡す。合わない絵は、番号と角度を文に書き足して、もう一度描かせる |
+| 最後の原画に移る所で、体が横にとぶ | 下絵の人形の腰や頭の位置が、原画と合っていない | 下絵を原画に重ねて見て、人形の方を合わせてから、もう一度描かせる（この作例では、原画の腰がうしろへ引いているのに、下絵の腰がまっすぐだった） |
 | 顔の向きのような小さな動きが、下絵どおりにならない | 棒人間や印だけでは、小さな差が伝わらない | 原画をゆがめて作った下書きを渡して、なぞらせる（[説明書](../../docs/reference.ja.md#動きの紙posesdrawmoves)の「胸から上の絵の顔の向き」） |
 | 髪かざりのような細かい物が、間の絵でなくなる | 1 人が小さすぎる。または、細部を落としやすい道具で描いた | 1 枚の紙に並べる数を減らす。描けた紙をもう一度渡して、足りない所だけを描き足してもらう |
 | 「絵どうしが重なっている」と出て、切り分けられない | となりの絵とくっついている | 下絵のます目を広くするか、「絵の間を広くあける」と文に書き足す |
@@ -99,7 +102,7 @@ python -m celkit draw examples/nakawari --nb3 --redo ko_naka_sheet    # the 6 in
 python -m celkit film examples/nakawari
 ```
 
-In the Google Flow web app, give it the pictures from step 2 in order with the text of `prompt.txt`, save the result as `art/src/draw/raw/ko_naka_sheet.png` (`ko_genga_sheet.png` for the keys) and run `--place`. Your own drawings on a green background go the same way. `make_sheets.py --mihon` restores the samples.
+In the Google Flow web app, type `/` and choose `/image`, set the aspect ratio to 3:2, attach the pictures from step 2 in order (check each name: the list can change its order), paste the text of `prompt.txt`, save the result as `art/src/draw/raw/ko_naka_sheet.png` (`ko_genga_sheet.png` for the keys) and run `--place`. Download it in 4K if you can; a JPG works too, just rename it to that `.png` name. Your own drawings on a green background go the same way. `make_sheets.py --mihon` restores the samples.
 
 The same request gives a different picture every time, so redraw and choose. **Check** the film first, then each drawing at full size next to its stick figure; the printed overlap with the keys is normally 0.95 or more, and `--check` should show small steps at both ends and larger ones in the middle (4, 17, 19, 16, 19, 15, 10% for the sample).
 
@@ -108,6 +111,7 @@ The same request gives a different picture every time, so redraw and choose. **C
 | The face or height changes from drawing to drawing | drawn one at a time | put all drawings between two keys on one sheet |
 | The approved keys were redrawn too | the keys were part of the request | paste the keys at both ends (`"ends"`) and use the approved keys in the film |
 | An in-between is almost the same as one key, or the motion jumps | the spacing was asked for in words only | give a stick-figure guide; add the number and the angle of the wrong drawing to the prompt and redraw |
+| The body jumps sideways into the last key | the hips or head of the stick figure do not match the key drawing | lay the guide over the key, fix the stick figure, and redraw (in this example the hips of the key lean back, and the first guide kept them straight) |
 | Small details disappear | each figure is too small, or the tool drops details | fewer drawings per sheet; hand the finished sheet back and ask for the missing detail only |
 
 The bow drawings are the ones in [examples/narration/bow](../narration/bow), drawn with gpt-image-2, under the same MIT License as celkit. For in-betweens we now recommend Nano Banana 3.

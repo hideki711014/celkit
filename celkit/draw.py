@@ -1183,11 +1183,13 @@ def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> 
     out, first, fix = [], None, None
     canv = []   # ます目の順の (名前, 台紙の大きさの絵)
     regs = {}
+    every = np.logical_or.reduce(masks)
     for i, (name, mm) in enumerate(zip(cells, masks)):
         ys, xs = np.nonzero(mm)
         pad = 6
         y0, y1, x0, x1 = max(0, ys.min() - pad), min(img.shape[0], ys.max() + pad + 1), max(0, xs.min() - pad), min(img.shape[1], xs.max() + pad + 1)
-        crop = np.where(mm[y0:y1, x0:x1, None], img[y0:y1, x0:x1], green[y0:y1, x0:x1])
+        keep = (_with_edge(mm) & ~(every & ~mm))[y0:y1, x0:x1, None]   # ふちの線は残し、となりの絵は入れない
+        crop = np.where(keep, img[y0:y1, x0:x1], green[y0:y1, x0:x1])
         crop = cv2.resize(crop, (max(1, round(crop.shape[1] * s)), max(1, round(crop.shape[0] * s))),
                           interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LANCZOS4)
         cm = _not_green(crop) > 0
@@ -1248,13 +1250,22 @@ def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> 
     return {"ok": True, "scale": round(s, 3), "figs": out, **({"ends": checks} if E else {}), **({"lock": regs} if regs else {})}
 
 
+def _with_edge(m: np.ndarray) -> np.ndarray:
+    """人物の型を、背の高さの 1/400（2〜6 px）だけ外へ広げる。いちばん外の細い線は緑とまざっていて、_not_green では背景に
+    見える。型のとおりに切ると、その線が消える（髪・顔のふち）。広げた所は描けた色のまま残り、緑はあとの抜き（greenkey）で抜ける"""
+    import cv2
+    ys = np.nonzero(m.any(1))[0]
+    r = int(np.clip(round((ys[-1] - ys[0]) / 400), 2, 6)) if len(ys) else 2
+    return cv2.dilate(m.astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)) > 0
+
+
 def _crop_fig(img: np.ndarray, m: np.ndarray, pad: int = 6) -> np.ndarray:
     """型 m の人物だけを、まわりを緑にして切り出す"""
     ys, xs = np.nonzero(m)
     y0, y1 = max(0, ys.min() - pad), min(img.shape[0], ys.max() + pad + 1)
     x0, x1 = max(0, xs.min() - pad), min(img.shape[1], xs.max() + pad + 1)
     out = img[y0:y1, x0:x1].copy()
-    out[~m[y0:y1, x0:x1]] = (0, 255, 0)
+    out[~_with_edge(m)[y0:y1, x0:x1]] = (0, 255, 0)
     return out
 
 
