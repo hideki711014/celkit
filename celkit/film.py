@@ -83,6 +83,9 @@ def load_cfg(scene: Path) -> dict:
     cfg = read_json(p).get("film")
     if not cfg or not cfg.get("cuts"):
         raise SystemExit("art.json に \"film\"（cuts）がありません（書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」）")
+    if not isinstance(cfg["cuts"], dict) or not all(isinstance(c, dict) for c in cfg["cuts"].values()):
+        raise SystemExit('film の cuts は、[ ] の並びでなく、カットの名前を付けて書きます: "cuts": {"c1": {"frames": 24, "bg": ..., "layers": [...]}}\n'
+                         '  出す順は "order": ["c1", "c2"]（なければ書いた順）。書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」')
     for n in cfg.get("order") or []:
         if n not in cfg["cuts"]:
             raise SystemExit(f"film の order のカット {n} が cuts にありません")
@@ -456,10 +459,8 @@ class Cut:
                     dx, dy = dx + x, dy + y
             t = shown[nm] = self._put(("cel", fn), im, width, at, i, ang, (dx, dy))
             self._comp(fr, t)
-            if L.get("arms"):
+            if L.get("arms") and (not L.get("arms_for") or pic in L["arms_for"]):   # 腕が机にかからない絵は、型がなくてよい
                 af = L["arms"].replace("{}", pic)
-                if L.get("arms_for") and pic not in L["arms_for"]:       # 腕が机にかからない絵は、型がなくてよい
-                    continue
                 q = self._put(("arm", af), self.p.arms(af, fn), width, at, i, ang, (dx, dy))
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()

@@ -170,7 +170,7 @@ def run(scene_dir: str, force: bool = False) -> None:
             if not src.exists():
                 raise SystemExit(f"台詞 {i} の音がありません: {src.resolve()}（file は、場面のフォルダからの場所で書きます）")
             st = src.stat()
-            sig_src = ["file", line["file"], st.st_size, int(st.st_mtime)]
+            sig_src = ["file", line["file"], st.st_size, st.st_mtime_ns]   # 秒に丸めると、同じ秒に入れかえた同じ大きさの音に気づかない
         elif vv:
             style = {k: line.get(k, actor.get(k)) for k in VV_KEYS}
             sig_src = ["voicevox", actor["speaker"], style, line["text"]]

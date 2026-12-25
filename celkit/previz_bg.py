@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -82,8 +83,21 @@ def _sig(obj) -> str:
 
 
 def _file_sig(p: Path) -> str:
+    """絵が入れかわったかを見る印（大きさと時刻。秒に丸めると、同じ秒に入れかえた同じ大きさの絵に気づかない）"""
     st = p.stat()
-    return f"{st.st_size}-{int(st.st_mtime)}"
+    s, ns = divmod(st.st_mtime_ns, 10 ** 9)
+    return f"{st.st_size}-{s}.{ns:09d}"
+
+
+def _same_file(saved: str, p: Path) -> bool:
+    """控えの印 saved が、いまの絵 p のものか（前の版の控えは、時刻が秒まで）"""
+    now = _file_sig(p)
+    return saved in (now, now.rsplit(".", 1)[0])
+
+
+def _same_sig(saved, obj) -> bool:
+    """控えの _sig が、いまの obj のものか。中の絵の印が前の版の形（秒まで）で作ってあれば、写し直さない"""
+    return saved == _sig(obj) or saved == _sig(json.loads(re.sub(r'"(\d+-\d+)\.\d{9}"', r'"\1"', json.dumps(obj))))
 
 
 def bg_prompt(B: dict, has_style: bool, has_first: bool) -> str:
@@ -823,11 +837,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         if F and fimg and not Ly:
             paints[n]["fg"] = {**F, "image": str(fimg)}
             extra = {**extra, "fg": {**F, "img": _file_sig(fimg)}}
-        s = _sig({"img": _file_sig(bg_dir / f"{n}.png"), "cam": P, "lsig": lsig, **extra, **({"ver": PLATES_VER} if extra.get("fg") else {})})
+        s = {"img": _file_sig(bg_dir / f"{n}.png"), "cam": P, "lsig": lsig, **extra, **({"ver": PLATES_VER} if extra.get("fg") else {})}
         want_front = bool(F and fimg and not Ly and F.get("front"))
-        if pl.get(n) != s or not (bgd / n / "0000.png").exists() or (want_front and not (bgd / f"{n}_front" / "0000.png").exists()):
+        if not _same_sig(pl.get(n), s) or not (bgd / n / "0000.png").exists() or (want_front and not (bgd / f"{n}_front" / "0000.png").exists()):
             stale.append(n)
-            pl[n] = s
+            pl[n] = _sig(s)
         if not want_front and (bgd / f"{n}_front").exists():   # front をやめたら、前の写しを消す
             shutil.rmtree(bgd / f"{n}_front")
     if stale:

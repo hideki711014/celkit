@@ -157,13 +157,21 @@ def base_scene(P: Project, who: str) -> dict:
     return sc
 
 
+def _is_zero(t) -> bool:
+    try:
+        return float(t) == 0
+    except (TypeError, ValueError):   # "L2.end+0.5" のような書き方
+        return False
+
+
 def cast_entry(P: Project, who: str) -> dict:
     src = load(P.src(who) / "scene.json")["cast"]
     if who not in src:
         raise SystemExit(f"{P.cast[who]['from']} の cast に {who} がいません")
     c = src[who]
     # mood: 台詞の間に気持ちを替える（[["L2.end+0.5", "ふつう"], ...]）。元の場面の mood は使わない
-    c["mood"], c["acts"] = [[0, "ふつう"], *P.cast[who].get("mood", [])], []
+    own = P.cast[who].get("mood", [])
+    c["mood"], c["acts"] = [*([] if any(_is_zero(m[0]) for m in own) else [[0, "ふつう"]]), *own], []
     for k in ("style", "voice", "name"):
         if k in P.cast[who]:
             c[k] = P.cast[who][k]
@@ -402,15 +410,17 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
         slides = load_slides(P, content["slides"])
         sl = sorted((max(0.0, when(t, LS, detail)), s) for t, s in content["keys"])
         css = base_css(L) + slides.css(L)
+        if sl[0][0] > 0.5 / FPS:
+            print(f"  はじめの画面「{sl[0][1]}」は {sl[0][0]:.2f} 秒から。それまでは地の色だけにします")
     else:
         sl = [(0.0, "")]
         css = base_css(L) + "html,body,#f{background:transparent;}"
 
     def state(f: int):
         t = f / FPS
-        cur = [(a, s) for a, s in sl if a <= t + 1e-6][-1]
+        cur = ([(a, s) for a, s in sl if a <= t + 1e-6] or [(0.0, None)])[-1]   # None: はじめの画面より前（地の色だけ）
         k = 0
-        an = slides.anim(cur[1]) if slides and hasattr(slides, "anim") else None
+        an = slides.anim(cur[1]) if slides and cur[1] is not None and hasattr(slides, "anim") else None
         if an:
             seq, loop = an
             n = f - int(round(cur[0] * FPS))
@@ -444,7 +454,7 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
                         nm, c = names[S["who"]]
                         return f'<span class="who" style="background:{c}">{nm}</span>{s}'
                     sub = tagged(wrap_sub(S.get("subtitle") or S["text"], L["per"]))
-                body = slides.html(name, k, L) if slides else ""
+                body = slides.html(name, k, L) if slides and name is not None else ""
                 png = seg_dir / f"seg_{len(cache):03d}.png"
                 page.set_content(f'<html><head><meta charset="utf-8"><style>{css}</style></head><body><div id="f">'
                                  f'{body}<div id="sub">{sub}</div></div></body></html>')

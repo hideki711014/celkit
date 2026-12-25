@@ -381,8 +381,8 @@ def _texel_lookup(table: dict, ids, u, v, default=False):
 
 
 def _line_max(fill):
-    """塗りの明るさ fill に対して、これより暗ければ線と見る明るさ"""
-    return np.minimum(0.62 * fill, fill - 25)
+    """塗りの明るさ fill に対して、これより暗ければ線と見る明るさ。黒に近い髪や服（35〜55）では、黒い線（25 前後）との差が小さい"""
+    return np.maximum(np.minimum(0.62 * fill, fill - 25), np.minimum(30, fill - 8))
 
 
 def _fill_lum(lum: np.ndarray, part: np.ndarray, ys: np.ndarray, xs: np.ndarray, r: int = 7) -> np.ndarray:
@@ -432,6 +432,8 @@ def edge_lineless(fr: dict) -> np.ndarray:
             if hit.any():                    # 線が太い・見えている幅がせまいと、まわりの平均に線の色が混ざる。塗りの色（明るい方から 1/4）と比べ直す
                 ys, xs = np.nonzero(s)
                 hit[hit] = ~(minl[s][hit] < _line_max(_fill_lum(lum, ma, ys[hit], xs[hit])))
+            if hit.any():                    # 6〜9 px の太い線は、広めに見た塗りと比べる（明るい筋に引っぱられるので、はっきり暗いときだけ線と見る）
+                hit[hit] = ~(minl[s][hit] < 0.52 * _fill_lum(lum, ma, ys[hit], xs[hit], 12))
             t = np.zeros_like(s)
             t[s] = hit
             out |= t

@@ -76,7 +76,8 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    「歩きの絵（draw.cycles）」 (head replacement `"head": true`, the stick-figure guide) and 「プリビズから描かせる歩き（walk3d）」.
    Use what is there before inventing a new path; if something new is needed, say so to the user first.
 2. **Previz** (a 3D doll or stick figures, e.g. `celkit/walk3d.py` for walks): render a previz video in the scene's camera and
-   check the motion in numbers (joint angles, foot contacts, turn per drawing). **Show it to the user and stop** until they approve.
+   check the motion in numbers (joint angles, foot contacts, turn per drawing). Whether to make a previz at all is the user's choice
+   (recommended, see the top of this file); **once you make one, show it to the user and stop** until they approve.
    For a person moving the whole body, stick figures or a Mixamo person are both fine:
    - Stick figures: 6–12 drawings of joints and lines played with `PY -m celkit film <scene>`. No Blender, no download
      (docs/reference.ja.md「はじめに決める 2 つのこと」). Enough for a run, a jump, a throw or a turn.

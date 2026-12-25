@@ -59,7 +59,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import run_blender
-from .previz_bg import TOOL, _file_sig, _sig
+from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -435,7 +435,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             if p is None:
                 continue
             g, d = geo_of(v), drawn.get(f"{r}_{n}")
-            if not d or d["sig"] != _file_sig(p):
+            if not d or not _same_file(d["sig"], p):
                 drawn[f"{r}_{n}"] = {"sig": _file_sig(p), "geo": g}
             elif not same_geo(d["geo"], g):
                 old_ones.append(n)
@@ -447,7 +447,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         if painted:                          # 部屋の絵を描いたあとで parts を変えると、その物が部屋の絵に残る（か、足りない）
             out = sorted({i for P in (R.get("parts") or {}).values() if P.get("only") != "back" for i in P["items"]})
             d = drawn.get(r)
-            if not d or d["sig"] != _file_sig(painted):
+            if not d or not _same_file(d["sig"], painted):
                 drawn[r] = {"sig": _file_sig(painted), "out": out}
             elif d["out"] != out:
                 more, less = [i for i in out if i not in d["out"]], [i for i in d["out"] if i not in out]
@@ -459,14 +459,14 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             print(f"  {r}: まだ描いていない絵（{'・'.join(rough)}）は、下絵のまま貼る")
             print(f"    次: 下絵（{bgd / f'{r}_<絵>_layout.png'}）の形のとおりに描いて、{bg_dir / f'{r}_<絵>.png'} に置き、もう一度 --bg を動かす"
                   "（画像 AI に渡す絵と文は --bg --nb3 --dry。手前に立つ物は、透明な地か緑の地の絵）")
-        s = _sig({"plan": sigs[r], "front": [k for k, V in plans[r]["parts"].items() if V["front"]],
-                  "pics": {n: _file_sig(Path(p)) for n, p in pics[r].items()}})
+        s = {"plan": sigs[r], "front": [k for k, V in plans[r]["parts"].items() if V["front"]],
+             "pics": {n: _file_sig(Path(p)) for n, p in pics[r].items()}}
         for c in R["cuts"]:
             if only and c not in only:
                 continue
-            if old.get(c) != s or not (bgd / c / "0000.png").exists():
+            if not _same_sig(old.get(c), s) or not (bgd / c / "0000.png").exists():
                 want.append(c)
-                old[c] = s
+                old[c] = _sig(s)
     dp.write_text(json.dumps(drawn, ensure_ascii=False, indent=1), encoding="utf-8")
     if want:
         print(f"[previz --bg] 絵を部屋の形に貼って、コマごとに写す（{'・'.join(want)}）")

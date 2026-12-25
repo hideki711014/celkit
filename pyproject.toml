@@ -25,7 +25,8 @@ dependencies = [
 [project.optional-dependencies]
 # 日本語の台詞の 1 音ずつの時刻取り（口パク）。pyopenjtalk-prebuilt は Python 3.10・3.11 だけ（Windows では英字だけのパスに置く）。
 # numpy 2 だと pyopenjtalk が落ちるので、ここで numpy<2 にする
-lipsync = ["numpy<2", "pyopenjtalk-prebuilt", "pydomino-prebuilt"]
+# setuptools<82: pyopenjtalk-prebuilt 0.3.0 は読み込むときに pkg_resources を使う。setuptools 82 でなくなった
+lipsync = ["numpy<2", "setuptools<82", "pyopenjtalk-prebuilt", "pydomino-prebuilt"]
 
 # その場で話すキャラ（celkit live）。aiohttp はページ、google-genai は Gemini Live につなぐときに使う
 live = ["aiohttp", "google-genai"]

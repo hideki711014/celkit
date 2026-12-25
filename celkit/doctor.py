@@ -116,7 +116,8 @@ def run() -> int:
     else:
         try:
             import numpy
-            import pyopenjtalk
+            from .lipsync import load_openjtalk
+            pyopenjtalk = load_openjtalk()
             d = pyopenjtalk.OPEN_JTALK_DICT_DIR
             d = d.decode("utf-8") if isinstance(d, bytes) else str(d)
             if os.name == "nt" and not d.isascii():
@@ -129,7 +130,11 @@ def run() -> int:
             if int(numpy.__version__.split(".")[0]) >= 2:
                 ng("numpy", f"{numpy.__version__} — pyopenjtalk は numpy 2 で落ちます", f'{pip} -e ".[lipsync]"{close}（numpy<2 が入る）')
         except Exception as e:
-            ng("日本語の口パク", f"pyopenjtalk を読めません（{e}）", f'{pip} -e ".[lipsync]"{close}（Python 3.10・3.11）')
+            if getattr(e, "name", "") == "pkg_resources":
+                ng("日本語の口パク", "pyopenjtalk を読めません。setuptools がないか、新しすぎます（82 より前の版が要ります）",
+                   f'{pip} "setuptools<82"{close}')
+            else:
+                ng("日本語の口パク", f"pyopenjtalk を読めません（{e}）", f'{pip} -e ".[lipsync]"{close}（Python 3.10・3.11）')
         spec = importlib.util.find_spec("pydomino")
         dd = Path(list(spec.submodule_search_locations)[0]) if spec and spec.submodule_search_locations else None
         if dd and ((dd / "domino.exe").exists() or (dd / "domino").exists()):

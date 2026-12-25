@@ -34,6 +34,7 @@ import importlib.util
 import random
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -56,10 +57,22 @@ def domino_exe() -> Path:
     return Path(list(spec.submodule_search_locations)[0])
 
 
+def load_openjtalk():
+    """pyopenjtalk を読む。読めなければ ImportError（setuptools 80.9〜81 が出す「pkg_resources はなくなる予定」の知らせは出さない）"""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
+        import pyopenjtalk
+    return pyopenjtalk
+
+
 def to_phonemes(text: str) -> list[str]:
     try:
-        import pyopenjtalk
-    except ImportError:
+        pyopenjtalk = load_openjtalk()
+    except ImportError as e:
+        if e.name == "pkg_resources":   # setuptools がないか、82 からあとの版（pkg_resources がなくなった）
+            raise SystemExit("pyopenjtalk を読めません: setuptools がないか、新しすぎます（82 より前の版が要ります）。\n"
+                             f"  {sys.executable} -m pip install \"setuptools<82\"")
         raise SystemExit("台詞の口パクには pyopenjtalk が要ります: pip install -e \".[lipsync]\"（Python 3.10・3.11）\n"
                          "  （日本語の読みを使わず、声の大きさだけで口を決めるなら、scene.json に \"lipsync\": {\"mode\": \"level\"}）")
 
