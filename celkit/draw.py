@@ -1778,7 +1778,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             g = art / M["guide"]
             if not g.exists():
                 return None, f"下絵がない: {g}"
-            if M.get("ends") and not (art / "src" / "draw" / "raw" / f"{P['name']}_{job.pose}.png").exists():
+            if M.get("ends") and (dry or not (art / "src" / "draw" / "raw" / f"{P['name']}_{job.pose}.png").exists()):
                 if g.with_suffix(".json").exists():
                     g = _ends_guide(art, P, M)   # はしのます目に、了承した原画を貼った下絵
                 else:   # .json のない下絵（顔の向きの、原画をゆがめた下書きなど）は、はしの原画をもう貼ってあるものとして、そのまま渡す

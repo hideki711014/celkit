@@ -1,0 +1,69 @@
+{
+ "poses": [
+  {
+   "name": "ko",
+   "base": "tatsu",
+   "cels": {"tatsu": "src/tatsu.png"},
+   "draw": {
+    "who": "the character: a full-body side view of a schoolgirl facing right (2020s TV anime style: crisp thin even lines, flat cel colors with one hard-edged shadow tone)",
+    "pronoun": "her",
+    "movePrompt": "In image 2 each stick figure is a circle head with a small dark triangle for the nose, a gray board for the upper body, gray legs, a dark gray shoe and a red line for the near arm. Match exactly the angle of the upper body, where the head is, which way the face points and where the hand is. The feet never move: the shoes stay flat on the same ground line and the legs stay straight. The hands stay clasped together in front of the thighs and slide down toward the knees as she bows. The bob hair swings forward and hangs down from the head, more in the deeper drawings. The pleated skirt hangs naturally and barely moves.",
+    "moves": {
+     "genga": {
+      "guide": "src/genga_guide.png",
+      "grid": [2, 1],
+      "align": "feet",
+      "names": ["tatsu_k", "fukai"],
+      "prompt": "These are the two KEY drawings of a polite bow: the start and the end.",
+      "say": ["standing upright, exactly as in image 1", "the deep bow: the upper body bent forward 45 degrees from the hips, the face toward the floor"]
+     },
+     "naka": {
+      "guide": "src/naka_guide.png",
+      "grid": [4, 2],
+      "align": "feet",
+      "ends": ["tatsu", "fukai"],
+      "names": ["naka1", "naka2", "naka3", "naka4", "naka5", "naka6"],
+      "prompt": "The bow starts slowly, is faster in the middle and slows down at the end.",
+      "say": [
+       "she has only just started: the upper body leans forward about 2 degrees, almost the same as drawing 1",
+       "the upper body leans forward about 8 degrees",
+       "about 17 degrees",
+       "about 27 degrees",
+       "about 37 degrees",
+       "about 43 degrees, almost the same as the last key drawing"
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "film": {
+  "size": [1920, 1080],
+  "fps": 24,
+  "order": ["ojigi"],
+  "cuts": {
+   "ojigi": {
+    "bg": "src/bg.png",
+    "layers": [
+     {
+      "name": "genga",
+      "file": "src/draw/ko_{}.png",
+      "width": 0.29,
+      "at": [0.27, 0.503],
+      "sheet": "tatsu 27, fukai 42, tatsu 27"
+     },
+     {
+      "name": "naka",
+      "file": "src/draw/ko_{}.png",
+      "width": 0.29,
+      "at": [0.77, 0.503],
+      "sheet": "tatsu 18, naka1 3, naka2 3, naka3 3, naka4 3, naka5 3, naka6 3, fukai 24, naka6 3, naka5 3, naka4 3, naka3 3, naka2 3, naka1 3, tatsu 18"
+     }
+    ],
+    "sfx": [
+     {"at": "naka:naka2", "file": "builtin:cloth", "gain": 0.5}
+    ]
+   }
+  }
+ }
+}

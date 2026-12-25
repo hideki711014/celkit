@@ -258,6 +258,9 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 
 ### 中割り
 
+練習と、よくある失敗の直し方は [examples/nakawari](../examples/nakawari/README.md)（お辞儀の原画 2 枚と中割り 6 枚）。
+
+- 割りは、文だけでなく下絵（棒人間）で渡したか。原画と原画の間ごとに 1 枚の紙にまとめたか。確かめた原画を描き直していないか。
 - 1 枚ずつ大きくして、目で見る。とび・止まり・大きさの変化がないか。
 - 直す前に、そこが画面に映るかを見る。画面の外や、小さく一瞬だけの所は、深追いしない。
 

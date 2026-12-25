@@ -1161,6 +1161,9 @@ python -m celkit voicecut my-scene/sound/all.wav --split      # 効果音や音�
 1 枚ずつ描かせると、絵ごとに顔・髪・服の細部と大きさが変わる。そこで、動きの絵を 1 枚の紙にまとめ、割りは棒人間の下絵で決める
 （下の「1 枚ずつ描き直さない中割り」）。これを `celkit draw` でする。棒人間の下絵は場面のスクリプトで描き、紙ごと 1 回で描かせて、切り分けて置く。
 
+動かせる作例は [examples/nakawari](../examples/nakawari/README.md)（お辞儀。原画の紙 1 枚と、`ends` のある中割りの紙 1 枚。描けた紙の見本つき）。
+下絵と目じるしの `.json` を作る `make_sheets.py` と、`art/art.json` を写して、自分の動きに書きかえるのが早道。
+
 ```jsonc
 "poses": [{"name": "woman", "base": "wait", "cels": {"wait": "src/woman/wait.png"},   // 基準のポーズ: 台紙の大きさの緑に、立ち位置の大きさで置いた絵
   "draw": {"who": "a young woman seen from behind ...", "pronoun": "her",
@@ -1942,6 +1945,9 @@ Gemini TTS の声は、口調の指示（style）を英語で書くと、日本�
 - カーテンの裾は窓の枠と平行に（ずれていたら、元の絵の布を、各列の裾が敷居の線に来るよう縦にのばす）。
 
 ## 用意した音を台詞にする（lines[].file）
+
+ElevenLabs・Seed Audio 1.5・Irodori-TTS などで作った声や、自分で録った声は、どれもこの形で置く（どの道具が何に向くかは README の「声と音を作る道具」）。
+`celkit narrate` の台詞の `file` も同じ。wav か mp3 で置く（m4a は読めない）。
 
 猫の鳴き声を TTS（Gemini）で鳴かせると、人が猫のまねをした声になり、限界がある。
 効果音を作る AI（fal の `elevenlabs/sound-effects/v3`）で作った鳴き声などを、台詞として使える。

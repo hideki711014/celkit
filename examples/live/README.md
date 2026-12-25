@@ -19,6 +19,19 @@ Gemini Live につないで本当に話すときは、`--fake` を外します�
 | `live.json` | 借りる場面（`examples/narration/akari`）、人物の決め、`--fake` の並び |
 | `voice/scene.json` | `--fake` で流す声の一覧（`examples/narration/voices` の声を借りている） |
 
+## 話す相手を変える
+
+- 性格や話し方は `persona`、呼び名は `name`、声は `voice` を書きかえます。
+- 先生と話すときは、`live.json` のはじめを次のように替えます（`--fake` の声は、あかりのままです）。
+
+```json
+ "scene": "../narration/teacher",
+ "who": "teacher",
+ "name": "先生",
+ "voice": "ja-jp-training-6",
+ "persona": "あなたは、アニメの作り方を教える先生です。落ち着いた、ていねいな話し言葉で、やさしく説明してください。返事は 1〜3 文で短く。分からないことは、分からないと言ってください。",
+```
+
 自分のキャラにするときは、`live.json` の `scene` を、その人のいる場面に替えます。要る物は [説明書](../../docs/reference.ja.md#その場で動かすcelkit-live) の「live で話せる人」。
 絵と声は、celkit と同じ MIT ライセンスです（作った道具は [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) の 5）。
 

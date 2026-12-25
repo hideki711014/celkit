@@ -70,6 +70,9 @@ Blender の説明書には、GPL は Blender というアプリに対するも�
 | Google Flow | 画面から Nano Banana 3 で絵を描く（celkit からは呼ばない。描いた絵を celkit で使う） | Google の規約に従う |
 | OpenAI（gpt-image-2） | Codex CLI 経由で原画を描かせる（`celkit draw`） | [OpenAI の利用規約](https://openai.com/policies/row-terms-of-use/)に従う。作った物の権利は使う人に渡される（規約） |
 | fal | 描いた絵を大きな紙に清書させる（`celkit draw --clean`、`FAL_KEY` が要る） | fal と、呼ぶモデルの規約に従う。お金がかかる |
+| ElevenLabs | 効果音や声を作る（celkit からは呼ばない。作った音を置いて使う） | [ElevenLabs の利用規約](https://elevenlabs.io/terms-of-use)と、[効果音などの追加の規約](https://elevenlabs.io/sound-effects-terms)に従う。お金を払わない使い方では、仕事に使えない（規約）。作った効果音は、動画などに入れて使う。音だけを単体で売ったり配ったりできないので、公開するリポジトリには音のファイルを入れない（追加の規約）。fal など、ほかのサービスから使うときは、そのサービスの規約にも従う |
+| Seed Audio 1.5（ByteDance） | 声や効果音を作る（celkit からは呼ばない。作った音を置いて使う） | 使うサービス（[fal](https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio) など）の規約と、モデルの規約に従う。お金がかかる。人の声を見本に渡すときは、その人の了承を取る |
+| Irodori-TTS（Aratako） | 手元のパソコンで声を作る（celkit からは呼ばない。作った音を置いて使う） | [コード](https://github.com/Aratako/Irodori-TTS)も[モデル](https://huggingface.co/Aratako/Irodori-TTS-v5-Small)（v5-Small）も MIT。配り元は、了承のない人の声のまね・なりすましと、人をだます使い方を禁じている。作った音には、見えない透かし（SilentCipher）が入る（配り元の説明） |
 | VOICEVOX | 声（`cast.<人>.engine` を `"voicevox"` にしたとき） | 作った声を使うときは、「VOICEVOX:キャラ名」のクレジットが要る。声の使い方の決まりは、キャラごとの規約による（[VOICEVOX の利用規約](https://voicevox.hiroshiba.jp/term/)） |
 | Adobe Mixamo | プリビズの人形と動き（`celkit previz`） | 人形と動きは、使う人が Mixamo から自分でダウンロードする。celkit には入っていない。ダウンロードした FBX は、リポジトリに入れて配らない（[Mixamo の FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html)、[Mixamo の追加規約](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf)） |
 
@@ -80,7 +83,7 @@ celkit は字体を同梱していません。字幕や解説の画面は、パ�
 
 ## 5. 作例の絵と声
 
-`examples/narration/`（先生とあかり、お辞儀の 8 枚、台本の声）と `examples/hello/`（見本の背景）・`examples/oogesa/`（だんごを突く子ども）・`examples/mawari/`（子ぐまと部屋）の絵と声は、celkit と同じ MIT ライセンスで、だれでも自由に使えます。自分の動画やキャラの元にしてもかまいません。
+`examples/narration/`（先生とあかり、お辞儀の 8 枚、台本の声）と `examples/hello/`（見本の背景）・`examples/oogesa/`（だんごを突く子ども）・`examples/mawari/`（子ぐまと部屋）・`examples/nakawari/`（お辞儀の 8 枚を使った、原画と中割りの作例）の絵と声は、celkit と同じ MIT ライセンスで、だれでも自由に使えます。自分の動画やキャラの元にしてもかまいません。
 
 作った道具:
 
@@ -171,6 +174,9 @@ The Blender manual says the GPL covers the Blender application, not the artwork 
 | Google Flow | drawing with Nano Banana 3 in the browser (celkit does not call it; you use the drawings in celkit) | Follow Google's terms. |
 | OpenAI (gpt-image-2) | key drawings through Codex CLI (`celkit draw`) | Follow the [OpenAI Terms of Use](https://openai.com/policies/row-terms-of-use/). OpenAI assigns its rights in the output to you (terms). |
 | fal | redrawing a sheet at a larger size (`celkit draw --clean`, needs `FAL_KEY`) | Follow fal's terms and those of the model it calls. Paid. |
+| ElevenLabs | making sound effects and voices (celkit does not call it; you put the audio in place) | Follow the [ElevenLabs Terms of Service](https://elevenlabs.io/terms-of-use) and the [additional terms that cover Sound Effects](https://elevenlabs.io/sound-effects-terms). Free use is non-commercial only (terms). Use generated sound effects as part of a work such as a video: they may not be sold or distributed as separate audio files, so do not put them in a public repository (additional terms). If you use it through another service such as fal, follow that service's terms too. |
+| Seed Audio 1.5 (ByteDance) | making voices and sound effects (celkit does not call it; you put the audio in place) | Follow the terms of the service you use (such as [fal](https://fal.ai/models/bytedance/seed-audio-1.5/text-to-audio)) and of the model. Paid. Get consent before using someone's voice as a reference. |
+| Irodori-TTS (Aratako) | making voices on your own PC (celkit does not call it; you put the audio in place) | Both the [code](https://github.com/Aratako/Irodori-TTS) and the [model](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) (v5-Small) are MIT. The author forbids cloning or impersonating a person without consent and misleading uses. Generated audio carries an inaudible watermark (SilentCipher), according to the author. |
 | VOICEVOX | voices (when `cast.<who>.engine` is `"voicevox"`) | Generated voices need a credit such as "VOICEVOX:character name". How a voice may be used depends on that character's own terms ([VOICEVOX terms](https://voicevox.hiroshiba.jp/term/)). |
 | Adobe Mixamo | previz characters and motions (`celkit previz`) | Download characters and motions from Mixamo yourself; celkit includes none. Do not commit downloaded FBX files to a repository you share ([Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html), [Mixamo Additional Terms](https://wwwimages2.adobe.com/content/dam/cc/en/legal/servicetou/Mixamo-Addl-Terms-en_US-20210623.pdf)). |
 
@@ -181,7 +187,7 @@ If you distribute a video with text in it, check the license of the font that wa
 
 ## 5. Example images and voices
 
-The images and voices in `examples/narration/` (the teacher and Akari, the eight bow drawings, the script voices), `examples/hello/` (sample backgrounds), `examples/oogesa/` (a child poking a dumpling) and `examples/mawari/` (a little bear and its room) are under the same MIT License as celkit. Anyone may use them freely, including as a base for your own videos or characters.
+The images and voices in `examples/narration/` (the teacher and Akari, the eight bow drawings, the script voices), `examples/hello/` (sample backgrounds), `examples/oogesa/` (a child poking a dumpling), `examples/mawari/` (a little bear and its room) and `examples/nakawari/` (key drawings and in-betweens, using the bow drawings) are under the same MIT License as celkit. Anyone may use them freely, including as a base for your own videos or characters.
 
 How they were made:
 
