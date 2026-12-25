@@ -941,9 +941,9 @@ def clean_prompt(P: dict, M: dict) -> str:
 # Nano Banana 3 は、原画をゆがめた灰色の下書きをなぞらせると割りを保った（手前の目 0.19・0.38・0.55・0.79）。
 NB3_SIZE, NB3_THINKING = "4K", "high"
 NB3_LONG = 3504   # なぞらせるときに渡す紙の長い辺（fal の清書と同じ大きさ）
-NO_GPT_INBETWEEN = ("中割りの紙（ends のある動きの紙）は gpt-image では描かない（中割りは Nano Banana 3 で描く決まり）。"
-                    "--nb3 を付けて Nano Banana 3 で描く（お金がかかる。鍵は GEMINI_API_KEY）。"
-                    "--dry --nb3 で、Google Flow に渡す絵と文も作れる")
+NO_GPT_INBETWEEN = ("中割りの紙（ends のある動きの紙）は、Nano Banana 3 で描く決まり（gpt-image では描かない。コードで描いた絵でも代わりにしない）。"
+                    "鍵がなければ --dry --nb3 で渡す絵と文を作り、Google Flow の画面で描かせて --place（プランによってはお金をかけずに描ける）。"
+                    "API で描くなら --nb3（お金がかかる。鍵は GEMINI_API_KEY）")
 
 
 def _png(img: np.ndarray) -> bytes:

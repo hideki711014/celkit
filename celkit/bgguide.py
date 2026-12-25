@@ -1,0 +1,442 @@
+"""カメラの動きに合わせて、背景をどこまで広く・どれだけ細かく描くかを決める（`celkit bgguide <場面>`。無料）
+
+カメラを決めてから、背景を描く。先に画面ちょうどの背景を描くと、カメラが動いたときに絵のはしが見え、寄ったときにぼける。
+scene.json の camera と layers（film の場面なら、カットの zoom）を 1 コマずつたどり、層ごとに
+- カメラに映る所の全部（描く範囲）と、頼む縦横比・要る横幅（px）
+- はじめの画面（赤）と終わりの画面（青）の場所を描いた図  build/bgguide/<層>_frames.png
+- 画像 AI（Nano Banana 3）に渡す文と絵                     art/src/draw/nb3/bg_<層>/
+を出す。描いた絵を art/src/bg/<層>.png（.jpg も可）に置いて、もう一度動かすと、層に書く overscan と move を出す。
+
+art/art.json の "bgs"（書かなくても、範囲と大きさは出る）:
+  "bgs": {
+    "say": "A small shopping street in a Japanese town, autumn, 5 p.m., low orange sun from the left.",   場所・時刻・光（英語）
+    "style": "src/bg/style.png",                         色と描き方の見本（省ける）
+    "margin": 0.03,                                      まわりの余り（画面の幅・高さの何倍か。画面の揺れがあるカットは大きく）
+    "layers": {
+      "town":  {"say": "A row of low shops ...", "rough": "src/bg/rough_town.png"},   rough: 物の置き場所だけの下絵（省ける。頼む縦横比で）
+      "front": {"say": "Tall grass ...", "ground": "magenta"}                         ground: 奥が透ける層の地の色（green か magenta）
+    }                                                    ほかに "aspect": "16:9"（頼む縦横比を自分で決める）、"margin"（この層だけの余り）
+  }
+絵は、描いたときの範囲（art/src/bg/bgguide.json）で置く。あとでカメラを変えて絵のはしが見えるようになったら、知らせる。
+回り込み（orbit・tilt）は、1 枚の絵では写せない: celkit previz --bg の rooms を使う。
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from .scene import Scene, make_time
+from .previz_bg import _file_sig
+from .util import read_json
+
+LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
+COMMON = ("16:9", "4:3", "1:1", "3:4", "9:16")   # たいていの画面で選べる縦横比
+GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
+
+
+# ---------------------------------------------------------------- カメラをたどる
+def _ease(name: str, x: float) -> float:   # player/stage.js の EASE と同じ
+    if name == "linear":
+        return x
+    if name == "in":
+        return x ** 3
+    if name == "out":
+        return 1 - (1 - x) ** 3
+    if name == "step":
+        return 0.0
+    return 4 * x ** 3 if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2
+
+
+def _sample(keys: list, t: float, dflt: float) -> float:
+    if not keys:
+        return dflt
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (t0, v0, _), (t1, v1, e) in zip(keys, keys[1:]):
+        if t < t1:
+            return v0 + (v1 - v0) * _ease(e or "inOut", (t - t0) / max(1e-6, t1 - t0))
+    return keys[-1][1]
+
+
+def _length(sc: Scene) -> tuple[float, list]:
+    """場面の長さ（秒）と、台詞の時刻"""
+    b = sc.read_build("lines.json")
+    if sc.lines:
+        if not b or len(b["lines"]) != len(sc.lines):
+            raise SystemExit("台詞の時刻がまだ決まっていません。先に python -m celkit voice を動かしてください（カメラの時刻を台詞から決めるため）")
+        return float(b["duration"]), b["lines"]
+    return float(sc.data.get("tail", 2.0)), []
+
+
+def scene_windows(sc: Scene) -> tuple[list[dict], list[str]]:
+    """層ごとに、1 コマずつの「カメラに映る枠」を、その層の px（画面の真ん中が 0、カメラを動かさなければ画面と同じ大きさ）で出す。"""
+    D = sc.data
+    W, H = D.get("size", [1920, 1080])
+    F = float(D.get("focusDepth") or 8)
+    dur, lines = _length(sc)
+    T = make_time(lines, dur, D.get("times"))
+    cam = {p: sorted(([T(c["t"]), float(c[p]), c.get("ease")] for c in D.get("camera") or [] if p in c), key=lambda k: k[0])
+           for p in ("x", "y", "zoom", "orbit", "tilt", "roll")}
+    anim: dict = {}
+    for A in D.get("anim") or []:
+        for i in A.get("layers") or [A.get("layer")]:
+            anim.setdefault(i, {})[A["prop"]] = A
+    n = max(1, round(dur * sc.fps))
+    ts = [i / sc.fps for i in range(n)]
+    notes, out = [], []
+    if any(abs(v) > 0.5 for p in ("orbit", "tilt") for _, v, _ in cam[p]):
+        notes.append("カメラが回り込む（orbit・tilt）所は、数えていません。人や部屋のまわりを回るカメラは、1 枚の絵では写せません: "
+                     "celkit previz --bg の rooms（docs/making.ja.md の「回り込み」）")
+    for L in D.get("layers") or []:
+        why = ("繰り返して流す層（loop）" if L.get("loop") else "絵を差し替える層（poses）" if L.get("poses") else
+               "網で曲げる層（rig）" if L.get("rig") else f"{L['type']} の層" if L.get("type") else None if L.get("cel") else "絵のない層")
+        if why:
+            notes.append(f"{L.get('id')}: {why}なので、数えていません")
+            continue
+        d = float(L["depth"])
+        A = anim.get(L["id"], {})
+        if set(A) & {"scale", "rot", "swing"}:
+            notes.append(f"{L['id']}: anim の scale・rot・swing は数えていません（まわりの余りを大きめに）")
+        ks = {p: sorted(([T(k[0]), float(k[1]), k[2] if len(k) > 2 else None] for k in A.get(p, {}).get("keys") or []), key=lambda k: k[0])
+              for p in ("x", "y")}
+        amp = {p: sum(abs(float(w.get("amp", 0))) for w in _list(A.get(p, {}).get("wave"))) for p in ("x", "y")}
+        win = []
+        for t in ts:
+            z = _sample(cam["zoom"], t, 1.0)
+            k = (d - F + F / z) / d                              # 映る枠の大きさ（層の px で、画面の何倍か）
+            if k <= 0.02:
+                notes.append(f"{L['id']}: {t:.2f} 秒でカメラがこの層を通りぬけます（depth {d:g}、zoom {z:g}）")
+                break
+            r = math.radians(_sample(cam["roll"], t, 0.0))
+            hw, hh = W / 2 * k, H / 2 * k
+            hw, hh = hw * abs(math.cos(r)) + hh * abs(math.sin(r)), hh * abs(math.cos(r)) + hw * abs(math.sin(r))
+            cx = _sample(cam["x"], t, 0.0) * F / d - _sample(ks["x"], t, 0.0)
+            cy = _sample(cam["y"], t, 0.0) * F / d - _sample(ks["y"], t, 0.0)
+            win.append((cx - hw - amp["x"], cy - hh - amp["y"], cx + hw + amp["x"], cy + hh + amp["y"], 1 / k))
+        if win:
+            out.append({"id": L["id"], "win": win, "layer": L, "size": (W, H), "fps": sc.fps})
+    return out, notes
+
+
+def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
+    """film のカットの背景: 寄り引き（zoom）から、映る枠を出す。同じ絵を使うカットはまとめる。"""
+    from .film import _keys, load_cfg
+    F = load_cfg(scene)
+    W, H = F.get("size", [1920, 1080])
+    by, notes = {}, []
+    for n, C in F["cuts"].items():
+        b = C.get("bg")
+        f, w = (b.get("file"), float(b.get("width", 1.0))) if isinstance(b, dict) else (b, 1.0)
+        if not f or "{" in f:
+            if f:
+                notes.append(f"{n}: 背景が 1 コマずつ替わるので、数えていません")
+            continue
+        zx, zy = C.get("zoom_at", [0.5, 0.5])
+        num = int(C.get("frames") or max([48] + [int(k[0]) + 1 for k in C.get("zoom") or []]))
+        rec = by.setdefault(f, {"id": Path(f).stem, "file": f, "win": [], "size": (W, H), "fps": int(F.get("fps", 24)), "cuts": [], "width": w})
+        rec["cuts"].append(n)
+        for i in range(num):
+            z = _keys(C["zoom"], i, ease=True)[0] if C.get("zoom") else 1.0
+            cx, cy = (zx + (0.5 - zx) / z - 0.5) * W, (zy + (0.5 - zy) / z - 0.5) * H
+            rec["win"].append((cx - W / 2 / z, cy - H / 2 / z, cx + W / 2 / z, cy + H / 2 / z, z))
+    return list(by.values()), notes
+
+
+def _list(v):
+    return v if isinstance(v, list) else [v] if v else []
+
+
+# ---------------------------------------------------------------- 描く範囲
+def plan(rec: dict, margin: float, centered: bool = False, aspect: str | None = None) -> dict:
+    """映る枠の全部に余りを足し、頼める縦横比（aspect があればそれ）のうち、いちばん少なく広げればよいものに合わせる。"""
+    from .nb3 import ASPECTS
+    W, H = rec["size"]
+    win = rec["win"]
+    x0, y0 = min(w[0] for w in win) - margin * W, min(w[1] for w in win) - margin * H
+    x1, y1 = max(w[2] for w in win) + margin * W, max(w[3] for w in win) + margin * H
+    if centered:                                     # film の背景は、画面の真ん中に置く
+        x1 = max(x1, -x0)
+        y1 = max(y1, -y0)
+        x0, y0 = -x1, -y1
+    w, h = x1 - x0, y1 - y0
+    best = None
+    for a in [aspect] if aspect else ASPECTS:
+        p, q = map(int, a.split(":"))
+        ww, hh = max(w, h * p / q), max(h, w * q / p)
+        if best is None or ww * hh < best[0] - 1e-6:
+            best = (ww * hh, a, ww, hh)
+    _, asp, ww, hh = best
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    near = max(v[4] for v in win)                    # いちばん寄った所で、層の 1 px が画面の何 px になるか
+    p, q = map(int, asp.split(":"))
+    return {"rect": [round(cx - ww / 2, 1), round(cy - hh / 2, 1), round(ww, 1), round(hh, 1)], "aspect": asp,
+            "need": round(ww * near), "near": round(near, 3), "long4k": round(math.sqrt(LONG_4K * p / q)),
+            "wide": round((x1 - x0) / W, 2), "tall": round((y1 - y0) / H, 2)}
+
+
+def _pct(rect, win) -> str:
+    x, y, w, h = rect
+    a = [max(0, min(100, round(100 * v))) for v in ((win[0] - x) / w, (win[2] - x) / w, (win[1] - y) / h, (win[3] - y) / h)]
+    return f"{a[0]}% to {a[1]}% of the width and from {a[2]}% to {a[3]}% of the height"
+
+
+def moves(rec: dict) -> bool:
+    a = rec["win"][0]
+    W = rec["size"][0]
+    return any(max(abs(p - q) for p, q in zip(a[:4], b[:4])) > 0.02 * W for b in rec["win"])
+
+
+def prompt(rec: dict, P: dict, B: dict, S: dict, imgs: list[str]) -> str:
+    """Nano Banana 3 に渡す文（英語）"""
+    s = "Paint ONE finished background painting for a hand-drawn Japanese TV anime (cel animation). "
+    for n, kind in enumerate(imgs, 1):
+        if kind == "rough":
+            s += (f"Image {n} is a rough layout sketch of exactly this painting. Keep every object at the same position, size and perspective "
+                  "as in the sketch, and repaint it as the finished background. ")
+        else:
+            s += (f"Image {n} shows the look to follow: the colors, the light and the hand-painted background style. Use only its look; "
+                  "do not copy its composition or its objects. ")
+    if B.get("say"):
+        s += B["say"].strip() + " "
+    if S.get("say"):
+        s += S["say"].strip() + " "
+    a, b = rec["win"][0], rec["win"][-1]
+    if moves(rec):
+        s += (f"CAMERA: the film camera moves over this single painting, so the painting is larger than what is seen at any one moment. The shot starts on the "
+              f"part from {_pct(P['rect'], a)}, and ends on the part from {_pct(P['rect'], b)}. Compose both views well, and make everything between them one "
+              "continuous place: the same horizon height, the same scale, the same light, no seams and no repeated objects. ")
+        if P["near"] > 1.25:
+            s += "The closest view is a small part of the painting, so paint that part with extra fine detail. "
+    s += "Paint every part of the picture up to all four edges with the same care. "
+    if S.get("ground"):
+        s += (f"This is one transparent layer of the shot. Paint ONLY the things described above. Everything else is one flat solid color {GROUND[S['ground']]} "
+              "with no shadows, no gradient and no texture on it, and that color appears nowhere in the painted things. ")
+    return s + ("No people, no animals, no moving vehicles: they are drawn on other layers. "
+                "Do not draw any frame, border, arrow, line or mark that shows the camera. No text, no letters, no logos.")
+
+
+def _font(px: int):
+    for f in ("YuGothB.ttc", "meiryob.ttc", "ヒラギノ角ゴシック W6.ttc", "NotoSansCJK-Bold.ttc"):
+        try:
+            return ImageFont.truetype(f, px)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def draw_frames(rec: dict, P: dict, under: Path | None, out: Path) -> None:
+    """描く範囲の図: 赤 = はじめの画面、青 = 終わりの画面、灰 = 0.5 秒ごと。描いた絵か下絵があれば、その上に重ねる。"""
+    x, y, w, h = P["rect"]
+    k = 1600 / max(w, h)
+    size = (max(1, round(w * k)), max(1, round(h * k)))
+    im = Image.open(under).convert("RGB").resize(size, Image.LANCZOS) if under else Image.new("RGB", size, "#f3efe6")
+    g = ImageDraw.Draw(im)
+    box = lambda v: [(v[0] - x) * k, (v[1] - y) * k, (v[2] - x) * k - 1, (v[3] - y) * k - 1]
+    for v in rec["win"][:: max(1, rec["fps"] // 2)]:
+        g.rectangle(box(v), outline="#9a9488", width=2)
+    ft = _font(26)
+    for v, c, name, dy in ((rec["win"][-1], "#2456c4", "終わり", 44), (rec["win"][0], "#d2331f", "はじめ", 10)):
+        b = box(v)
+        g.rectangle(b, outline=c, width=6)
+        g.text((b[0] + 14, b[1] + dy), name, fill=c, font=ft, stroke_width=3, stroke_fill="white")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    im.save(out)
+
+
+def _over(rect, win) -> dict:
+    """映る枠が、絵の外へ何 px 出るか（左右上下）"""
+    x, y, w, h = rect
+    o = {"左": x - min(v[0] for v in win), "右": max(v[2] for v in win) - x - w,
+         "上": y - min(v[1] for v in win), "下": max(v[3] for v in win) - y - h}
+    return {k: v for k, v in o.items() if v > 0.5}
+
+
+def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, dict] | None:
+    """いま層に使っている絵で足りるか → (絵, はしの見える側と px)。絵のふちまで描いてある側だけを見る。絵がまだなければ None"""
+    L = rec["layer"]
+    c = next((c for k in ("copies", "cels") for c in cfg.get(k) or [] if c.get("name") == L.get("cel")), None)
+    p = art / c["src"] if c and c.get("src") else None
+    if p is None or not p.exists() or c.get("mirror") or c.get("seamless") or L.get("scale", 1) != 1:
+        return None
+    with Image.open(p) as im:
+        pw, ph = im.size
+        a = im.convert("RGBA").getchannel("A") if im.mode in ("RGBA", "LA", "PA") else None
+        touch = {"左": (0, 0, 1, ph), "右": (pw - 1, 0, pw, ph), "上": (0, 0, pw, 1), "下": (0, ph - 1, pw, ph)}
+        full = {k: a is None or a.crop(b).getextrema()[1] > 8 for k, b in touch.items()}
+    W, H = rec["size"]
+    S, ox, oy = _fit(cfg, W, H, frame_fit, pw, ph)
+    ov, mv = float(L.get("overscan") or 1), L.get("move") or [0, 0]
+    x, y = (ox - W / 2) * ov + mv[0], (oy - H / 2) * ov + mv[1]
+    return p, {k: v for k, v in _over([x, y, pw * S * ov, ph * S * ov], rec["win"]).items() if full[k]}
+
+
+def _painted(art: Path, rec: dict) -> Path | None:
+    if rec.get("file"):
+        p = art / rec["file"]
+        return p if p.exists() else None
+    return next((p for e in ("png", "jpg", "jpeg", "webp") for p in [art / "src" / "bg" / f"{rec['id']}.{e}"] if p.exists()), None)
+
+
+# ---------------------------------------------------------------- 置き方
+def _fit(cfg: dict, W: int, H: int, frame_fit: str | None, pw: int, ph: int) -> tuple[float, float, float]:
+    """元の絵の 1 px → 出力の px と、紙の左上の場所（stage.js の S・OX・OY）"""
+    V = cfg.get("view") or [0, 0, *cfg.get("frame", [pw, ph])]
+    S = H / V[3] if frame_fit == "height" else W / V[2]
+    if frame_fit:
+        return S, W / 2 - (V[0] + V[2] / 2) * S, H / 2 - (V[1] + V[3] / 2) * S
+    return S, -V[0] * S, -V[1] * S
+
+
+def place(rec: dict, P: dict, img: Path, art_cfg: dict, frame_fit: str | None) -> dict:
+    """描いた絵を P の範囲に置く overscan と move（stage.js の mapper と同じ式）"""
+    W, H = rec["size"]
+    with Image.open(img) as im:
+        pw, ph = im.size
+    x, y, w, h = P["rect"]
+    S, ox, oy = _fit(art_cfg, W, H, frame_fit, pw, ph)
+    k = max(w / (pw * S), h / (ph * S))   # 返ってくる絵の縦横比は、頼んだ比と 1% ほど違う（16:9 で 2752×1536 など）。足りない側に合わせる
+    return {"overscan": round(k, 5), "move": [round(x + w / 2 - (pw / 2 * S + ox - W / 2) * k, 1), round(y + h / 2 - (ph / 2 * S + oy - H / 2) * k, 1)],
+            "off": (pw / ph) / (w / h) - 1, "px": pw, "blur": P["need"] / pw}
+
+
+def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
+    from .nb3 import ASPECTS
+    scene = Path(scene).resolve()
+    art = scene / "art"
+    cfg = read_json(art / "art.json") if (art / "art.json").is_file() else {}
+    B = cfg.get("bgs") or {}
+    film = not (scene / "scene.json").is_file()
+    if film and not (cfg.get("film") or {}).get("cuts"):
+        raise SystemExit(f"{scene} に、scene.json も、art.json の \"film\" のカットもありません。カメラの動きを先に書いてください"
+                         + ("。プリビズから作る場面の背景は celkit previz --bg です" if cfg.get("previz") else ""))
+    if film:
+        recs, notes = film_windows(scene, cfg)
+        data = {}
+    else:
+        sc = Scene(scene)
+        data = sc.data
+        recs, notes = scene_windows(sc)
+    LS = B.get("layers") or {}
+    for i, S in LS.items():
+        if S.get("ground") and S["ground"] not in GROUND:
+            raise SystemExit(f'bgs.layers.{i} の ground は green か magenta です')
+        if S.get("aspect") and S["aspect"] not in ASPECTS:
+            raise SystemExit(f'bgs.layers.{i} の aspect は次のどれかです: {", ".join(ASPECTS)}')
+    unknown = [n for n in [*(only or []), *(redo or []), *LS] if n not in {r["id"] for r in recs}]
+    if unknown:
+        print(f"  ⚠ 数えられる背景の層にない名前: {'・'.join(dict.fromkeys(unknown))}（あるのは {'・'.join(r['id'] for r in recs) or 'なし'}）")
+    recs = [r for r in recs if not only or r["id"] in only]
+    kept_p = art / "src" / "bg" / "bgguide.json"
+    kept = json.loads(kept_p.read_text(encoding="utf-8")) if kept_p.exists() else {}
+    margin = float(B.get("margin", 0.03))
+    total, todo = 0.0, []
+    print(f"[bgguide] {scene.name}: カメラに映る所から、背景を描く範囲を決める（まわりの余り {margin:.0%}）")
+    for r in recs:
+        S = LS.get(r["id"]) or {}
+        P = plan(r, float(S.get("margin", margin)), centered=film, aspect=S.get("aspect"))
+        img = None if r["id"] in (redo or []) else _painted(art, r)
+        ours = r["id"] in kept and img is not None and kept[r["id"]].get("old") != _file_sig(img)   # old: 描き直す前の絵
+        if ours:                                      # 描いたときの範囲で置く。いまのカメラで、はしが見えないか
+            old = kept[r["id"]]
+            over = _over(old["rect"], r["win"])
+            P = {**old, "need": round(old["rect"][2] * P["near"]), "near": P["near"]}
+        got = None if film or ours or r["id"] in LS or r["id"] in (redo or []) else now(r, art, cfg, data.get("frameFit"))
+        if got:                                       # もう絵のある層: 足りているかだけを見る
+            print(f"  {r['id']}: いまの絵（{got[0].name}）で" + ("足りています" if not got[1] else
+                  f"は、はしが見えます（{'・'.join(f'{k}に {v:.0f} px' for k, v in got[1].items())}）。描き直すなら --redo {r['id']}"))
+            continue
+        print(f"\n  {r['id']}" + (f"（カット {'・'.join(r['cuts'])}）" if r.get("cuts") else ""))
+        if not ours:
+            print(f"    映る所: 画面の 横 {P['wide']:g} 倍 × 縦 {P['tall']:g} 倍 → 縦横比 {P['aspect']} で 1 枚。いちばん寄る所は {P['near']:g} 倍")
+            enough = P["long4k"] / P["need"]
+            print(f"    要る横幅: 約 {P['need']} px" + (f"（{P['aspect']} の 4K は 約 {P['long4k']} px。足ります）" if enough >= 1 else
+                  f"。{P['aspect']} の 4K（約 {P['long4k']} px）では足りず、いちばん寄る所で {1 / enough:.2f} 倍に引きのばします"))
+            if enough < 0.77:
+                print("    ⚠ ぼけて見えます。カメラの動きを短くするか、カットを割るか、流す背景なら loop（くり返す絵）を使ってください")
+        frames = scene / "build" / "bgguide" / f"{r['id']}_frames.png"
+        rough = art / S["rough"] if S.get("rough") else None
+        if rough and not rough.exists():
+            raise SystemExit(f"bgs.layers.{r['id']} の rough の {rough} がありません")
+        draw_frames(r, P, img if ours else rough, frames)
+        print(f"    図（赤 = はじめ、青 = 終わり）: {frames}")
+        if ours:
+            G = place(r, P, img, cfg, data.get("frameFit"))
+            if abs(G["off"]) > 0.02:
+                print(f"    ⚠ {img.name} の縦横比が、頼んだ {P['aspect']} と {abs(G['off']):.0%} 違います。のばさずに、描き直してください（--redo {r['id']}）")
+                continue
+            bad = [f"{k}に {v:.0f} px" for k, v in over.items()]
+            if bad:
+                print(f"    ⚠ 描いたあとにカメラが変わり、絵のはしが見えます（{'・'.join(bad)}）。カメラを戻すか、描き直してください（--redo {r['id']}）")
+            if G["blur"] > 1.02:
+                print(f"    絵の横幅 {G['px']} px。いちばん寄る所で {G['blur']:.2f} 倍に引きのばします" + ("（4K で落とせるなら 4K に）" if G["blur"] > 1.3 else ""))
+            if film:
+                with Image.open(img) as im:
+                    wide = max(P["rect"][2], P["rect"][3] * im.width / im.height)
+                print(f'    カットに書く: "bg": {{"file": "{r["file"]}", "width": {wide / r["size"][0]:.4f}}}')
+            else:
+                rel = img.relative_to(art).as_posix()
+                with Image.open(img) as im:           # 透明な地の絵は、色を抜かない
+                    clear = im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getchannel("A").getextrema()[0] < 255
+                print("    art.json に書く:   " + (f'"cels":   [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"' + (', "key": "nb3"' if S["ground"] != "green" and not clear else "") + "}]"
+                                                   if S.get("ground") else f'"copies": [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"}}]'))
+                print(f'    層 {r["id"]} に書く:  "overscan": {G["overscan"]}, "move": {json.dumps(G["move"])}   （scale は消す）')
+            continue
+        if img is not None:
+            print(f"    まだ描き直す前の絵のままです。描けた絵を {img} と入れかえて、もう一度" if kept.get(r["id"], {}).get("old") else
+                  f"    もう絵があります（{img}）。この範囲で描き直すなら --redo {r['id']}")
+            continue
+        imgs = [(k, p) for k, p in (("rough", rough), ("style", art / B["style"] if B.get("style") else None)) if p]
+        for k, p in imgs:
+            if not p.exists():
+                raise SystemExit(f"bgs の {k} の {p} がありません")
+        if rough:
+            with Image.open(rough) as im:
+                off = (im.width / im.height) / (P["rect"][2] / P["rect"][3]) - 1
+            if abs(off) > 0.02:
+                print(f"    ⚠ 下絵 {rough.name} の縦横比が {P['aspect']} と {abs(off):.0%} 違います。図に合わせて描き直してください")
+        text = prompt(r, P, B, S, [k for k, _ in imgs])
+        kit = art / "src" / "draw" / "nb3" / f"bg_{r['id']}"
+        kit.mkdir(parents=True, exist_ok=True)
+        for old_f in kit.glob("image*.png"):
+            old_f.unlink()
+        for i, (_, p) in enumerate(imgs, 1):
+            Image.open(p).convert("RGB").save(kit / f"image{i}.png")
+        (kit / "prompt.txt").write_text(text, encoding="utf-8")
+        dst = art / r["file"] if film else art / "src" / "bg" / f"{r['id']}.png"
+        print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（縦横比 {P['aspect']}、4K）")
+        if P["aspect"] not in COMMON:
+            print(f'    描かせる画面で {P["aspect"]} を選べないときは、層に "aspect": "16:9" のように書いて、もう一度（切り取って合わせない）')
+        if not (B.get("say") or S.get("say")):
+            print(f'    ⚠ 何の絵かがまだ書かれていません。art.json の "bgs" に "say" と "layers": {{"{r["id"]}": {{"say": "..."}}}} を英語で書いて、もう一度')
+        kept[r["id"]] = {k: P[k] for k in ("rect", "aspect", "need", "near")}
+        if r["id"] in (redo or []) and _painted(art, r):
+            kept[r["id"]]["old"] = _file_sig(_painted(art, r))
+        todo.append((r, P, S, text, imgs, dst))
+    if todo:
+        kept_p.parent.mkdir(parents=True, exist_ok=True)
+        kept_p.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
+    for n in dict.fromkeys(notes):
+        print(f"\n  {n}")
+    if todo and not nb3:
+        print("\n  次: 渡す文（と絵）を Google Flow の Nano Banana 3 に渡して描かせ、下の名前で置いて、もう一度 bgguide を動かしてください（層に書く数字が出ます）。"
+              "\n      Flow はプランによってはお金をかけずに描けます。API で描かせるなら --nb3（お金がかかります）。")
+        for r, _, _, _, _, dst in todo:
+            print(f"      {r['id']} → {dst}（JPG のままなら .jpg で）" if not film else f"      {r['id']} → {dst}")
+    if todo and nb3:
+        from . import nb3 as N
+        for r, P, S, text, imgs, dst in todo:
+            if not (B.get("say") or S.get("say")):
+                print(f"  {r['id']}: 何の絵かが書かれていないので、描かせません")
+                continue
+            print(f"  {r['id']}: Nano Banana 3 に描かせています（{P['aspect']}・4K）")
+            ims, u = N.generate(text, [N.png_bytes(Image.open(p).convert("RGB")) for _, p in imgs], size="4K", aspect=P["aspect"], thinking="high")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists():
+                dst.replace(dst.with_name(f"{dst.stem}_old{dst.suffix}"))
+            ims[-1].convert("RGB").save(dst)
+            total += u.get("dollars") or 0.0
+            print(f"    → {dst}（{u.get('seconds')} 秒、約 {u.get('dollars')} ドル）")
+        print(f"  この回でかかったお金 およそ {total:.2f} ドル。もう一度 bgguide を動かすと、層に書く数字が出ます")

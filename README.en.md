@@ -15,6 +15,7 @@ celkit makes short anime-style videos the way traditional cel animation was shot
 - **Cycles**: loop drawings such as a walk and scroll the background in step with the feet; scroll the scenery outside a train window.
 - **Mouths and eyes**: for Japanese lines, mouth shapes are chosen from phoneme timings taken from the voice. There is also a classic open/close lip flap driven by loudness alone, which works for any language. Blinks and timed expression changes are supported.
 - **Moods**: put a mood such as "tired" or "embarrassed" (written in Japanese, e.g. 疲れ・照れ) on a time or a line, and the mood dictionary (`celkit/moods.json`) chooses the eye and mouth drawings, the order in which they change, the head and shoulder position, the speed and depth of breathing, a one-time body movement when the mood changes (such as a sigh) and the tone of voice.
+- **Backgrounds that fit the camera**: celkit follows the camera move and tells you how wide and how many pixels to paint each background, with the prompt for the image model (`celkit bgguide`).
 - **Key drawings and in-betweens**: one drawing of a girl standing, one of her bowing deeply, and an image model draws the ones in between from stick-figure guides; celkit cuts the sheet and lines the drawings up (`celkit draw`). Your own drawings work the same way. This is the most laborious part of cel animation, so there is an example to practise with (see "Having key drawings and in-betweens drawn" below).
 - **Voices and sound**: each line's voice comes from Gemini text-to-speech or VOICEVOX, or is an audio file you made with another tool (ElevenLabs, Seed Audio 1.5, Irodori-TTS, …) or recorded (see "Tools for voices and sound" below). Inner voice, subtitles, and timed sound effects and ambience are mixed in.
 - **Making-of views**: show the layers from the side, place them one by one, compare with and without lighting side by side, and show what the camera sees in a small inset, all from the same scene.
@@ -124,7 +125,7 @@ We recommend three: **Gemini text-to-speech, ElevenLabs and Seed Audio 1.5**. To
 
 A scene is one folder, and it can live anywhere (it does not have to be inside the celkit folder).
 
-**Decide two things before you draw.**
+**Decide three things before you draw.**
 
 1. **Always put what moves (people, animals, vehicles) and what stays still (ground, fences, buildings) in separate pictures on separate layers.**
    A layer is moved and bent as a whole: if a cat and the fence behind it are one picture, swinging the tail bends the fence too.
@@ -135,6 +136,8 @@ A scene is one folder, and it can live anywhere (it does not have to be inside t
      `"film": { "cuts": { "run": { "bg": "src/bg_rough.png", "layers": [ { "name": "stick", "file": "src/stick_{}.png", "sheet": "0/1/2/3/4/5/6/7 2 48" } ] } } }`
    - Whole-body motion with Blender and a Mixamo motion you downloaded: `python -m celkit previz <scene>`.
    - Look for feet that slide on the ground, an arm and leg on the same side swinging together, and missing pauses before and after the action.
+3. **If the camera moves, settle the camera first and paint the background afterwards.**
+   A background painted exactly as large as the screen shows its edge in a pan and goes soft in a push-in. `celkit bgguide` tells you how large to paint it (see "Having backgrounds painted to fit the camera" below).
 
 ```
 my-scene/
@@ -164,6 +167,7 @@ my-scene/
 | `python -m celkit film <scene> [--dry]` | shoot and join cuts from drawings and backgrounds only (see "Filming exaggerated moments" below) |
 | `python -m celkit voicecut <audio file>` | split a recording of several lines into one entry per line, to place each on a chosen frame |
 | `python -m celkit draw <scene>` | have an image model draw key poses and in-betweens (see below) |
+| `python -m celkit bgguide <scene>` | from the camera move, work out the area and pixels to paint for each background layer and write the prompt for the image model; then print how to place the painting (see "Having backgrounds painted to fit the camera" below) |
 | `python -m celkit puppet <scene>` | draw cycles such as a walk by moving parts in code |
 | `python -m celkit contact <mp4>` | contact sheet of a video's frames (for review) |
 | `python -m celkit facecrops <scene>` | export the source crops for redrawing faces |
@@ -246,6 +250,15 @@ The drawings that define a movement are the **key drawings**; the ones that fill
 3. **All in-betweens between two keys are drawn on one sheet.** celkit pastes the approved keys at both ends.
 4. **celkit cuts the sheet, aligns the feet and matches the colors**, and you watch it move.
 
+> **Have the in-betweens drawn with Nano Banana 3 (our recommendation as of December 2026).**
+> Of the tools we tried, it put the drawings between the keys most accurately and lost the fewest small details.
+> Limbs drawn in code, key drawings bent into in-betweens, or whichever image model happens to be at hand gave unnatural motion or lost small details that were in the keys.
+> You do not need an API key: the Google Flow web app works too.
+>
+> Left to themselves, AI agents tend to draw in code or pick another tool that is already there. Add this to your request:
+>
+> "Draw the key drawings and in-betweens with Nano Banana 3. If you cannot use it, ask me first instead of using something else."
+
 Practise it with [examples/nakawari](examples/nakawari) (a bow). Finished sample sheets are included, so the first run needs no image model:
 
 ```bash
@@ -265,6 +278,23 @@ python -m celkit film examples/nakawari                                    # doe
 - Do not expect it to work the first time. The same request gives a different picture every time, so redraw and choose.
 - How to tell whether it worked, and fixes for common failures: [examples/nakawari/README.md](examples/nakawari/README.md) (English at the end).
 - For your own scene, see 「動きの紙」 in [docs/reference.ja.md](docs/reference.ja.md#動きの紙posesdrawmoves) (Japanese), and "Which image model to draw with" below.
+
+## Having backgrounds painted to fit the camera (`celkit bgguide`)
+
+Pan, follow, push in, pull out: a shot with a moving camera needs a background large enough for everything the camera passes over.
+`bgguide` follows the camera in `scene.json` frame by frame and tells you, for each layer, how wide to paint and how many pixels it needs.
+
+```bash
+python -m celkit bgguide my-scene   # a map of the area to paint and the prompt for the image model (free)
+```
+
+1. Write the camera move and the layers in `scene.json` (only their depth; the pictures can come later) and run it. The map shows the first view in red and the last view in blue.
+2. Describe the place in English under `"bgs"` in `art.json`, run it again, and hand the prompt to Nano Banana 3 in Google Flow.
+3. Put the painting in `art/src/bg/` and run it once more. It prints the numbers to write in the layer.
+
+- **Move the camera over one large painting.** If the close, middle and wide views are painted separately, an image model never makes them match, and the town or room changes halfway.
+- For a scene that already has pictures, it tells you whether an edge would show when the camera moves.
+- Which background suits which camera move is in the table in [docs/making.ja.md](docs/making.ja.md#カメラの動きに合わせた背景), and the settings are in [docs/reference.ja.md](docs/reference.ja.md#カメラの動きに合わせて背景を描くcelkit-bgguide) (both Japanese).
 
 ## Filming exaggerated moments (`celkit film`)
 
@@ -359,16 +389,19 @@ python -m celkit live examples/live           # talk through Gemini Live (GEMINI
 | Gemini API key (`GEMINI_API_KEY`) | generating voices, a character that talks live (`celkit live`) | no: for voices, VOICEVOX or audio made with another tool (`lines[].file`) work too |
 | ElevenLabs, Seed Audio 1.5, Irodori-TTS, … | making sound effects and voices (celkit does not call them; you put the audio in place) | no (see "Tools for voices and sound" above) |
 | Codex CLI (image generation) | `celkit draw` for key drawings (in-betweens use Nano Banana 3) | no, if you prepare the artwork yourself |
-| Gemini API key (Nano Banana 3) | `celkit cutout`, `celkit faces`, `celkit split`, `celkit draw --nb3` | no: green keying, your own face variants and layers work too |
+| Nano Banana 3 (the Google Flow web app, or a Gemini API key) | key drawings, in-betweens and backgrounds (`celkit draw`, `celkit bgguide`); `celkit cutout`, `celkit faces`, `celkit split` (these three need the API key) | the sample and the examples run without it. Do not replace it with another tool for in-betweens (drawing them yourself is fine) |
 | aiohttp, google-genai (`pip install -e ".[live]"`) | a character that talks live (`celkit live`) | no, if you do not use `live` |
 | Blender 4.2 or later | 3D previz (`celkit previz`) and backgrounds for a circling camera | no, if you do not use `previz` |
 
-### Which image model to draw with (Nano Banana 3 recommended)
+### Which image model to draw with (Nano Banana 3 strongly recommended)
 
-For key drawings, in-betweens and parts, we currently recommend Google's Nano Banana 3 (NB3):
-a run of key drawings stays consistent, in-betweens land between the keys, and the drawings split into parts cleanly. Decide once, when a piece of work starts:
+As of December 2026, we strongly recommend Google's Nano Banana 3 (NB3) for key drawings, in-betweens, parts and backgrounds under a moving camera:
+a run of key drawings stays consistent, in-betweens land between the keys, and the drawings split into parts cleanly.
+The examples `hello`, `oogesa` and `mawari` draw their pictures in code only so that they run without an image model; they do not show how to draw a real piece.
 
-1. **Google Flow (NB3 in the web app), if you can use it.** Depending on the plan it costs no credits. Give it the images and prompt written by `--dry --nb3`.
+Decide once, when a piece of work starts:
+
+1. **Google Flow (NB3 in the web app), if you can use it.** No API key is needed, and depending on the plan it costs no credits. Give it the images and prompt written by `--dry --nb3`.
    First check whether you can download drawings at 4K or only up to 2K (it depends on the plan). If only 2K, choose: stay at 2K in Flow, or use the API below for 4K.
 2. **Otherwise NB3 through an API.** celkit's `--nb3` uses the Gemini API (`GEMINI_API_KEY`). It costs money.
 3. **With a model other than NB3, key drawings and in-betweens may not stay consistent.** gpt-image is not used for in-betweens.

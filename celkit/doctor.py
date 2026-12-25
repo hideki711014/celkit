@@ -153,8 +153,9 @@ def run() -> int:
         note("その場で話すキャラ（celkit live）", f'{"・".join(lost)} が入っていません。使うなら: {pip} -e ".[live]"{close}')
     else:
         ok("その場で話すキャラ（celkit live）", "部品あり。Gemini につなぐには鍵（GEMINI_API_KEY）が要ります（--fake なら要りません）")
-    note("Nano Banana 3（cutout・faces・split）", "声と同じ鍵を使います" if os.environ.get("GEMINI_API_KEY") else
-         "鍵（GEMINI_API_KEY）なし。緑を抜く切り抜きと、自分で描いた顔の差し替え・層は使えます")
+    note("絵を描かせる道具（Nano Banana 3）", ("声と同じ鍵で、--nb3 が使えます（お金がかかります）" if os.environ.get("GEMINI_API_KEY") else
+         "鍵（GEMINI_API_KEY）はありませんが、描けます。Google Flow の画面なら、鍵は要りません（draw --dry --nb3 と bgguide が、渡す絵と文を作ります）")
+         + "。\n    原画・中割り・カメラの動く背景は、これで描かせるのをすすめます。中割りは、コードで描いたり、ほかの画像 AI で代わりにしたりしないでください")
 
     print()
     if bad:

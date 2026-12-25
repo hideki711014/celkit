@@ -5,18 +5,41 @@ When someone asks to "try" or "run" this repository, the goal is to render the s
 to mp4 and show them where the files are. The sample is drawn in code: it needs no image AI, no voice AI and no API key.
 Messages printed by celkit are in Japanese; reply to the user in their language.
 
-## Before making a scene of your own: two decisions (not needed just to run the sample)
+**The two mistakes agents make most often with celkit** (both mean redrawing later):
 
-Read these before writing a scene or drawing anything. Details and working examples: docs/reference.ja.md「はじめに決める 2 つのこと」.
+- Drawing in-betweens some other way because it is at hand. **In-betweens are drawn with Nano Banana 3** (the recommendation as
+  of December 2026). Do not draw them in code (Pillow, SVG, 3D shapes), do not warp, morph or interpolate the keys, and do not
+  use whatever image tool happens to be in your environment. "There is no API key" is not a reason to switch: the Google Flow
+  web app needs none. If neither route is open, stop and ask the user. See "Drawing tool".
+- Painting a background exactly as large as the screen and moving the camera afterwards. **Settle the camera first, then paint
+  the background to fit it** with `PY -m celkit bgguide <scene>`. See decision 3 below.
+
+The samples `hello`, `oogesa` and `mawari` draw their pictures in code only so that they run without an image model.
+They are not a model for how to draw a real piece.
+
+## Before making a scene of your own: three decisions (not needed just to run the sample)
+
+Read these before writing a scene or drawing anything. Details: docs/reference.ja.md「はじめに決める 3 つのこと」.
 
 1. **Always keep what moves and what stays still in separate layers.** A person, an animal or a vehicle that moves is its own
    picture and its own layer; the still background (ground, fence, buildings) is another. `rig` and `anim` move the whole picture
    of a layer, so a fence drawn in the same picture as a cat bends when the cat's tail swings.
 2. **Unless the picture is abstract (only shapes or patterns), recommend starting from a previz**: a short video of the motion
    alone, made with stick figures or a 3D doll before any finished drawing. Do this for cuts where a person, an animal or a
-   vehicle moves, or the camera moves a lot, also when you draw the limbs in code. Sliding feet and pauses that are too short
+   vehicle moves, or the camera moves a lot. Sliding feet and pauses that are too short
    do not show in still pictures; found after the finished drawings, they mean redrawing everything. Stick figures need nothing
    extra: 6–12 drawings played with `celkit film`. This is a recommendation, not a gate: if the user prefers to go without a previz, go on.
+   (Stick figures drawn in code are guides. The finished drawings are not made in code.)
+3. **If the camera moves, settle the camera first and paint the background afterwards.** A background as large as the screen shows
+   its edge in a pan and goes soft in a push-in.
+   - Write `camera` and the layers' `depth` in `scene.json` (rough pictures are fine), then `PY -m celkit bgguide <scene>` (free):
+     for each layer it follows the camera frame by frame and gives the area to paint, the aspect ratio, the pixels needed, a map of
+     the first and last view, and the prompt for Nano Banana 3. Say what the place looks like in art.json `"bgs"`.
+   - Put the painting at `art/src/bg/<layer>.png` and run it again: it prints the `overscan` and `move` to write in the layer, and
+     warns when an edge would show. For layers that already have a picture it only checks the edges.
+   - Paint **one** large picture and move the camera over it. Wide, middle and close views painted separately never match.
+   - Which background suits which camera move (pan, follow, push-in, pull-out, circling):
+     docs/making.ja.md「カメラの動きに合わせた背景」. A camera that circles needs `previz --bg` with `rooms`.
 
 ## Steps
 
@@ -48,15 +71,20 @@ Read these before writing a scene or drawing anything. Details and working examp
    through time. It keeps running until stopped: start it in the background, tell the user the URL, and when done stop
    that background task (an agent cannot press Ctrl+C) and check that the port no longer answers.
 
-## Drawing tool: Nano Banana 3 (recommended)
+## Drawing tool: Nano Banana 3 (strongly recommended; for in-betweens, do not substitute)
 
-Many image models exist, but celkit treats Nano Banana 3 (NB3) as the best fit for now: a run of key drawings stays
-consistent, in-betweens land between the keys, and the drawings split into parts cleanly.
+As of December 2026, celkit treats Nano Banana 3 (NB3) as the best fit among the image models: a run of key drawings stays
+consistent, in-betweens land between the keys, and the drawings split into parts cleanly. What was tried instead and failed:
+limbs drawn or moved in code looked unnatural in full-body motion; bent or blended keys gave odd noses and outlines when a head
+turned; computed in-betweens (FILM, RIFE) broke on large motion; gpt-image dropped details that were in the keys.
+
+Do not choose a tool by what your environment already offers. Say which tool you will use and why **before** drawing, and let the
+user decide if it is not NB3.
 Settle the drawing tool once, when a piece of work starts, and write what you checked and what was chosen in the scene's
 notes (story.md or similar).
 
-1. **Recommend NB3** to the user.
-2. **Use Google Flow (the web app) if the user can.** Depending on the plan it costs no credits. The free `--dry --nb3` kits
+1. **Recommend NB3** to the user, for keys, in-betweens, parts and backgrounds under a moving camera.
+2. **Use Google Flow (the web app) if the user can.** It needs no API key, and depending on the plan it costs no credits. The free `--dry --nb3` kits
    are made for it: give Flow the kit's images and prompt, save the result where the kit says, then run `--place`.
    - First check whether Flow lets the user download at 4K or only up to 2K: look for 4K among the download choices of a
      drawn image, or ask the user. It depends on the plan. Flow's 4K is the 2K drawing enlarged, not redrawn.
@@ -80,7 +108,7 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    (recommended, see the top of this file); **once you make one, show it to the user and stop** until they approve.
    For a person moving the whole body, stick figures or a Mixamo person are both fine:
    - Stick figures: 6–12 drawings of joints and lines played with `PY -m celkit film <scene>`. No Blender, no download
-     (docs/reference.ja.md「はじめに決める 2 つのこと」). Enough for a run, a jump, a throw or a turn.
+     (docs/reference.ja.md「はじめに決める 3 つのこと」). Enough for a run, a jump, a throw or a turn.
    - A Mixamo person and motion with `PY -m celkit previz <scene>` (Blender; art.json `"previz"`, docs/reference.ja.md
      「Mixamo のプリビズ」). Handy for a dance, fine full-body motion, or a camera moving around the person. It renders each cut's
      camera, measures the beat, and writes the doll drawings used later as guides. The user downloads the Mixamo FBX files;
@@ -121,7 +149,7 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
      rim light on smoke. `--clean` also pulled the in-betweens toward the keys.
    - Nano Banana 3 kept the spacing when it traced a grey rough made from the keys, warped to the positions of a 3D doll
      (docs/reference.ja.md「胸から上の絵の顔の向き」). With marks alone it did not.
-   - Key drawings, character sheets and backgrounds may still use gpt-image.
+   - Key drawings, character sheets and backgrounds may use gpt-image if the user chooses it; NB3 is the recommendation there too.
    - Use `PY -m celkit draw <scene> --nb3` for in-between sheets. It is paid (`GEMINI_API_KEY`). It draws the sheet in one call
      at 4K and cuts it as usual. Without `--nb3`, an in-between sheet (with `ends`) is not drawn at all.
    - `--clean --nb3` traces an existing sheet at 4K with Nano Banana 3. `--clean` without `--nb3` skips in-between sheets.
@@ -131,7 +159,7 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
      Use them in the Google Flow web app, save the result there, then run `--place`. `--place` never draws anything: it only places
      the pictures that are already in `raw/`, and lists the file names it is still missing. The user's own drawings go the same way.
      See docs/reference.ja.md「中割りの紙は Nano Banana 3 で」.
-   - Ask the user before using Nano Banana 3, because it may cost money. If it cannot be used (no balance, an error), stop and
+   - Ask the user before using the paid API, and offer Google Flow in the same question. If NB3 cannot be used (no balance, an error), stop and
      ask. Do not fall back to gpt-image or any other tool on your own (see "Drawing tool").
 5. Then place, render and check the motion in the video.
 

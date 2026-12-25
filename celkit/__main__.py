@@ -6,6 +6,7 @@
   python -m celkit previz  <場面フォルダ> --finish [--dry --only カット]  仕上げ（背景に描いた絵を重ね、夕日などの色・ふちの光・床の影を入れて finish.mp4）
   python -m celkit previz  <場面フォルダ> --edit [--dry --only カット]  撮影と編集（露出の表で絵を並べ、画面動・心の中・白コマ・黒コマ・集中線・光の輪・提灯・手前の幕を入れてつなぐ。組み方の案を並べて見比べる）
   python -m celkit film    <場面フォルダ> [--dry --only カット --scale 0.5]  描いた絵と背景だけで撮る（Blender は要らない。art.json の film の露出の表で、溜め・おばけ・沈み・集中線・黒コマ・反転を入れてつなぐ）
+  python -m celkit bgguide <場面フォルダ> [--only 層 --redo 層 --nb3]  カメラの動きから、背景を描く範囲・要る px・画像 AI に渡す文を出す。描けた絵の置き方も出す（無料。--nb3 で描かせるとお金がかかる）
   python -m celkit voicecut <音のファイル> [--split --gap 0.1]  まとめて録った（作った）声を、台詞ごとの秒に分ける（コマに置くため。--split で、先に声だけを抜き出す）
   python -m celkit previz  <場面フォルダ> --bg [--nb3 --dry --only カット --redo カット]  プリビズのカメラに合う背景（場所の形の下絵 → Nano Banana 3 が描く → 形に映して 1 コマずつ写す。人のまわりを回るカメラは previz.bg.rooms）
   python -m celkit previz  <場面フォルダ> --inbetween [--nb3 --dry --only 原画-原画 --redo 原画-原画 --jobs 2]  原画の間（中割り）を、プリビズどおりの割りで描かせる
@@ -42,7 +43,7 @@ def main(argv=None):
         chara_main(args[1:])
         return
     p = argparse.ArgumentParser(prog="celkit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["doctor", "demo", "previz", "draw", "puppet", "art", "voice", "lipsync", "render", "all", "contact", "facecrops", "cutout", "faces", "split", "lights", "stills", "play", "live", "vowels", "narrate", "film", "voicecut", "chara"])
+    p.add_argument("cmd", choices=["doctor", "demo", "previz", "bgguide", "draw", "puppet", "art", "voice", "lipsync", "render", "all", "contact", "facecrops", "cutout", "faces", "split", "lights", "stills", "play", "live", "vowels", "narrate", "film", "voicecut", "chara"])
     p.add_argument("scene", nargs="?", help="場面のフォルダ（contact は mp4、play は場面をまとめたフォルダでもよい。doctor・demo は要らない）")
     p.add_argument("--force", action="store_true", help="voice: 同じ台詞も作り直す")
     p.add_argument("--from", dest="t0", type=float, default=None, help="render: ここ（秒）から書き出す。contact: ここから並べる（48 コマまでなら 1 コマずつ全部）")
@@ -54,8 +55,8 @@ def main(argv=None):
     p.add_argument("--mode", default=None, help="lipsync の口の決め方: vowel / level / hybrid")
     p.add_argument("--no-mood", action="store_true", help="lipsync: 気持ちの辞書（cast の mood）を書き出さない（入れない版と比べるとき）")
     p.add_argument("--dry", action="store_true", help="draw・cutout・faces・split: 描かずに、次に描く絵（指示）を出す。previz: Blender を動かさずに、カットとカメラだけ出す。film: 確かめるためのコマだけ出す")
-    p.add_argument("--only", nargs="+", default=None, help="draw: このポーズだけ描く。cutout・faces・split: この名前だけ。previz・film: このカットだけ")
-    p.add_argument("--redo", nargs="+", default=None, help="draw: 描き直す絵（人_ポーズ。例 neko_look）。cutout: 切り抜き直す名前。faces: 名前.キー（例 hikari_mouth.A）。split: 分け直す名前")
+    p.add_argument("--only", nargs="+", default=None, help="draw: このポーズだけ描く。cutout・faces・split: この名前だけ。bgguide: この層だけ。previz・film: このカットだけ")
+    p.add_argument("--redo", nargs="+", default=None, help="draw: 描き直す絵（人_ポーズ。例 neko_look）。cutout: 切り抜き直す名前。faces: 名前.キー（例 hikari_mouth.A）。split: 分け直す名前。bgguide: 描き直す背景の層")
     p.add_argument("--jobs", type=int, default=2, help="draw・cutout: 同時に描く枚数")
     p.add_argument("--place", action="store_true", help="draw: 描かずに、もう描けた絵（src/draw/raw/）だけを置き直す・切り分ける（Google Flow で描いた絵を置いたとき、lock や色の直しを変えたとき）")
     p.add_argument("--retry", type=int, default=1, help="draw: 中割りがねらった位置からずれていたら、描き直す回数")
@@ -96,7 +97,7 @@ def main(argv=None):
         if not (target / "narration.json").is_file():
             raise SystemExit(f"{target} に narration.json がありません")
     elif (a.cmd not in ("play", "live", "vowels", "previz", "film") and not (target / "scene.json").is_file()
-          and not (a.cmd in ("split", "art", "draw") and (target / "art" / "art.json").is_file())):   # split はプリビズだけの場面（背景の層）、art・draw は絵だけ先に用意するとき（film で撮るなら scene.json はいらない）にも使う
+          and not (a.cmd in ("split", "art", "draw", "bgguide") and (target / "art" / "art.json").is_file())):   # split はプリビズだけの場面（背景の層）、art・draw は絵だけ先に用意するとき（film で撮るなら scene.json はいらない）にも使う
         raise SystemExit(f"{target} は場面のフォルダではありません（scene.json がありません）")
 
     if a.cmd == "play":
@@ -119,6 +120,10 @@ def main(argv=None):
     if a.cmd == "film":
         from . import film
         film.run(target, only=a.only, dry=a.dry, scale=a.scale or 1.0, out=a.out)
+        return
+    if a.cmd == "bgguide":
+        from . import bgguide
+        bgguide.run(target, only=a.only, redo=a.redo, nb3=a.nb3)
         return
     if a.cmd == "voicecut":
         from . import voicecut
