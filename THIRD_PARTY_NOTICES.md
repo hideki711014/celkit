@@ -30,6 +30,7 @@ celkit のコードは MIT ライセンスです（[LICENSE](LICENSE)）。Blend
 |---|---|---|---|
 | pyopenjtalk-prebuilt | MIT（Ryuichi Yamamoto） | 台詞の読みを音の並びにする | Open JTalk（Modified BSD、名古屋工業大学）、辞書（BSD-3-Clause、奈良先端科学技術大学院大学）、声のデータ mei（CC BY 3.0、名古屋工業大学。celkit は使わない） |
 | pydomino-prebuilt | MIT（DWANGO） | 音 1 つずつの時刻を取る | 音の時刻を取るモデル、ONNX Runtime、Windows 版は DirectML の DLL |
+| setuptools（82 より前） | MIT（Python Packaging Authority） | pyopenjtalk が読み込むときに使う（`pkg_resources`） | autocommand（LGPL-3.0）、importlib_metadata（Apache-2.0）、packaging（Apache-2.0 か BSD-2-Clause）、ほかは MIT |
 
 入っていれば使う部品（`pyproject.toml` には入れていない）:
 
@@ -130,6 +131,7 @@ Japanese lip-sync (`pip install -e ".[lipsync]"`):
 |---|---|---|---|
 | pyopenjtalk-prebuilt | MIT (Ryuichi Yamamoto) | turning lines into phonemes | Open JTalk (Modified BSD, Nagoya Institute of Technology), dictionary (BSD-3-Clause, Nara Institute of Science and Technology), the "mei" voice (CC BY 3.0, Nagoya Institute of Technology; not used by celkit) |
 | pydomino-prebuilt | MIT (DWANGO) | timing each phoneme | its alignment model, ONNX Runtime, and DirectML DLLs on Windows |
+| setuptools (below 82) | MIT (Python Packaging Authority) | needed when pyopenjtalk is loaded (`pkg_resources`) | autocommand (LGPL-3.0), importlib_metadata (Apache-2.0), packaging (Apache-2.0 or BSD-2-Clause); the rest are MIT |
 
 Used when installed (not in `pyproject.toml`):
 
