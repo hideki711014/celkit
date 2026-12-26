@@ -63,16 +63,37 @@ def _sample(keys: list, t: float, dflt: float) -> float:
     return keys[-1][1]
 
 
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _to_keys(a, where: str, T) -> list:
+    """キーの並び [[時刻, 値, ease], ...] か、数 1 つ（player/stage.js の toKeys と同じ決まり・同じ文）"""
+    if a is None or _num(a):
+        return [] if a is None else [[0.0, a, None]]
+    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) > 1 and _num(k[1]) for k in a):
+        raise SystemExit(f"{where} は、[[時刻, 値], ...] の並びか、数 1 つで書いてください（いまは {json.dumps(a, ensure_ascii=False)}）")
+    return sorted(([T(k[0]), k[1], k[2] if len(k) > 2 else None] for k in a), key=lambda k: k[0])
+
+
+def _nums(where: str, o, need: tuple, may: tuple) -> None:
+    """数で書く所の点検（player/stage.js の nums と同じ決まり・同じ文）。null は、書いていないのと同じ"""
+    if not isinstance(o, dict):
+        raise SystemExit(f"{where}は、{{ }} で書いてください")
+    for k in (*need, *may):
+        v = o.get(k)
+        if k in need if v is None else not _num(v):
+            raise SystemExit(f"{where}: {k} は、数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+
+
 def _bumps(B: dict | None, T, ts: list[float], who: str = "") -> list[float]:
     """anim の bumps（ガタン・ゴトンの短い揺れ）の、コマごとのずれ（player/stage.js の rng・animValue と同じ式）"""
-    if not B:
+    if B is None or B is False:
         return [0.0] * len(ts)
-    try:
-        every, amp = float(B.get("every", math.inf)), float(B["amp"])       # every がなければ 1 回だけ
-    except (KeyError, TypeError, ValueError):
-        every = amp = math.nan
-    if not every > 0 or not math.isfinite(amp):
-        raise SystemExit(f"anim の bumps（{who}）: every（何秒おきか）は 0 より大きい数、amp（揺れの大きさ）は数で書いてください")
+    _nums(f"anim の bumps（{who}）", B, ("amp",), ("every", "pair", "decay", "offset", "seed", "gain"))
+    if B.get("every") is not None and not B["every"] > 0:
+        raise SystemExit(f"anim の bumps（{who}）: every（何秒おきか）は、0 より大きい数で書いてください（いまは {B['every']}）")
+    every, amp = math.inf if B.get("every") is None else B["every"], B["amp"]       # every がなければ 1 回だけ
     s, at = int(B.get("seed") or 11), []
     t, end = T(B.get("from", 0)) + (B.get("offset") or 0.3), T(B.get("to", "end"))
     while t < end:
@@ -122,9 +143,11 @@ def scene_windows(sc: Scene) -> tuple[list[dict], list[str]]:
         A = anim.get(L["id"], {})
         if set(A) & {"scale", "rot", "swing"}:
             notes.append(f"{L['id']}: anim の scale・rot・swing は数えていません（まわりの余りを大きめに）")
-        ks = {p: sorted(([T(k[0]), float(k[1]), k[2] if len(k) > 2 else None] for k in A.get(p, {}).get("keys") or []), key=lambda k: k[0])
-              for p in ("x", "y")}
-        amp = {p: sum(abs(float(w.get("amp", 0))) for w in _list(A.get(p, {}).get("wave"))) for p in ("x", "y")}
+        ks = {p: _to_keys(A.get(p, {}).get("keys"), f"anim（{L['id']} の {p}）の keys", T) for p in ("x", "y")}
+        for p in ("x", "y"):
+            for w in _list(A.get(p, {}).get("wave")):
+                _nums(f"anim の wave（{L['id']} の {p}）", w, ("amp", "period"), ("phase", "fade"))
+        amp = {p: sum(abs(w["amp"]) for w in _list(A.get(p, {}).get("wave"))) for p in ("x", "y")}
         bump = {p: _bumps(A.get(p, {}).get("bumps"), T, ts, f"{L['id']} の {p}") for p in ("x", "y")}
         win, gone = [], []                                       # gone: 層がカメラの後ろにあるコマ（寄って通りぬける・引いて前に出てくる）
         for i, t in enumerate(ts):
@@ -431,7 +454,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
     kept = {v.get("file") or k: v for k, v in kept.items()}      # film の控えは、絵の場所で引く（同じ名前の絵が増えると、呼び名は変わる）。前の版は呼び名で控えていた（重なれば、後の方が新しい）
     key = lambda r: r.get("file") or r["id"]
     margin = float(B.get("margin", 0.03))
-    total, todo, wait, small = 0.0, [], [], False
+    total, todo, wait, small, add = 0.0, [], [], False, False
     print(f"[bgguide] {scene.name}: カメラに映る所から、背景を描く範囲を決める（まわりの余り {margin:.0%}）")
     if layers and cuts:
         print("  scene.json の層を数えます。art.json の film のカットは数えていません")
@@ -450,12 +473,18 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         was = kept.get(key(r)) or {}
         old_sigs = [was["old"]] if isinstance(was.get("old"), str) else was.get("old") or []        # old: 描き直す前の絵の印
         img, fresh = _painted(art, r, old_sigs)
+        W, H = r["size"]
+        w0, h0 = was.get("size") or (W, H)            # 範囲（rect）は、決めたときの画面の px。size だけを替えたら、いまの px に直す（前の版の控えには size がない）
         again = r["id"] in (redo or []) or (bool(was.get("wait")) and not (img and fresh))            # wait: 描き直しの途中で、下絵を待っている
         if again:
             old_sigs, img = [_file_sig(p) for p in _files(art, r)] if r["id"] in (redo or []) else old_sigs, None
         ours = bool(was) and img is not None and fresh
         if ours:                                      # 描いたときの範囲で置く。いまのカメラで、はしが見えないか
+            f = H / h0 if data.get("frameFit") == "height" else W / w0
+            was = {**was, "rect": [v * f for v in was["rect"]]}
             over = _over(was["rect"], r["win"])
+            if not was.get("size") and not over:
+                kept[key(r)]["size"], add = [W, H], True
             P = {**was, "need": round(was["rect"][2] * P["near"]), "near": P["near"]}
         got = None if ours or again or old_sigs else ((img, now_film(r, img)) if img else None) if film else now(r, art, cfg, data.get("frameFit"))
         if got:                                       # もう絵のある層: 足りているかだけを見る（bgs.layers に書いた層は、描く文も続けて出す）
@@ -491,8 +520,12 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
                 print(f"    ⚠ {img.name} の縦横比が、頼んだ {P['aspect']} と {abs(G['off']):.0%} 違います。のばさずに、描き直してください（--redo {r['id']}）")
                 continue
             bad = [f"{k}に {v:.0f} px" for k, v in over.items()]
+            shape = abs(W / H / (w0 / h0) - 1) > 0.005
             if bad:
-                print(f"    ⚠ 描いたあとにカメラが変わり、絵のはしが見えます（{'・'.join(bad)}）。カメラを戻すか、描き直してください（--redo {r['id']}）")
+                print(f"    ⚠ 描いたあとに{'画面の縦横比' if shape else 'カメラ'}が変わり、絵のはしが見えます（{'・'.join(bad)}）。{'画面' if shape else 'カメラ'}を戻すか、描き直してください（--redo {r['id']}）")
+            elif shape:
+                print(f"    ⚠ 描いたあとに画面の縦横比が変わりました（{w0}×{h0} → {W}×{H}）。はしは見えませんが、物の置き場所が合うかを、上の図で見てください")
+            write = "このまま置くなら（はしが見えます）、" if bad else ""
             if r.get("through"):
                 print(f"    ⚠ {r['through']}")
             if G["blur"] > 1.02:
@@ -500,23 +533,23 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             if film:
                 with Image.open(img) as im:
                     wide = max(P["rect"][2], P["rect"][3] * im.width / im.height)
-                print(f'    カットに書く: "bg": {{"file": "{r["file"]}", "width": {wide / r["size"][0]:.4f}}}')
+                print(f'    {write}カットに書く: "bg": {{"file": "{r["file"]}", "width": {wide / r["size"][0]:.4f}}}')
             else:
                 rel = img.relative_to(art).as_posix()
                 with Image.open(img) as im:           # 透明な地の絵は、色を抜かない
                     clear = im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getchannel("A").getextrema()[0] < 255
                 if not cfg.get("frame"):
                     print(f'    art.json に書く:   "frame": [{r["size"][0]}, {r["size"][1]}]   （置き場所の基準の大きさ。まだないので、この大きさで計算しました）')
-                print("    art.json に書く:   " + (f'"cels":   [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"' + (', "key": "nb3"' if S["ground"] != "green" and not clear else "") + "}]"
+                print(f"    {write}art.json に書く:   " + (f'"cels":   [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"' + (', "key": "nb3"' if S["ground"] != "green" and not clear else "") + "}]"
                                                    if S.get("ground") else f'"copies": [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"}}]'))
-                print(f'    層 {r["id"]} に書く:  "overscan": {G["overscan"]}, "move": {json.dumps(G["move"])}   （scale は消す）')
+                print(f'    {write}層 {r["id"]} に書く:  "overscan": {G["overscan"]}, "move": {json.dumps(G["move"])}   （scale は消す）')
                 small = small or G["overscan"] < 1
             continue
         if img is not None:
             print(f"    まだ描き直す前の絵のままです。描けた絵を {img} と入れかえて" + ("" if film else "（.jpg なら、同じ名前で横に置いて）") + "、もう一度" if old_sigs else
                   f"    もう絵があります（{img}）。この範囲で描き直すなら --redo {r['id']}")
             continue
-        rec = {**{k: P[k] for k in ("rect", "aspect", "need", "near")}, **({"file": r["file"]} if film else {}), **({"old": old_sigs} if again and old_sigs else {})}
+        rec = {**{k: P[k] for k in ("rect", "aspect", "need", "near")}, "size": [W, H], **({"file": r["file"]} if film else {}), **({"old": old_sigs} if again and old_sigs else {})}
         if no_rough:
             kept[key(r)] = {**rec, "wait": True}
             wait.append(r["id"])
@@ -544,7 +577,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             print(f'    ⚠ 何の絵かがまだ書かれていません。art.json の "bgs" に "say" と "layers": {{"{r["id"]}": {{"say": "..."}}}} を英語で書いて、もう一度')
         kept[key(r)] = rec
         todo.append((r, P, S, text, imgs, dst))
-    if todo or wait:
+    if todo or wait or add:
         kept_p.parent.mkdir(parents=True, exist_ok=True)
         kept_p.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     if small:

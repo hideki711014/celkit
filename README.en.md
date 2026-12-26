@@ -169,7 +169,7 @@ my-scene/
 | `python -m celkit draw <scene>` | have an image model draw key poses and in-betweens (see below) |
 | `python -m celkit bgguide <scene>` | from the camera move, work out the area and pixels to paint for each background layer and write the prompt for the image model; then print how to place the painting (see "Having backgrounds painted to fit the camera" below) |
 | `python -m celkit puppet <scene>` | draw cycles such as a walk by moving parts in code |
-| `python -m celkit contact <mp4>` | contact sheet of a video's frames (for review) |
+| `python -m celkit contact <mp4>` | contact sheet of a video's frames (for review; pass a scene folder to use its `build/<scene>.mp4`) |
 | `python -m celkit facecrops <scene>` | export the source crops for redrawing faces |
 | `python -m celkit cutout <scene>` | cut green-screen artwork out with Nano Banana 3 (see below) |
 | `python -m celkit faces <scene>` | redraw only the mouth or eyes with Nano Banana 3 (see below) |

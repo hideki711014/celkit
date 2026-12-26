@@ -271,7 +271,8 @@ def sound_file(P: Project, i: int, f: str) -> str:
         return p.as_posix()
 
 
-def write_scenes(P: Project, detail) -> None:
+def make_scenes(P: Project, detail) -> dict:
+    """人 → その人だけを撮る場面（scene.json の中身）"""
     cast = {w: cast_entry(P, w) for w in P.who}
     lines = [{k: (sound_file(P, i, v) if k == "file" and v else v) for k, v in L.items() if k not in MARKS} for i, L in enumerate(P.lines)]
     if len(P.who) == 1:
@@ -281,10 +282,11 @@ def write_scenes(P: Project, detail) -> None:
         looks, nods = group_looks(P.lines, P.who), group_nods(P.lines, P.who, detail)
         for w in P.who:
             cast[w]["look"], cast[w]["acts"] = looks[w], nods[w]
-    for w in P.who:
-        sc = base_scene(P, w)
-        sc["cast"] = json.loads(json.dumps(cast))
-        sc["lines"] = lines
+    return {w: {**base_scene(P, w), "cast": json.loads(json.dumps(cast)), "lines": lines} for w in P.who}
+
+
+def write_scenes(P: Project, detail) -> None:
+    for w, sc in make_scenes(P, detail).items():
         save(P.scene(w) / "scene.json", sc)
 
 
@@ -390,7 +392,7 @@ def load_slides(P: Project, path: str):
 
 
 def stale_lines(P: Project, LS: list[dict]):
-    """声を作ったときから変わった台詞 → (番号, 変わったキー)。subtitle と MARKS は、ここでは見ない"""
+    """声を作ったときから変わった台詞 → (番号, 変わったキー)。subtitle は重ねるときに読む。MARKS は stale_cast で見る"""
     from .voice import file_sig
     first = P.scene(P.who[0])
     made = load(first / "scene.json")["lines"]
@@ -408,6 +410,20 @@ def stale_lines(P: Project, LS: list[dict]):
             yield i, ks
 
 
+def stale_cast(P: Project, detail: list):
+    """人を撮ったときから変わった、演技と撮り方 → (人, 変わった所)。いまの台本から場面を作り直して、撮った場面と比べる"""
+    names = {"look": "見る所（point・talk・base）", "acts": "うなずき（nod）", "mood": "気持ち（mood）", "voice": "声（voice）", "style": "口調（style）"}
+    for w, new in make_scenes(P, detail).items():
+        old = load(P.scene(w) / "scene.json")
+        a, b = new["cast"][w], old["cast"][w]
+        ks = [v for k, v in names.items() if a.get(k) != b.get(k)]
+        ks += ["絵（from・layer）"] * (new["layers"] != old["layers"]) + ["口の決め方（lipsync）"] * (new["lipsync"] != old["lipsync"])
+        if not video_path(P) and new["tail"] != old["tail"]:      # 後ろの動画が長いときは、tail をのばして撮っている
+            ks.append("最後の間（tail）")
+        if ks:
+            yield w, ks
+
+
 def compose(P: Project, page, ffmpeg: str) -> Path:
     first = P.scene(P.who[0])
     B = first / "build"
@@ -420,6 +436,11 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
         print(f"  ⚠ 台詞 {i} は、声を作ったあとで {'・'.join(ks)} が変わっています（声・口・時刻は前の「{LS[i].get('text')}」のまま）。--compose を外してやり直してください"
               + ("。字幕だけを変えるなら、text は元のままにして subtitle に書きます" if "text" in ks else ""))
     detail = load(B / "timesheet.json")["detail"]
+    try:
+        for w, ks in stale_cast(P, detail):
+            print(f"  ⚠ {w} の{'・'.join(ks)}が、人を撮ったあとで変わっています（人の動画は前のまま）。--compose を外してやり直してください（文と声の同じ台詞は、声を作り直しません）")
+    except SystemExit as e:                          # 前の声にない音の並び（"~o r e" など）を印に書いた、元の場面を動かした、など
+        print(f"  ⚠ 人を撮ったときから変わっていないかを、確かめられません（{e}）。{'・'.join(MARKS)} や cast を変えたなら、--compose を外してやり直してください")
     L = layout(P)
     content = P.data.get("content") or {}
     nfr = int(round(total * FPS))

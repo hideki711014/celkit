@@ -105,16 +105,23 @@ def measure_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
 
 
 def match_color(P, O):
-    """② 消した絵の明るさ・色を、その灯りが当たらない所の「ピクセルごとの比の中央値」で合わせる。"""
+    """② 消した絵の明るさ・色を、その灯りが当たらない所の「ピクセルごとの比の中央値」で合わせる。
+    比を測れる所がない（夜の絵で、灯りのほかがほとんど黒い）か、測れる所が狭くて比が大きく外れる（その灯りの消し残りの中だけで測った）ときは、
+    合わせない（比は 1、使った所は 0）。灯りそのものの光を「色の違い」と取りちがえて消さないため。"""
     ok = (P.min(axis=2) > 0.004) & (O.min(axis=2) > 0.004) & (P.max(axis=2) < 0.9)
-    ratio = np.array([np.median(P[:, :, c][ok] / O[:, :, c][ok]) for c in range(3)], np.float32)
+    med = lambda m: np.array([np.median(P[:, :, c][m] / O[:, :, c][m]) for c in range(3)], np.float32) if np.count_nonzero(m) >= 100 else None
+    ratio = med(ok)
     pb = blur(P @ LUM, 10)
     valid = ok
     for _ in range(3):
+        if ratio is None:
+            break
         d = blur((P - O * ratio) @ LUM, 10)
         lit = blur((d / (pb + 0.003) > 0.15).astype(np.float32), 20) > 0.05
         valid = (~lit) & ok
-        ratio = np.array([np.median(P[:, :, c][valid] / O[:, :, c][valid]) for c in range(3)], np.float32)
+        ratio = med(valid)
+    if ratio is None or valid.mean() < 0.1 and (ratio.min() < 0.5 or ratio.max() > 2):
+        return O, np.ones(3, np.float32), 0.0
     return O * ratio, ratio, float(valid.mean())
 
 
@@ -186,7 +193,7 @@ def strip_neutral(P, layers, lights, neutral, ground, out):
     A = np.maximum(P - sum(layers.values()), 0)
     far = (ground > 0.5) & (reach < 0.05)
     t = np.median(A[far] / np.maximum(A[far].sum(1, keepdims=True), 1e-6), axis=0) if far.sum() > 1000 else np.ones(3) / 3
-    t = t / t.max()
+    t = np.maximum(t / max(float(t.max()), 1e-6), 1e-3)       # 地面がまっ黒でも、0 で割らない
     d = int(np.argmax(sum(cols.values()))); o = [i for i in range(3) if i != d]
     sc = np.min(A / t[None, None, :], axis=2)                 # 灰色の何倍まで入るか
     m = A - sc[:, :, None] * t[None, None, :]                  # はみ出した色
@@ -303,7 +310,7 @@ def make_props(art, P, layers, ground_rgb, props, size, out):
     hole = np.zeros((H, W), np.float32)
     items, cells = {}, []
     for pid, it in props["items"].items():
-        x0, y0, x1, y1 = it["box"]
+        x0, y0, x1, y1 = (int(round(v)) for v in it["box"])
         s = ndimage.binary_closing(d[y0:y1, x0:x1] > it.get("thresh", 0.12), structure=np.ones((3, 3)), iterations=2)
         lab, n = ndimage.label(s)
         if n:
@@ -321,6 +328,8 @@ def make_props(art, P, layers, ground_rgb, props, size, out):
         a = np.clip(blur(m, 0.7) * 1.15, 0, 1)
         # 支点: 棒の根もと（pivot: "left" なら左のはし）の、棒の太さのまん中
         xs = np.nonzero(m.any(axis=0))[0]
+        if not len(xs):
+            raise SystemExit(f"props.items.{pid} の box {it['box']} の中に、元の絵と plate の違いがありません（box の場所か、物を消した絵を見てください）")
         xe = int(xs.min()) if it.get("pivot", "left") == "left" else int(xs.max())
         ys = np.nonzero(m[:, max(xe - 3, 0): xe + 4].any(axis=1))[0]
         piv = it.get("at") or [float(xe), float(ys.mean())]
@@ -384,6 +393,54 @@ def make_props(art, P, layers, ground_rgb, props, size, out):
     return srgb_to_lin(P8.astype(np.float32) / 255.0), {"items": items, "size": [atlas.shape[1], atlas.shape[0]], "cell": cw}
 
 
+def check_spec(art: Path, name: str, s: dict) -> None:
+    """art.json の書きまちがいと、ない絵を、計算を始める前に知らせる"""
+    def bad(m):
+        raise SystemExit(f"art.json の lights.{name}: {m}")
+
+    def pic(k, v):
+        if not isinstance(v, str):
+            bad(f"{k} には、絵の場所を書きます（art からの場所。いまは {json.dumps(v, ensure_ascii=False)}）")
+        if not (art / v).is_file():
+            bad(f"{k} の絵がありません: {art / v}")
+
+    def num(k, v, n=0):   # n: 数がいくつ並ぶか（0 は数 1 つ）
+        ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+        if not (isinstance(v, list) and len(v) == n and all(map(ok, v)) if n else ok(v)):
+            bad(f"{k} は、{f'数 {n} つを [ ] に並べて' if n else '数で'}書きます（いまは {json.dumps(v, ensure_ascii=False)}）")
+
+    def named(k, v, eg):
+        if not isinstance(v, dict) or not v:
+            bad(f'{k} は、名前を付けて {{ }} の中に書きます: {eg}')
+        return v.items()
+    if "base" not in s:
+        bad('base（灯りが全部点いた、元の絵）がありません: "base": "src/light/base.png"')
+    off = named("off", s.get("off"), '"off": {"lampL": "src/light/off_lampL.png"}')
+    for k, v in [("base", s["base"]), *((f"off.{k}", v) for k, v in off), *((k, s[k]) for k in ("normal", "wet") if s.get(k))]:
+        pic(k, v)
+    if s.get("size"):
+        num("size", s["size"], 2)
+    for g in ("at", "foot"):
+        for k, v in named(g, s[g], f'"{g}": {{"lampL": [x, y]}}') if s.get(g) else ():
+            num(f"{g}.{k}", v, 2)
+    if s.get("camera"):
+        c = dict(named("camera", s["camera"], '"camera": {"height": 1.3, "horizon": 870, "focal": 2644}'))
+        for k in ("horizon", "height", "focal") if s.get("foot") else ("horizon",):
+            num(f"camera.{k}", c.get(k))
+    for k, v in named("split", s["split"], '"split": {"far": {"farL": [x, y], "farR": [x, y]}}') if s.get("split") else ():
+        if k not in s["off"]:
+            bad(f"split の {k} が、off にありません（あるのは {'・'.join(s['off'])}）")
+        for t, p in named(f"split.{k}", v, '{"farL": [x, y], "farR": [x, y]}'):
+            num(f"split.{k}.{t}", p, 2)
+    if s.get("props"):
+        p = dict(named("props", s["props"], '"props": {"plate": "src/light/plate.png", "items": {"armN": {"box": [x0, y0, x1, y1], "ground": 1135}}}'))
+        pic("props.plate", p.get("plate"))
+        for k, it in named("props.items", p.get("items"), '"items": {"armN": {"box": [x0, y0, x1, y1], "ground": 1135}}'):
+            it = dict(named(f"props.items.{k}", it, '{"box": [x0, y0, x1, y1], "ground": 1135}'))
+            num(f"props.items.{k}.box", it.get("box"), 4)
+            num(f"props.items.{k}.ground", it.get("ground"))
+
+
 def run_set(art: Path, name: str, spec: dict) -> None:
     base_path = art / spec["base"]
     size = spec.get("size") or list(Image.open(base_path).size)
@@ -419,7 +476,8 @@ def run_set(art: Path, name: str, spec: dict) -> None:
             y, x = np.unravel_index(np.argmax(lum), lum.shape)
             at = [int(x), int(y)]
         ax, ay = at
-        near = L[max(0, ay - 30):ay + 30, max(0, ax - 30):ax + 30].reshape(-1, 3).sum(axis=0)
+        iy, ix = int(ay), int(ax)
+        near = L[max(0, iy - 30):iy + 30, max(0, ix - 30):ix + 30].reshape(-1, 3).sum(axis=0)
         col = near / max(near.max(), 1e-9)
         info = {"at": at, "color": [round(float(c), 3) for c in col],
                 "energy": round(float((L @ LUM).mean()), 6)}
@@ -433,6 +491,10 @@ def run_set(art: Path, name: str, spec: dict) -> None:
         print(f"  {name}.{lid}: ずれ dy={dy:+.2f} dx={dx:+.2f} px、色の比 {np.round(ratio, 3)}（使った所 {valid:.0%}）、"
               f"かたまり {kept} 個を残し {dropped} 個を捨てた（光の {removed:.1%}）、光る所 {at}"
               + (f"、3D {info['pos']} m" if "pos" in info else "") + res_note)
+        if not valid:
+            print("    ⚠ この灯りの当たらない所が暗すぎて、消した絵の色を合わせられません。合わせずに引きました（_check.png で、光の層を見てください）")
+        if not kept:
+            print(f"    ⚠ 元の絵と {rel} の差から、光が見つかりません（灯りが消えていない絵か、別の灯りの絵ではないか、見てください）")
 
     if spec.get("split"):
         split_lights(layers, lights, spec["split"], spec, cam, W, out)
@@ -460,7 +522,7 @@ def run_set(art: Path, name: str, spec: dict) -> None:
     if spec.get("props"):
         P, meta["props"] = make_props(art, P, layers, ground, spec["props"], size, out)
         P8 = to8(lin_to_srgb(P))
-    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), "utf-8")
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1, allow_nan=False), "utf-8")
 
     # 確かめ用の一覧: 元の絵・全部消した絵・光の層（4 倍）
     alloff = np.maximum(P - sum(layers.values()), 0)
@@ -533,6 +595,7 @@ def run(scene_dir: str, only: list[str] | None = None) -> None:
         if only and name not in only:
             continue
         print(f"[lights] {name}")
+        check_spec(art, name, s)
         run_set(art, name, s)
     for P in people:
         if only and P["name"] not in only and "rims" not in only:

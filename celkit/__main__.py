@@ -21,7 +21,7 @@
   python -m celkit play    <場面フォルダ か 場面をまとめたフォルダ> [--port 8765 --no-open]  撮影台のページをブラウザで開く
   python -m celkit live    <live.json のあるフォルダ> [--fake --record --port 8766 --no-open]  Gemini Live と話しながら、人物の顔と体をその場で動かす（試作。お金がかかる。--fake はつながない）
   python -m celkit vowels  <live.json のあるフォルダ> [--src 場面 ...]  同じ声の台詞から、声の響きで母音を見分ける見本（vowels.json）を作る（live の口の形）
-  python -m celkit contact <mp4>                      コマの一覧画像を作る（見直し用。--from 1.8 --to 2.6 で、その間を 1 コマずつ）
+  python -m celkit contact <mp4 か 場面フォルダ>       コマの一覧画像を作る（見直し用。--from 1.8 --to 2.6 で、その間を 1 コマずつ。場面フォルダなら build/<場面>.mp4 を見る）
   python -m celkit facecrops <場面フォルダ>           顔の描き直しの元を書き出す（art.json の faces）
   python -m celkit cutout  <場面フォルダ> [--only 名前 --redo 名前 --dry]  緑の背景の絵を Nano Banana 3 で切り抜かせる（"key": "nb3"。お金がかかる）
   python -m celkit faces   <場面フォルダ> [--only 名前 --redo 名前.キー --dry]  口や目の所だけ Nano Banana 3 で描き直させる（faces の "redraw"。お金がかかる）
@@ -91,6 +91,15 @@ def main(argv=None):
         p.error(f"{a.cmd} には場面のフォルダ（contact は mp4）を渡してください")
     target = Path(a.scene).resolve()   # Blender は別のフォルダで動くので、場面はフルパスで渡す
     if a.cmd in ("contact", "voicecut"):
+        if a.cmd == "contact" and target.is_dir():   # 場面のフォルダなら、その場面を書き出した mp4 を並べる
+            made = sorted((target / "build").glob("*.mp4"), key=lambda p: (p.stem != target.name, -p.stat().st_mtime))
+            if not made:
+                raise SystemExit(f"{target / 'build'} に、書き出した mp4 がありません。先に render（film の場面なら film）で書き出すか、mp4 のファイルを渡してください")
+            target = made[0]
+            a.scene = str(target)
+            print(f"  {target} を並べます")
+        elif target.is_dir():
+            raise SystemExit(f"{target} はフォルダです。voicecut には、音のファイルを渡してください")
         if not target.is_file():
             raise SystemExit(f"{target} がありません")
     elif a.cmd == "narrate":

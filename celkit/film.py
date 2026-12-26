@@ -76,6 +76,16 @@ from .util import read_json
 NONE = ("-", "なし")
 
 
+def _rows(where: str, a, n: int, eg: str) -> list:
+    """コマごとの値の並び（zoom・bg_gain・path）の点検。値が 1 つの並びは、数 1 つでもよい（ずっとその値）"""
+    ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    if n == 2 and ok(a):
+        return [[0, a]]
+    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) >= n and all(map(ok, k)) for k in a):
+        raise SystemExit(f"film の {where} は、{eg} の並び{'か、数 1 つ' if n == 2 else ''}で書いてください（いまは {json.dumps(a, ensure_ascii=False)}）")
+    return a
+
+
 def load_cfg(scene: Path) -> dict:
     p = Path(scene) / "art" / "art.json"
     if not p.is_file():
@@ -86,9 +96,22 @@ def load_cfg(scene: Path) -> dict:
     if not isinstance(cfg["cuts"], dict) or not all(isinstance(c, dict) for c in cfg["cuts"].values()):
         raise SystemExit('film の cuts は、[ ] の並びでなく、カットの名前を付けて書きます: "cuts": {"c1": {"frames": 24, "bg": ..., "layers": [...]}}\n'
                          '  出す順は "order": ["c1", "c2"]（なければ書いた順）。書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」')
-    for n in cfg.get("order") or []:
+    order = cfg.get("order") or []
+    if not isinstance(order, list) or not all(isinstance(n, str) for n in order):
+        raise SystemExit('film の order には、cuts のカットの名前だけを並べます: "order": ["c1", "c2"]'
+                         f"（いまは {json.dumps(order, ensure_ascii=False)}）。長さや効果は、cuts の中のそのカットに書きます")
+    for n in order:
         if n not in cfg["cuts"]:
             raise SystemExit(f"film の order のカット {n} が cuts にありません")
+    for n, c in cfg["cuts"].items():
+        for k in ("zoom", "bg_gain"):
+            if c.get(k) is not None:
+                c[k] = _rows(f"{n} の {k}", c[k], 2, "[[コマ, 倍], ...]")
+        if any(r[1] <= 0 for r in c.get("zoom") or []):
+            raise SystemExit(f"film の {n} の zoom は、0 より大きい数で書いてください（1 で画面ちょうど）")
+        for L in c.get("layers") or []:
+            if isinstance(L, dict) and L.get("path") is not None:
+                _rows(f"{n} の {L.get('name')} の path", L["path"], 3, "[[コマ, 横, 縦], ...]")
     return cfg
 
 

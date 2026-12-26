@@ -168,7 +168,7 @@ my-scene/
 | `python -m celkit draw <場面>` | 原画と中割りを画像 AI に描かせる（下の「原画と中割りを描かせる」） |
 | `python -m celkit bgguide <場面>` | カメラの動きから、背景を描く範囲・要る px・画像 AI に渡す文を出す。描けた絵の置き方も出す（下の「カメラの動きに合わせて背景を描かせる」） |
 | `python -m celkit puppet <場面>` | 部品をコードで動かして、歩きなどの絵を描く |
-| `python -m celkit contact <mp4>` | 動画のコマを一覧画像にする（見直し用） |
+| `python -m celkit contact <mp4>` | 動画のコマを一覧画像にする（見直し用。場面のフォルダなら `build/<場面>.mp4` を見る） |
 | `python -m celkit facecrops <場面>` | 顔を描き直すための元の絵を書き出す |
 | `python -m celkit cutout <場面>` | 緑の背景の絵を Nano Banana 3 で切り抜かせる（下の「Nano Banana 3 で切り抜く・口を描き直す」） |
 | `python -m celkit faces <場面>` | 口や目の所だけを Nano Banana 3 で描き直させる（同じ所） |

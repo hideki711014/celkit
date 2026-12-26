@@ -62,6 +62,15 @@ function sample(keys, t) {
   return keys[keys.length - 1].v;
 }
 
+// キーの並び [[時刻, 値, ease], ...] → [{t, v, ease}]。数 1 つなら、ずっとその値。書いていなければ null
+function toKeys(a, where, T = (t) => t) {
+  if (a == null || (Array.isArray(a) && !a.length)) return null;
+  if (typeof a === "number") return [{ t: 0, v: a }];
+  if (!Array.isArray(a) || !a.every((k) => Array.isArray(k) && typeof k[1] === "number"))
+    throw new Error(`${where} は、[[時刻, 値], ...] の並びか、数 1 つで書いてください（いまは ${JSON.stringify(a)}）`);
+  return a.map(([t, v, e]) => ({ t: T(t), v, ease: e })).sort((a, b) => a.t - b.t);
+}
+
 // 速さのキーから「時刻 t までに進んだ量」を引く関数を作る（細かく足し合わせた表を引く）
 function distTable(keys, dt = 1 / 240) {
   const tEnd = keys[keys.length - 1].t + 1, n = Math.ceil(tEnd / dt) + 1, cum = new Float64Array(n + 1);
@@ -391,9 +400,8 @@ async function main() {
     m.customProgramCacheKey = () => (mu ? "lit" : "") + (cu ? "cut" : "") + (glows ? "glow" + glows.length : "");   // 光と削りのあり・なしで、別のシェーダにする
     return m;
   }
-  const bandSpecs = LS ? (LS.bands || []).slice(0, 3).map((B) => ({ ...B, keys: (B.strength || [[0, 1]]).map(([t, v, e]) => ({ t: T(t), v, ease: e })) })) : [];
-  const darkKeys = LS && LS.dark ? LS.dark.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
-  const tintKeys = LS && LS.tintAmt ? LS.tintAmt.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
+  const bandSpecs = LS ? [].concat(LS.bands || []).slice(0, 3).map((B, i) => ({ ...B, keys: toKeys(B.strength, `lighting の bands[${i}].strength`, T) || [{ t: 0, v: 1 }] })) : [];
+  const darkKeys = toKeys(LS?.dark, "lighting の dark", T), tintKeys = toKeys(LS?.tintAmt, "lighting の tintAmt", T);
   bandSpecs.forEach((B, i) => {
     const c = hex(B.color);
     LU.uBandCol.value[i].set(c.r, c.g, c.b);
@@ -407,7 +415,7 @@ async function main() {
   const LIGHTS = {};
   for (const [id, LS2] of Object.entries(view.lights || {})) {
     LIGHTS[id] = {
-      keys: LS2.keys ? LS2.keys.map(([t, v, e]) => ({ t: T(t), v, ease: e })).sort((a, b) => a.t - b.t) : null,
+      keys: toKeys(LS2.keys, `lights の ${id} の keys`, T),
       blinks: [].concat(LS2.blink || []).map((b) => ({ ...b, t0: T(b.from ?? 0), t1: T(b.to ?? "end") })),
     };
   }
@@ -1056,7 +1064,7 @@ async function main() {
         uni.uPropMirror = { value: L.propMirror ?? 0.5 };
         props = pids.map((id) => {
           const ps = (L.props || {})[id] || {};
-          return { id, tip: PM.items[id].tip, keys: ps.keys ? ps.keys.map(([t, v, e]) => ({ t: T(t), v, ease: e })).sort((a, b) => a.t - b.t) : null };
+          return { id, tip: PM.items[id].tip, keys: toKeys(ps.keys, `層 ${L.id} の props の ${id} の keys`, T) };
         });
       }
       const mat = new THREE.ShaderMaterial({ uniforms: uni, vertexShader: VS_UV, fragmentShader: LIGHTS_FS(ids.length, pids.length), transparent: true, depthWrite: false });
@@ -1098,7 +1106,8 @@ async function main() {
       // loop.start: 始めの位置（絵の px）。流れの途中のどこから見せるかを決める（空の太陽の下に、山の低い所を置く、など）
       loop.start = ((L.loop && L.loop.start) || 0) * celScale;
       // loop.keys: [[t, 速さ, ease], ...] … 流れる速さを時刻で替える（立ち止まった人にカメラが合わせて止まる、など）。流れた量は速さを足し合わせる
-      if (L.loop && L.loop.keys) loop.dist = distTable(L.loop.keys.map(([t, v, e]) => ({ t: T(t), v, ease: e })).sort((a, b) => a.t - b.t));
+      const speeds = toKeys(L.loop?.keys, `層 ${L.id} の loop の keys`, T);
+      if (speeds) loop.dist = distTable(speeds);
     } else if (L.type === "window") {
       // 窓の外の景色（遠近つき）。cel: 横につながる帯の絵（art.json の seamless）、vp: 消える点（元の絵の px）、
       //   side: "left"（左の壁）/ "right"、h: [帯の上, 帯の下]（壁の高さ: (vp.y − y) / |vp.x − x|）、f: 奥行きの倍率（カメラの焦点距離 px）、
@@ -1129,7 +1138,8 @@ async function main() {
       main.position.set(...toLocal(k, M.cx, M.cy), 0);
       meshes._ = main;
       win = { u, tileW: im.width, speed: L.speed || 0, step: L.step || 1, start: L.start || 0 };
-      if (L.keys) win.dist = distTable(L.keys.map(([t, v, e]) => ({ t: T(t), v, ease: e })).sort((a, b) => a.t - b.t));
+      const speeds = toKeys(L.keys, `層 ${L.id} の keys`, T);
+      if (speeds) win.dist = distTable(speeds);
     } else {
       // ふつうのセル、またはポーズで差し替えるセル
       //   poses: "neko" … art.json の poses[] の名前。描かせた原画と中割り（celkit draw）も含めて、全部のポーズを使う
@@ -1372,16 +1382,29 @@ async function main() {
   //   layer か layers（複数）で層を選ぶ
   const anim = {};
   const bumpTimes = [];
+  // 数で書く所の点検（bgguide.py の _nums と同じ決まり・同じ文）。null は、書いていないのと同じ。書きまちがいの数は、層が消えたり、見立てとずれたりする
+  function nums(where, o, need, may) {
+    if (typeof o !== "object" || !o || Array.isArray(o)) throw new Error(`${where}は、{ } で書いてください`);
+    for (const k of [...need, ...may])
+      if (o[k] == null ? need.includes(k) : typeof o[k] !== "number") throw new Error(`${where}: ${k} は、数で書いてください（いまは ${JSON.stringify(o[k] ?? null)}）`);
+  }
   for (const A of view.anim || []) {
+    const who = `${(A.layers || [A.layer]).join("・")} の ${A.prop}`;
     // wave は 1 つか、いくつか（[{...}, {...}]）。from・to（時刻）の間だけ揺らす（fade 秒で出入り。歩く・止まる・走るで揺れを替える）
+    for (const w of [].concat(A.wave || [])) {
+      nums(`anim の wave（${who}）`, w, ["amp", "period"], ["phase", "fade"]);
+      if (!w.period) throw new Error(`anim の wave（${who}）: period（1 回揺れる秒）は、0 でない数で書いてください`);
+    }
     const waves = [].concat(A.wave || []).map((w) => ({ ...w, t0: w.from != null ? T(w.from) : -Infinity, t1: w.to != null ? T(w.to) : Infinity, fade: w.fade ?? 0.12 }));
-    const tr = { keys: A.keys ? A.keys.map(([t, v, ease]) => ({ t: T(t), v, ease })).sort((a, b) => a.t - b.t) : null, wave: waves.length ? waves : null, bumps: null };
-    if (A.bumps) {
-      const B = A.bumps, t0 = T(B.from ?? 0), t1 = T(B.to ?? "end"), list = [];
+    const tr = { keys: A.keys != null ? toKeys(A.keys, `anim（${who}）の keys`, T) : null, wave: waves.length ? waves : null, bumps: null };
+    if (A.bumps != null && A.bumps !== false) {
+      const B = A.bumps;
+      nums(`anim の bumps（${who}）`, B, ["amp"], ["every", "pair", "decay", "offset", "seed", "gain"]);
+      if (B.every != null && !(B.every > 0))   // 0 か負だと、並べる所が終わらない
+        throw new Error(`anim の bumps（${who}）: every（何秒おきか）は、0 より大きい数で書いてください（いまは ${B.every}）`);
+      const t0 = T(B.from ?? 0), t1 = T(B.to ?? "end"), list = [];
       const r = rng(B.seed || 11);
-      if ((B.every !== undefined && !(+B.every > 0)) || !isFinite(B.amp))   // every が 0 か負だと、並べる所が終わらない
-        throw new Error(`anim の bumps（${(A.layers || [A.layer]).join("・")} の ${A.prop}）: every（何秒おきか）は 0 より大きい数、amp（揺れの大きさ）は数で書いてください`);
-      for (let t = t0 + (B.offset || 0.3); t < t1; t += B.every * (0.9 + r() * 0.2)) {
+      for (let t = t0 + (B.offset || 0.3); t < t1; t += (B.every ?? Infinity) * (0.9 + r() * 0.2)) {   // every がなければ 1 回だけ
         list.push(t); if (B.pair) list.push(t + B.pair);
       }
       list.sort((a, b) => a - b);   // pair が every より長いと、2 発目が次の 1 発目より後になる
@@ -1473,7 +1496,7 @@ async function main() {
       const seg = { ...S, start: t0, p0, p1: S.play ? T(S.play[1]) : p0 + S.dur * (S.speed || 1), gridIds: new Set(S.grid || []) };
       if (S.panel) seg.panelImgs = await Promise.all((S.panel.frames || []).map((f) => loadImage(BASE + f)));
       seg.cam = S.camera === "story" || !S.camera ? null : camKeysOf(S.camera, (x) => x);
-      seg.spreadKeys = S.spread ? S.spread.map(([t, v, e]) => ({ t, v, ease: e })) : null;
+      seg.spreadKeys = toKeys(S.spread, "after の spread");
       // reveal: [[秒, "層の id" か ["id", ...]], ...] … そのパートでは、書いた層だけを、書いた秒から 1 枚ずつ出す
       if (S.reveal) {
         seg.revealAt = new Map();
@@ -1595,9 +1618,9 @@ async function main() {
   }
   const lookSpec = Object.assign({ vignette: 0.3, grain: 0.05 }, view.look || {}, ALPHA ? { vignette: 0, grain: 0 } : {});
   // white: 画面を白くとばす（トンネルを出た瞬間のまぶしさなど）。[[t, 0〜1, ease], ...]
-  const whiteKeys = lookSpec.white ? lookSpec.white.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
+  const whiteKeys = toKeys(lookSpec.white, "look の white", T);
   // black: 画面を黒くする（終わりの溶暗など）。[[t, 0〜1, ease], ...]
-  const blackKeys = lookSpec.black ? lookSpec.black.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
+  const blackKeys = toKeys(lookSpec.black, "look の black", T);
 
   // ---------- 字幕・テロップ・タイムシート ----------
   const subEl = document.getElementById("sub");
@@ -1607,9 +1630,9 @@ async function main() {
   const hud = document.getElementById("hud");
   hud.width = W; hud.height = H;
   const hg = hud.getContext("2d");
-  const hudKeys = view.hud ? (view.hud.keys || [[0, 1]]).map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
-  const labelKeys = view.labels ? view.labels.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
-  const spreadKeys = view.spread ? view.spread.map(([t, v, e]) => ({ t: T(t), v, ease: e })) : null;
+  const hudKeys = view.hud ? toKeys(view.hud.keys, "hud の keys", T) || [{ t: 0, v: 1 }] : null;
+  const labelKeys = toKeys(view.labels, "labels", T);
+  const spreadKeys = toKeys(view.spread, "spread", T);
 
   const MOUTH_COLOR = { X: "#4b4b58", N: "#7a6c8c", A: "#f2b544", I: "#58c4dd", U: "#9b7be0", E: "#7ed38a", O: "#ef7b6b" };
   const MOUTH_KANA = { X: "閉", N: "ん", A: "あ", I: "い", U: "う", E: "え", O: "お" };
@@ -2075,7 +2098,7 @@ async function main() {
   }
 
   // 比べるときの境目（画面の幅に対する割合）。split: 0.3 か [[u, 0.3], ...]
-  const splitAt = (seg, u) => (Array.isArray(seg.split) ? sample(seg.split.map(([t, v, e]) => ({ t, v, ease: e })), u) : seg.split ?? 0.5);
+  const splitAt = (seg, u) => (Array.isArray(seg.split) ? sample(toKeys(seg.split, "after の split"), u) : seg.split ?? 0.5);
 
   // 説明のパートの字（左下に題と、時刻ごとに増える説明の文）と、右上の小窓の枠
   function drawCaptions(seg, u) {
