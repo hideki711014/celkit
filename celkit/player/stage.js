@@ -23,19 +23,28 @@ function parseJSON(text) {
 }
 
 // ---------- 時刻の書き方: 12.5 / "L3" / "L3.end" / "L3.end+0.4" / "end-1" / scene.times の名前（"T1+0.2"） ----------
-function makeTime(lines, duration, names = {}) {
-  const T = (e) => {
+function makeTime(lines, duration, names = {}) {   // scene.py の make_time と同じ決まり・同じ文
+  const read = (e, seen) => {
     if (typeof e === "number") return e;
-    const m = String(e).trim().match(/^(?:L(\d+)(?:\.(start|end))?|(end)|([A-Za-z_][\w]*))?\s*(?:([+-])\s*([\d.]+))?$/);
-    if (!m) { const v = parseFloat(e); if (isNaN(v)) throw new Error("時刻が読めません: " + e); return v; }
+    const s = typeof e === "string" ? e.trim() : "?", m = s.match(/^(?:L(\d+)(?:\.(start|end))?|(end)|([A-Za-z_]\w*))?\s*(?:([+-])\s*(\d+(?:\.\d*)?|\.\d+))?$/);
+    if (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return +s;
+    if (!m) throw new Error(`時刻が読めません: ${JSON.stringify(e ?? null)}（書き方は、3.5・"L0.start"・"L0.end+0.3"・"end-2" か、times の名前です）`);
     let t = 0;
-    if (m[1] !== undefined) { const L = lines[+m[1]]; t = m[2] === "end" ? L.end : L.start; }
+    if (m[1] !== undefined) {
+      const L = lines[+m[1]];
+      if (!L) throw new Error(`時刻 ${s} の台詞がありません（台詞は ${lines.length} 本で、L0 から数えます）`);
+      t = m[2] === "end" ? L.end : L.start;
+    }
     else if (m[3]) t = duration;
-    else if (m[4]) { if (names[m[4]] === undefined) throw new Error("時刻の名前がありません: " + m[4]); t = T(names[m[4]]); }
+    else if (m[4]) {
+      if (names[m[4]] === undefined) throw new Error("時刻の名前がありません: " + m[4]);
+      if (seen.includes(m[4])) throw new Error(`times の ${m[4]} が、自分の時刻をもとにしています`);
+      t = read(names[m[4]], [...seen, m[4]]);
+    }
     if (m[5]) t += (m[5] === "-" ? -1 : 1) * parseFloat(m[6]);
     return t;
   };
-  return T;
+  return (e) => read(e, []);
 }
 
 // ---------- なめらかさ ----------
@@ -64,6 +73,7 @@ function sample(keys, t) {
 
 // 書きまちがいの点検（scene.py の check と同じ決まり・同じ文）。書きまちがいの数は、知らせのないまま層や画面を消してしまう
 const unset = (v) => v == null || v === false;   // 書いていないのと同じ
+const isMap = (v) => typeof v === "object" && v !== null && !Array.isArray(v), isText = (v) => typeof v === "string" && v !== "";
 function need(ok, m, v) {
   if (!ok || typeof v === "string") throw new Error(`${m}で書いてください（いまは ${JSON.stringify(v ?? null)}）`);
 }
@@ -95,7 +105,7 @@ function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 
 
 // ---------- 画像 ----------
 function loadImage(src) {
-  return new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ng(new Error(src)); im.src = src; });
+  return new Promise((ok, ng) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => ng(new Error(`絵が読めません: ${src}`)); im.src = src; });
 }
 function texFromCanvas(c) { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
 function imageToCanvas(im, blur = 0) {
@@ -142,6 +152,7 @@ async function main() {
   const LIVE_ENGINE = LIVE ? await (await import("./live.js")).createLive({ scene, sheet, getJSON }) : null;
   // 部品を調べるときの骨の値と見せる絵（window.stage.check.pose で決める。null ならタイムシートどおり）
   let checkPose = null;
+  for (const k of ["views", "times", "cast"]) need(unset(scene[k]) || isMap(scene[k]), `${k} は、名前を付けた { } の形`, scene[k]);
   const view = Object.assign({}, scene, (scene.views || {})[Q.get("view") || ""] || {});
   // alpha: 背景を抜いて撮る（解説動画のナレーション役など、ほかの映像に重ねる人物）。
   //   周辺の暗さ（vignette）と粒子（grain）は付けない（抜いた所に色が乗るので。重ねた先で付ける）。celkit render は透明つきの .mov に書く
@@ -160,7 +171,7 @@ async function main() {
   const S = scene.frameFit === "height" ? H / VB[3] : W / VB[2];
   const OX = scene.frameFit ? W / 2 - (VB[0] + VB[2] / 2) * S : -VB[0] * S, OY = scene.frameFit ? H / 2 - (VB[1] + VB[3] / 2) * S : -VB[1] * S;   // 撮る枠の真ん中を画面の真ん中に
   const fov = scene.fov || 30;
-  if (!unset(scene.focusDepth)) need(scene.focusDepth > 0, "focusDepth は、0 より大きい数", scene.focusDepth);
+  if (!unset(scene.focusDepth)) need(typeof scene.focusDepth === "number" && scene.focusDepth > 0, "focusDepth は、0 より大きい数", scene.focusDepth);
   const focus = scene.focusDepth || 8;   // カメラの pan・zoom を測る面の距離
   const kAt = (d) => (2 * d * Math.tan((fov * Math.PI) / 360)) / H; // 出力 1px → その距離での世界の長さ
 
@@ -955,9 +966,12 @@ async function main() {
     return c;
   }
 
-  for (const L of view.layers || scene.layers) {
+  const LAYERS = view.layers || scene.layers;
+  need(Array.isArray(LAYERS), 'layers は、[{"id": "層の名前", "cel": "絵の名前", "depth": 8}, ...] の並び', LAYERS);
+  for (const [i, L] of LAYERS.entries()) {
+    need(isMap(L) && isText(L.id), `layers の ${i + 1} つ目は、{"id": "層の名前", "cel": "絵の名前", "depth": 8} のような形`, L);
     const d = L.depth;
-    need(d > 0, `層 ${L.id} の depth（カメラからの距離）は、0 より大きい数`, d);
+    need(typeof d === "number" && d > 0, `層 ${L.id} の depth（カメラからの距離）は、0 より大きい数`, d);
     const k = kAt(d);
     const lit = litIds.has(L.id);
     const shift = LS ? (d - focus) * (LS.depthShift || 0) : 0;   // 奥の層ほど帯の当たる位置がずれる
@@ -1388,8 +1402,10 @@ async function main() {
   //   bumps: {every, pair, amp, decay, from, to, sound}   ガタン・ゴトンのような短い揺れ（pair 秒あけて 2 回）
   //   wave: {amp, period, phase, from, to, fade}   ゆっくり揺れる（いくつか並べると、時刻で揺れ方を替えられる）
   //   layer か layers（複数）で層を選ぶ
-  need(unset(view.anim) || Array.isArray(view.anim) && view.anim.every((A) => A && A.prop && (A.layer || A.layers)),
-    'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び（layer と prop は、どれにも要ります）', view.anim);
+  need(unset(view.anim) || Array.isArray(view.anim), 'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び', view.anim);
+  for (const [i, A] of (view.anim || []).entries())
+    need(isMap(A) && isText(A.prop) && (A.layers?.length ? Array.isArray(A.layers) && A.layers.every(isText) : isText(A.layer)),
+      `anim の ${i + 1} つ目は、{"layer": "層の名前", "prop": "x", ...} のような形（いくつかの層なら "layers": ["層 1", "層 2"]。layer か layers と、prop が要ります）`, A);
   const anim = {};
   const bumpTimes = [];
   // 数で書く所の点検（bgguide.py の _nums と同じ決まり・同じ文）。null は、書いていないのと同じ。書きまちがいの数は、層が消えたり、見立てとずれたりする
@@ -1399,7 +1415,7 @@ async function main() {
       if (o[k] == null ? need.includes(k) : typeof o[k] !== "number") throw new Error(`${where}: ${k} は、数で書いてください（いまは ${JSON.stringify(o[k] ?? null)}）`);
   }
   for (const A of view.anim || []) {
-    const who = `${(A.layers || [A.layer]).join("・")} の ${A.prop}`;
+    const ids = A.layers?.length ? A.layers : [A.layer], who = `${ids.join("・")} の ${A.prop}`;
     // wave は 1 つか、いくつか（[{...}, {...}]）。from・to（時刻）の間だけ揺らす（fade 秒で出入り。歩く・止まる・走るで揺れを替える）
     const ws = A.wave == null || A.wave === false ? [] : [].concat(A.wave);
     for (const w of ws) {
@@ -1422,7 +1438,7 @@ async function main() {
       tr.bumps = { ...B, list };
       if (B.sound && !bumpTimes.length) for (const t of list) bumpTimes.push({ t, file: B.sound, gain: B.gain || 0.5 });
     }
-    for (const id of A.layers || [A.layer]) (anim[id] ||= {})[A.prop] = tr;
+    for (const id of ids) (anim[id] ||= {})[A.prop] = tr;
   }
   function animValue(tr, t, dflt) {
     if (!tr) return dflt;

@@ -30,7 +30,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .util import is_num, read_json
+from .scene import NUM
+from .util import is_num, read_json, swap_in
 
 OUT_W, OUT_H = 1920, 1080
 NAR = 500                                  # 人の四方の大きさ（画面の px）
@@ -69,6 +70,7 @@ class Project:
                 raise SystemExit(f"台詞 {i} の who「{L.get('who')}」が cast にありません")
         self.build = self.dir / "build"
         self.tail = float(self.data.get("tail", TAIL))
+        self.redo = False                     # 人を撮り直しているあいだは True（場面は build/_new_<人> で作り、できてから入れかえる）
         self.extra = 0.0                      # 後ろの動画が台詞より長いとき、最後の間に足す秒
         self.corner = {}
         for w in self.who:
@@ -81,7 +83,7 @@ class Project:
             self.corner[w] = c
 
     def scene(self, who: str) -> Path:
-        return self.build / who
+        return self.build / (f"_new_{who}" if self.redo else who)
 
     def src(self, who: str) -> Path:
         s = self.cast[who].get("from")
@@ -112,35 +114,51 @@ def cel_index(P: Project, who: str) -> dict:
 
 
 def prepare(P: Project) -> None:
-    """人ごとの場面のフォルダを作り直す（絵を写す）。作った声と時刻取り（料金と時間のかかった物）は残す。"""
+    """人ごとの場面のフォルダを作り直す（絵を写す）。作った声（料金と時間のかかった物）は残す。"""
     for who in P.who:
         D = P.scene(who)
-        keep = {}
-        for name in ("voice",):
-            if (D / "build" / name).exists():
-                keep[name] = D.parent / f"_{who}_{name}_keep"
-                if keep[name].exists():
-                    shutil.rmtree(keep[name])
-                shutil.copytree(D / "build" / name, keep[name])
-        if D.exists():
-            shutil.rmtree(D)
+        voice = D / "build" / "voice"
+        for p in [*D.glob("*"), *(D / "build").glob("*")]:
+            if p not in (D / "build", voice):
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+        if not voice.is_dir() and (P.build / who / "build" / "voice").is_dir():      # 前に撮ったときの声から始める
+            shutil.copytree(P.build / who / "build" / "voice", voice)
         S = P.src(who)
-        (D / "art").mkdir(parents=True)
+        (D / "art").mkdir(parents=True, exist_ok=True)
         if (S / "art" / "art.json").is_file():   # 絵の作り方。撮るのには使わない（セルだけの場面もある）
             shutil.copy2(S / "art" / "art.json", D / "art" / "art.json")
         shutil.copytree(S / "art" / "cels", D / "art" / "cels")
         save(D / "art" / "cels" / "index.json", cel_index(P, who))
-        for name, tmp in keep.items():
-            (D / "build").mkdir(exist_ok=True)
-            shutil.copytree(tmp, D / "build" / name)
-            shutil.rmtree(tmp)
         seed = P.data.get("voices")
-        if seed and who == P.who[0] and "voice" not in keep:   # 用意した声の控え（manifest.json つき）。同じ台詞・声・口調なら声を作らない
+        if seed and who == P.who[0] and not voice.is_dir():   # 用意した声の控え（manifest.json つき）。同じ台詞・声・口調なら声を作らない
             v = (P.dir / seed).resolve()
             if not (v / "manifest.json").is_file():
                 raise SystemExit(f"voices の {v} に manifest.json がありません")
             (D / "build").mkdir(exist_ok=True)
-            shutil.copytree(v, D / "build" / "voice")
+            shutil.copytree(v, voice)
+
+
+def take_new(P: Project) -> None:
+    """全員を撮り終えたら、作った場面（build/_new_<人>）を、前の場面（build/<人>）と入れかえる"""
+    P.redo, done = False, []
+    try:
+        for w in P.who:                        # 前の場面を、みな脇へ寄せられてから
+            if P.scene(w).exists():
+                gone(P.build / f"_old_{w}")
+                swap_in(P.scene(w), P.build / f"_old_{w}")
+                done.append(w)
+    except SystemExit:
+        for k in done:                         # 脇へ寄せた分は、元へ戻す
+            swap_in(P.build / f"_old_{k}", P.scene(k))
+        raise SystemExit(f"{P.scene(w)} の中の物が、ほかのアプリ（動画の再生など）で開かれているので、撮り直した人と入れかえられません。閉じて、もう一度動かしてください（声は作り直しません）")
+    for w in P.who:
+        swap_in(P.build / f"_new_{w}", P.scene(w))
+        gone(P.build / f"_old_{w}")
+
+
+def gone(d: Path) -> None:
+    if d.exists():
+        shutil.rmtree(d)
 
 
 def base_scene(P: Project, who: str) -> dict:
@@ -190,7 +208,7 @@ def cast_entry(P: Project, who: str) -> dict:
 
 def check_marks(P: Project) -> None:
     """台詞の point・nod の書きまちがいを、声を作る前に知らせる。null は、書いていないのと同じ"""
-    form = re.compile(r"(?:L(\d+))?(?:\s*[+-]\s*[\d.]+|(?:\.(?:start|end)(?:\s*[+-]\s*[\d.]+)?|~[^+-]+(?:[+-][\d.]+)?))|L(\d+)|\d[\d.]*")
+    form = re.compile(rf"(?:L(\d+))?(?:\s*[+-]\s*{NUM}|(?:\.(?:start|end)(?:\s*[+-]\s*{NUM})?|~[^+-]+(?:[+-]{NUM})?))|L(\d+)|{NUM}")
 
     def ok(t):
         m = form.fullmatch(t) if isinstance(t, str) else None
@@ -344,9 +362,9 @@ def when(s, LS: list, detail: list) -> float:
     if s.startswith("L"):
         if "~" in s:
             return anchor(s, detail)
-        m = re.match(r"L(\d+)\.(start|end)([+-][\d.]+)?$", s)
-        if not m:
-            raise SystemExit(f"時刻の書き方が読めません: {s}")
+        m = re.fullmatch(rf"L(\d+)\.(start|end)([+-]{NUM})?", s)
+        if not m or int(m.group(1)) >= len(LS):
+            raise SystemExit(f"時刻の書き方が読めません: {s}" + (f"（台詞は {len(LS)} 本で、L0 から数えます）" if m else ""))
         return LS[int(m.group(1))][m.group(2)] + float(m.group(3) or 0)
     return float(s)
 
@@ -406,6 +424,11 @@ def check_content(P: Project) -> None:
             raise SystemExit(f"content.{k} の {(P.dir / c[k]).resolve()} がありません（narration.json のあるフォルダからの場所で書きます）")
     if c.get("slides") and not c.get("keys"):
         raise SystemExit('content.slides には、画面の名前を出す時刻 "keys": [[時刻, "名前"], ...] も要ります')
+    for i, k in enumerate(c["keys"] if c.get("slides") else [], 1):
+        t = k[0] if isinstance(k, list) and len(k) == 2 else None
+        m = re.fullmatch(rf"L(\d+)(?:\.(?:start|end)(?:[+-]{NUM})?|~[^+-]+(?:[+-]{NUM})?)|{NUM}", t) if isinstance(t, str) else None
+        if not (is_num(t) or m and int(m[1] or 0) < max(1, len(P.lines))):
+            raise SystemExit(f'content.keys の {i} つ目は、["L2.start+0.5", "画面の名前"] のように書いてください（いまは {json.dumps(k, ensure_ascii=False)}）。時刻は、"L2.start"・"L2.end-0.2"・"L2~k o n o"（音の並び）・秒の数のどれかで、台詞は L0 から数えて {len(P.lines)} 本です')
 
 
 def load_slides(P: Project, path: str):
@@ -446,8 +469,8 @@ def stale_cast(P: Project, detail: list):
         src, cels = P.src(w) / "art" / "cels", P.scene(w) / "art" / "cels"
         a, b = cel_index(P, w), load(cels / "index.json")
         ks += ["撮る枠（viewTop）"] * (a.get("view") != b.get("view"))
-        files = {f.relative_to(src) for f in src.rglob("*") if f.is_file() and f.name != "index.json"}
-        if {**a, "view": 0} != {**b, "view": 0} or not all((cels / f).is_file() and filecmp.cmp(src / f, cels / f) for f in files):
+        now, then = ({f.relative_to(d) for f in d.rglob("*") if f.is_file() and f.name != "index.json"} for d in (src, cels))
+        if {**a, "view": 0} != {**b, "view": 0} or now != then or not all(filecmp.cmp(src / f, cels / f) for f in now):
             ks.append("元の場面の絵（art/cels）")
         if not video_path(P) and new["tail"] != old["tail"]:      # 後ろの動画が長いときは、tail をのばして撮っている
             ks.append("最後の間（tail）")
@@ -582,16 +605,59 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
         fc.append(f"[0:a]volume={float(content.get('volume', 1.0))}[va];[{n0}:a][va]amix=inputs=2:duration=first:normalize=0[a]")
         amap = "[a]"
     out = P.build / f"{P.dir.name}.mp4"
+    tmp = out.with_name(f"_{os.getpid()}_{out.name}")          # 書き終わってから、前の動画と入れかえる
     cmd = [ffmpeg, "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", amap,
            "-t", f"{total:.3f}", "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-c:a", "aac", "-b:a", "192k",
-           "-movflags", "+faststart", str(out)]
-    subprocess.run(cmd, check=True)
+           "-movflags", "+faststart", str(tmp)]
+    try:
+        subprocess.run(cmd, check=True)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    swap_in(tmp, out)
     print(f"  → {out}（画面 {len(cache)} 枚）")
     return out
 
 
-def run(folder: str, only_compose: bool = False, force: bool = False) -> Path:
+def shoot(P: Project, force: bool) -> None:
+    """人ごとに、声 → 口 → 背景を抜いた .mov。全員できるまで、前に撮った物は残しておく"""
     from . import lipsync, render, voice
+    from .render import ffmpeg_exe
+    for w in P.who:                        # 入れかえのとちゅうで止まっていたら、前の場面を戻しておく
+        if (P.build / f"_old_{w}").exists() and not P.scene(w).exists():
+            swap_in(P.build / f"_old_{w}", P.scene(w))
+    P.redo = True
+    prepare(P)
+    write_scenes(P, None)                  # 1 回目: 音の並びの時刻（~）はまだ分からないので外す
+    print("[voice]")
+    voice.run(str(P.scene(P.who[0])), force=force, spare=P.build / P.who[0] / "build" / "voice")   # 台本を前に戻したときは、前の声を使う
+    vpath = video_path(P)
+    if vpath:   # 動画が台詞より長いなら、最後の間をのばして、人が動画の終わりまで動き続けるようにする
+        vdur = probe(ffmpeg_exe(), vpath)[0]
+        dur = load(P.scene(P.who[0]) / "build" / "lines.json")["duration"]
+        if vdur > dur + 1e-3:
+            P.extra = math.ceil((vdur - dur) * 1000) / 1000
+            print(f"[voice] 動画（{vdur:.2f} 秒）に合わせて、最後の間を {P.extra:.2f} 秒のばす")
+            write_scenes(P, None)
+            voice.run(str(P.scene(P.who[0])))   # 声は控えから（作り直さない）。並べ直すだけ
+    copy_voice(P)
+    for w in P.who[1:]:                    # 台詞の時刻（lines.json）と混ぜた音を作る。声は写した控えを使う（作り直さない）
+        print(f"[voice] {w}（{P.who[0]} の声の控えから）")
+        voice.run(str(P.scene(w)))
+    print("[lipsync] 音の時刻を取る")
+    lipsync.run(str(P.scene(P.who[0])))
+    detail = load(P.scene(P.who[0]) / "build" / "timesheet.json")["detail"]
+    write_scenes(P, detail)                # 2 回目: 音の時刻で見る所・うなずきを決める
+    for w in P.who:
+        print(f"[lipsync] {w}")
+        lipsync.run(str(P.scene(w)))
+    for w in P.who:
+        print(f"[render] {w}（背景を抜いた .mov）")
+        render.run(str(P.scene(w)), scale=P.data.get("scale", 0.5), out=str(P.scene(w) / "build" / f"{w}.mov"))
+    take_new(P)
+
+
+def run(folder: str, only_compose: bool = False, force: bool = False) -> Path:
     from .render import ffmpeg_exe
     P = Project(folder)
     check_content(P)
@@ -604,33 +670,13 @@ def run(folder: str, only_compose: bool = False, force: bool = False) -> Path:
         print(f"[narrate] {P.dir.name}: {'・'.join(P.who)}（声は {P.who[0]} の場面で作る）")
         for w in make_scenes(P, None):         # 書きまちがいは、前に撮った物を消して作り直す前に知らせる
             cel_index(P, w)
-        prepare(P)
-        write_scenes(P, None)                  # 1 回目: 音の並びの時刻（~）はまだ分からないので外す
-        print("[voice]")
-        voice.run(str(P.scene(P.who[0])), force=force)
-        vpath = video_path(P)
-        if vpath:   # 動画が台詞より長いなら、最後の間をのばして、人が動画の終わりまで動き続けるようにする
-            vdur = probe(ffmpeg_exe(), vpath)[0]
-            dur = load(P.scene(P.who[0]) / "build" / "lines.json")["duration"]
-            if vdur > dur + 1e-3:
-                P.extra = math.ceil((vdur - dur) * 1000) / 1000
-                print(f"[voice] 動画（{vdur:.2f} 秒）に合わせて、最後の間を {P.extra:.2f} 秒のばす")
-                write_scenes(P, None)
-                voice.run(str(P.scene(P.who[0])))   # 声は控えから（作り直さない）。並べ直すだけ
-        copy_voice(P)
-        for w in P.who[1:]:                    # 台詞の時刻（lines.json）と混ぜた音を作る。声は写した控えを使う（作り直さない）
-            print(f"[voice] {w}（{P.who[0]} の声の控えから）")
-            voice.run(str(P.scene(w)))
-        print("[lipsync] 音の時刻を取る")
-        lipsync.run(str(P.scene(P.who[0])))
-        detail = load(P.scene(P.who[0]) / "build" / "timesheet.json")["detail"]
-        write_scenes(P, detail)                # 2 回目: 音の時刻で見る所・うなずきを決める
-        for w in P.who:
-            print(f"[lipsync] {w}")
-            lipsync.run(str(P.scene(w)))
-        for w in P.who:
-            print(f"[render] {w}（背景を抜いた .mov）")
-            render.run(str(P.scene(w)), scale=P.data.get("scale", 0.5))
+        had = all((P.scene(w) / "build" / f"{w}.mov").is_file() for w in P.who)
+        try:
+            shoot(P, force)
+        except BaseException:
+            if P.redo and had:
+                print("  とちゅうで止まりました。前に撮った人の動画は、そのまま残っています（作りかけは build の _new_<人>。次に動かしたときに、作った声だけを使います）")
+            raise
     print("[compose]")
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:

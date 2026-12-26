@@ -16,7 +16,7 @@ import urllib.parse
 from pathlib import Path
 
 from .scene import check
-from .util import read_json
+from .util import read_json, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -218,16 +218,17 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
-    check(data, view)
+    check(data, view, shown=True)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
-    ffmpeg = ffmpeg_exe()
+    ffmpeg, ff = ffmpeg_exe(), None
     # alpha（scene.json か views の "alpha": true）: 背景を抜いて、透明つきの .mov（ProRes 4444。編集ソフトに置ける）に書く。
     #   解説動画のナレーション役（右下・左下に小さく重ねる人物）のため
     alpha = bool({**data, **((data.get("views") or {}).get(view) or {})}.get("alpha"))
     # 一部だけ（--from・--to）のときは名前を分ける。同じ名前だと、書き出してあった本編を、短い動画で上書きしてしまう
     part = "" if t0 is None and t1 is None else f"_{t0 or 0:g}-{'end' if t1 is None else format(t1, 'g')}"
     outp = Path(out) if out else scene / "build" / f"{scene.name}{'_' + view if view else ''}{part}{'.mov' if alpha else '.mp4'}"
+    tmp = outp.with_name(f"_{os.getpid()}_{outp.name}")      # 書き終わってから、前の動画と入れかえる（とちゅうで止まっても、前の動画は残る）
 
     srv, port = serve(scene=scene)
     url = page_url(port, view)
@@ -249,12 +250,12 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-i", "-",
                    "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
                    "-vf", f"scale={ow}:{oh}", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
-                   "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(outp)]
+                   "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(tmp)]
             if alpha:
                 cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-",
                        "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
                        "-vf", f"scale={ow}:{oh}", "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
-                       "-alpha_bits", "16", "-vendor", "apl0", "-c:a", "pcm_s16le", "-ar", "48000", "-shortest", str(outp)]
+                       "-alpha_bits", "16", "-vendor", "apl0", "-c:a", "pcm_s16le", "-ar", "48000", "-shortest", str(tmp)]
             ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
             frame = page.locator("#frame")
             for f in range(f0, f1):
@@ -268,8 +269,15 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             if ff.wait() != 0:
                 raise SystemExit(f"ffmpeg が失敗しました（終わりのコード {ff.returncode}）")
             browser.close()
+    except BaseException:
+        if ff:
+            ff.kill()
+            ff.wait()
+            tmp.unlink(missing_ok=True)
+        raise
     finally:
         srv.shutdown()
+    swap_in(tmp, outp)
     print(f"  → {outp}")
     return outp
 
@@ -282,7 +290,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
-    check(data, view)
+    check(data, view, shown=True)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     srv, port = serve(scene=scene)

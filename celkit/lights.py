@@ -65,7 +65,8 @@ def to8(x):
 
 
 def load_srgb(path: Path, size) -> np.ndarray:
-    im = Image.open(path).convert("RGB")
+    with Image.open(path) as f:
+        im = f.convert("RGB")
     if im.size != tuple(size):
         im = im.resize(tuple(size), Image.LANCZOS)
     return np.asarray(im, np.float32) / 255.0
@@ -461,7 +462,8 @@ def check_spec(art: Path, name: str, s: dict) -> None:
 
 def run_set(art: Path, name: str, spec: dict) -> None:
     base_path = art / spec["base"]
-    size = spec.get("size") or list(Image.open(base_path).size)
+    with Image.open(base_path) as im:
+        size = spec.get("size") or list(im.size)
     W, H = size
     out = art / "lights" / name
     out.mkdir(parents=True, exist_ok=True)
@@ -494,8 +496,8 @@ def run_set(art: Path, name: str, spec: dict) -> None:
             y, x = np.unravel_index(np.argmax(lum), lum.shape)
             at = [int(x), int(y)]
         ax, ay = at
-        iy, ix = int(ay), int(ax)
-        near = L[max(0, iy - 30):iy + 30, max(0, ix - 30):ix + 30].reshape(-1, 3).sum(axis=0)
+        (y0, y1), (x0, x1) = (np.clip([int(v) - 30, int(v) + 30], 0, n) for v, n in ((ay, H), (ax, W)))   # 画面の外の分は切る（負のままだと、反対側から数えてしまう）
+        near = L[y0:y1, x0:x1].reshape(-1, 3).sum(axis=0)
         if not near.any():                                          # 光る所が画面の外にある灯りは、画面に入った光の全部から色を決める
             near = L.reshape(-1, 3).sum(axis=0)
         col = near / max(near.max(), 1e-9)

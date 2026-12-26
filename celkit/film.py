@@ -549,7 +549,12 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
                                  if x not in NONE and k not in c.cover), None) for c in made.values() for L in c.layers if "book" not in L):
         if f:
             pics.check_cel(f)                # 層ごとに、はじめの 1 枚
-    sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx", [])] + [s.get("file") for s in cfg.get("sound", [])], scene, "film の ")
+    for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
+                          ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
+        for i, s in enumerate(ls or [], 1):
+            if not isinstance(s, dict) or not isinstance(s.get("file"), str) or not isinstance(s.get("at"), (int, float, str)) or s["at"] == "":
+                raise SystemExit(f"film の {where} の {i} つ目は、{eg} のように書いてください（いまは {json.dumps(s, ensure_ascii=False)}）")
+    sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx") or []] + [s.get("file") for s in cfg.get("sound") or []], scene, "film の ")
     work = scene / "build" / "film"
     work.mkdir(parents=True, exist_ok=True)
     print(f"[film] {len(cuts)} カット、{sum(c.n for c in cuts)} コマ（{sum(c.n for c in cuts) / fps:.2f} 秒）、{W}×{H}" + ("（--dry: 確かめるためのコマだけ）" if dry else ""))
@@ -557,12 +562,13 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     total = sum(c.n for c in cuts)
     events = []
     for c, k in zip(cuts, start):
-        for s in c.spec.get("sfx", []):
+        for s in c.spec.get("sfx") or []:
             a = c.at(s["at"])
             events.append({**s, "t": (k + a) / fps, "cut_end": (k + c.n) / fps, "label": f"{c.name}+{a}"})
-    for s in cfg.get("sound", []):
+    out_of = []
+    for s in cfg.get("sound") or []:
         m = re.fullmatch(r"\s*([^+/\s]+)\s*(?:/\s*(.+)|\+\s*(\d+))?\s*", str(s["at"]))
-        name, _, nth = (m.group(1), "", "") if not m or m.group(1) in cfg["cuts"] else m.group(1).partition("#")
+        name, _, nth = ("", "", "") if not m else (m.group(1), "", "") if m.group(1) in cfg["cuts"] else m.group(1).partition("#")
         if not m or name not in cfg["cuts"] or not re.fullmatch(r"([1-9]\d*)?", nth) or m.group(1).endswith("#"):
             raise SystemExit(f"film の sound の at が読めません: {s['at']}（「カット+コマ」か「カット/層:絵+コマ」。同じカットの 2 回目なら「カット#2+コマ」）")
         times, which = full.count(name), (name, int(nth or 1))
@@ -574,6 +580,10 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             c, k = made[name], start[order.index(which)]
             a = c.at(m.group(2)) if m.group(2) else int(m.group(3) or 0)
             events.append({**s, "t": (k + a) / fps, "label": f"{c.name}+{a}"})
+        else:
+            out_of.append(str(s["at"]).strip())
+    if out_of:
+        print(f"  --only で書き出さない所の sound は、鳴らしません: {'、'.join(out_of)}")
     for c in made.values():
         sheet_chart(c.rows(), "", 1920, 160 + 130 * len(c.rows())).save(work / f"sheet_{c.name}.png")
     if dry:

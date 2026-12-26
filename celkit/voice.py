@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import urllib.request
 from pathlib import Path
 
@@ -156,13 +157,17 @@ def file_sig(name: str, path: Path) -> str:
     return hashlib.sha1(json.dumps(["file", name, st.st_size, st.st_mtime_ns], ensure_ascii=False).encode()).hexdigest()[:12]
 
 
-def run(scene_dir: str, force: bool = False) -> None:
+def run(scene_dir: str, force: bool = False, spare: Path | None = None) -> None:
+    """spare: ほかの声の控え（manifest.json のあるフォルダ）。同じ台詞・声・口調の声があれば、作らずに写す"""
     sc = Scene(scene_dir)
     model = sc.data.get("ttsModel", DEFAULT_MODEL)
     vdir = sc.build / "voice"
     vdir.mkdir(exist_ok=True)
     man_path = vdir / "manifest.json"
     manifest = json.loads(man_path.read_text(encoding="utf-8")) if man_path.exists() else {}
+
+    more = spare / "manifest.json" if spare and not force else None
+    more = json.loads(more.read_text(encoding="utf-8")) if more and more.is_file() else {}
 
     out_lines = []
     t = 0.0      # 直前の台詞の終わり（"at" のない台詞は、ここから gap あけて置く）
@@ -183,6 +188,10 @@ def run(scene_dir: str, force: bool = False) -> None:
             sig_src = [model, actor["voice"], style, line["text"]]
         sig = file_sig(line["file"], src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
         wav = vdir / f"{i:02d}_{who}.wav"
+        if manifest.get(wav.name) != sig and more.get(wav.name) == sig and (spare / wav.name).is_file():
+            shutil.copy2(spare / wav.name, wav)
+            manifest[wav.name] = sig
+            man_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         if force or manifest.get(wav.name) != sig or not wav.exists():
             print(f"  {'音を読む' if src else '声を作る'} {wav.name}: {line['text']}" + (f"（{line['file']}）" if src else ""))
             if src:

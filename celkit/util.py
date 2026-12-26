@@ -45,6 +45,25 @@ def is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def swap_in(new: Path, dst: Path) -> None:
+    """できあがった物を、前の物と入れかえる（とちゅうで止まっても、前の物は残る）。書いたばかりの物は、ウイルス対策などが少しの間つかんでいることがあるので、待ってやり直す"""
+    import os
+    import shutil
+    import time
+    for _ in range(12):
+        try:
+            return os.replace(new, dst)
+        except PermissionError:
+            time.sleep(0.25)
+    if Path(new).is_file():                            # 開かれたままでも、中身の書きかえは許されていることがある
+        try:
+            shutil.copyfile(new, dst)
+            return Path(new).unlink()
+        except PermissionError:
+            pass
+    raise SystemExit(f"{dst} が、ほかのアプリ（動画の再生など）で開かれているので、入れかえられません。閉じて、もう一度動かしてください（新しい物は {new} にあります）")
+
+
 def read_json(path) -> dict:
     """人が書く設定のファイルを読む。説明書の例のように、// の説明が付いていてもよい。
     読めないときは、どのファイルの何行目かを出して止まる。"""

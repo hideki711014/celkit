@@ -56,12 +56,13 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .util import read_json
+from .util import is_num, read_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
          "the same image size and framing, and the character at exactly the same position and size.")
 KEEP = "Everything that is not mentioned stays EXACTLY the same and in the same place."
+EASES = ("both", "start", "end", "even")   # 中割りの詰め方
 SIZE = 1536  # 描かせる絵の長い辺（px）
 
 
@@ -95,7 +96,7 @@ def _tag(f: float) -> str:
 
 def _between_specs(D: dict) -> list[dict]:
     out = []
-    for b in D.get("between", []):
+    for b in D.get("between") or []:
         if isinstance(b, dict):
             B = dict(b)
         else:
@@ -112,10 +113,62 @@ def _between_specs(D: dict) -> list[dict]:
     return out
 
 
+def check_draw(P: dict) -> None:
+    """poses[].draw の書きまちがいを、描いたり消したりする前に知らせる"""
+    D, text = P.get("draw") or {}, lambda v: isinstance(v, str) and v != ""
+    texts = lambda v, n=None: isinstance(v, list) and all(map(text, v)) and n in (None, len(v))
+    count = lambda v: not isinstance(v, bool) and str(v).isdigit()
+
+    def need(ok, what, eg, v):
+        if not ok:
+            raise SystemExit(f"art.json の poses の {P.get('name')}: {what}は、{eg} のように書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+    need(isinstance(D, dict), "draw ", '{"keys": {...}, "between": [...]}', D)
+    for k, eg in (("keys", '{"look": {"from": "sit", "say": "head turned to the left"}}'), ("say", '{"sit": "sitting upright"}'),
+                  ("moves", '{"stand": {"guide": "src/stand_guide.png", "grid": [6, 2], "say": ["1 枚目の文", ...]}}'), ("cycles", '{"walk": {"count": 8, "guide": "walk"}}')):
+        need(D.get(k) is None or isinstance(D[k], dict), f"draw.{k} ", eg, D.get(k))
+        for n, v in (D.get(k) or {}).items() if k != "say" else ():
+            need(isinstance(v, dict), f"draw.{k} の {n} ", eg, {n: v})
+    eg = '["sit", "look", 5] か {"from": "sit", "to": "look", "n": 5}'
+    need(D.get("between") is None or isinstance(D["between"], list) and all(isinstance(b, (list, dict)) for b in D["between"]), "draw.between ", f'[["sit", "look", 5], ...]（中割りの組を並べる。1 組だけでも、外の [ ] が要ります）', D.get("between"))
+    links = []                                         # (どこに, 絵の名前)
+    for i, b in enumerate(D.get("between") or [], 1):
+        w = f"draw.between の {i} つ目"
+        B = b if isinstance(b, dict) else dict(zip(("from", "to", "n", "moves"), b)) if len(b) <= 4 else {}
+        need(text(B.get("from")) and text(B.get("to")) and (count(B.get("n", 1)) or "at" in B), w, f"{eg}（5 は枚数）", b)
+        need("at" not in B or isinstance(B["at"], list) and B["at"] and all(is_num(x) and 0 < x < 1 for x in B["at"]), f"{w}の at（中割りの位置）", "[0.25, 0.5, 0.75]", B.get("at"))
+        need(isinstance(B.get("moves", ""), str), f"{w}の moves（動く所の説明）", '"the mouth opens halfway"', B.get("moves"))
+        need(B.get("ease", "both") in EASES, f"{w}の ease ", "・".join(EASES), B.get("ease"))
+        links += [(w, B["from"]), (w, B["to"])]
+    need(D.get("ease", "both") in EASES, "draw.ease ", "・".join(EASES), D.get("ease"))
+    for n, M in (D.get("moves") or {}).items():
+        w = f"draw.moves の {n} の "
+        need(texts(M.get("say")) and M["say"], f"{w}say（1 枚ずつの文）", '["head turned right", "facing front"]', M.get("say"))
+        need(M.get("names") is None or texts(M["names"]), f"{w}names ", '["look_r", "look_f"]', M.get("names"))
+        need("grid" not in M or isinstance(M["grid"], list) and len(M["grid"]) == 2 and all(type(v) is int and v > 0 for v in M["grid"]), f"{w}grid（紙の、横と縦のます目の数）", "[6, 2]", M.get("grid"))
+        need(M.get("ends") is None or texts(M["ends"], 2), f"{w}ends（両はしの原画）", '["keyA", "keyB"]', M.get("ends"))
+        links += [(f"{w}ends ", e) for e in M.get("ends") or []] + [(f"{w}ref ", M.get("ref"))]
+    for n, C in (D.get("cycles") or {}).items():
+        w = f"draw.cycles の {n} の "
+        for k in ("count", "perSheet"):
+            need(k not in C or type(C[k]) is int and C[k] > 0, f"{w}{k} ", "8", C.get(k))
+        need(not C.get("sheets") or isinstance(C["sheets"], list) and all(map(texts, C["sheets"])), f"{w}sheets（紙ごとの、1 枚ずつの文）", '[["1 枚目の文", "2 枚目の文"], ["3 枚目の文", ...]]', C.get("sheets"))
+        links.append((f"{w}from ", C.get("from")))
+    links += [(f"draw.keys の {n} の from ", K.get("from")) for n, K in (D.get("keys") or {}).items()]
+    have = [*P["cels"], *_drawn_names(D)]
+    for w, n in links:
+        if n and n not in have:
+            raise SystemExit(f"art.json の poses の {P.get('name')}: {w}に書いた「{n}」という絵がありません（あるのは {'・'.join(x for x in have if '~' not in x)}）。cels に入れるか、draw.keys で描かせる原画にしてください")
+
+
+def _drawn_names(D: dict) -> list[str]:
+    return [*(D.get("keys") or {}), *(n for S in (_between_specs(D), _cycle_specs(D), _move_specs(D)) for s in S for n in s["names"])]
+
+
 def drawn_poses(P: dict) -> tuple[list[str], dict, set]:
     """draw に書いた原画と中割りの名前（描く順ではない。見せない下書きも含む）、中割りの組 {"前>次": [見せる名前, ...]}、見せない絵。"""
+    check_draw(P)
     D = P.get("draw") or {}
-    keys = list(D.get("keys", {}))
+    keys = list(D.get("keys") or {})
     pairs, hidden = {}, set()
     for B in _between_specs(D):
         keys += B["names"]
@@ -246,7 +299,7 @@ def pose_cels(art: Path, P: dict) -> tuple[dict, set, dict, list]:
             cels[pose] = str(f.relative_to(art)).replace("\\", "/")
         else:
             missing.append(pose)
-        spec = D.get("keys", {}).get(pose)
+        spec = (D.get("keys") or {}).get(pose)
         if pose in same_head:
             continue
         if spec is None or spec.get("face") is False:  # 中割りと、顔の向きが変わる原画には、口や目の部品を重ねない
@@ -550,7 +603,7 @@ def _frac_words(f: float) -> str:
 
 def _say(P: dict, pose: str) -> str:
     D = P["draw"]
-    if pose in D.get("keys", {}):
+    if pose in (D.get("keys") or {}):
         return D["keys"][pose].get("say", "")
     if "~" in pose:
         a, rest = pose.split("~", 1)
@@ -561,7 +614,7 @@ def _say(P: dict, pose: str) -> str:
                 eyes = " (both eyes closed in a blink)" if B["blink"] and mid else ""
                 look = f": {B['mid']}" if mid and B["mid"] else ""
                 return f"an in-between drawing {_frac_words(f)} from ({_say(P, B['a'])}) to ({_say(P, B['b'])}){eyes}{look}"
-    return D.get("say", {}).get(pose, "")
+    return (D.get("say") or {}).get(pose, "")
 
 
 def key_prompt(P: dict, pose: str) -> str:
@@ -1568,7 +1621,7 @@ def _ready_jobs(art: Path, P: dict, have: set, only: set | None) -> list[Job]:
     """いま描ける絵（見本が全部そろっている絵）。"""
     D = P["draw"]
     jobs = []
-    for pose, K in D.get("keys", {}).items():
+    for pose, K in (D.get("keys") or {}).items():
         if pose in have or (only and pose not in only):
             continue
         src = K.get("from", P["base"])
@@ -1652,6 +1705,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
     if not people:
         print("  art.json の poses に draw がありません")
         return
+    for P in people:
+        check_draw(P)
     gone = set()  # --dry のときは消さずに、ないものとして扱う
     for name in redo or []:  # 描き直す（"neko_look" のように 人_ポーズ）
         for P in people:

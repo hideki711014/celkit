@@ -485,6 +485,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         guess = None if not was or was.get("size") else _old_size(was, P, W, H)       # 前の版の控えには size がない
         if guess:
             was["size"], add = guess, True
+            if guess != [W, H]:
+                print(f"  {r['id']}: 前の版の控えに画面の大きさがないので、範囲の比から {guess[0]}×{guess[1]} で描いた絵とみました。ちがうときは、{kept_p} の \"{key(r)}\" の size を直して、もう一度")
         w0, h0 = was.get("size") or (W, H)            # 範囲（rect）は、決めたときの画面の px。size だけを替えたら、いまの px に直す
         again = r["id"] in (redo or []) or (bool(was.get("wait")) and not (img and fresh))            # wait: 描き直しの途中で、下絵を待っている
         if again:

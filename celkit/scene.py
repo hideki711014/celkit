@@ -15,15 +15,20 @@ def unset(v) -> bool:
     return v is None or v is False
 
 
-def check(D: dict, view: str = "") -> None:
-    """scene.json の、画面の大きさ・長さ・カメラ・奥行き・anim の書きまちがいを、動かす前に知らせる。
-    カメラと層と anim は、player/stage.js も同じ決まりで見る（play と live は、ここを通らない）。"""
+def check(D: dict, view: str = "", shown: bool = False) -> None:
+    """scene.json の、画面の大きさ・長さ・層・カメラ・奥行き・anim の書きまちがいを、動かす前に知らせる。shown: 絵を出すとき（層が要る）。
+    層とカメラと anim は、player/stage.js も同じ決まりで見る（play と live は、ここを通らない）。"""
     say = lambda v: json.dumps(v, ensure_ascii=False)
     pos = lambda v: is_num(v) and v > 0
+    text = lambda v: isinstance(v, str) and v != ""
 
     def need(ok, m, v):
         if not ok:
             raise SystemExit(f"{m}で書いてください（いまは {say(v)}）")
+    need(isinstance(D, dict), "scene.json は、全体を { } の形", D)
+    for k in ("views", "times", "cast"):
+        need(unset(D.get(k)) or isinstance(D[k], dict), f"{k} は、名前を付けた {{ }} の形", D.get(k))
+    need(unset(D.get("lines")) or isinstance(D["lines"], list) and all(isinstance(L, dict) for L in D["lines"]), 'lines は、[{"who": "人の名前", "text": "台詞"}, ...] の並び', D.get("lines"))
     size, fps, tail = D.get("size", [1920, 1080]), D.get("fps", 24), D.get("tail", 2.0)
     need(isinstance(size, list) and len(size) == 2 and all(type(v) is int and v > 0 for v in size), "size（画面の大きさ）は、[1920, 1080] のような 0 より大きい整数 2 つ", size)
     need(pos(fps) and fps == int(fps), "fps（1 秒のコマ数）は、24 のような 1 以上の整数", fps)
@@ -37,11 +42,17 @@ def check(D: dict, view: str = "") -> None:
             for p in ("x", "y", "zoom", "orbit", "tilt", "roll"):
                 v = c.get(p)
                 need(v is None or (pos(v) if p == "zoom" else is_num(v)), f"camera の {n} つ目: {p} は、" + ("0 より大きい数（1 で画面ちょうど）" if p == "zoom" else "数"), v)
-        for L in V.get("layers") or []:
-            need(pos(L.get("depth")), f"層 {L.get('id')} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))
-        an = V.get("anim")
-        need(unset(an) or isinstance(an, list) and all(isinstance(A, dict) and A.get("prop") and (A.get("layer") or A.get("layers")) for A in an),
-             'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び（layer と prop は、どれにも要ります）', an)
+        ls, an = V.get("layers"), V.get("anim")
+        blank = unset(ls) and not (shown and V is D and unset(((D.get("views") or {}).get(view) or {}).get("layers")))      # 書いていなくてもよい
+        need(blank or isinstance(ls, list), 'layers は、[{"id": "層の名前", "cel": "絵の名前", "depth": 8}, ...] の並び', ls)
+        for n, L in enumerate([] if unset(ls) else ls, 1):
+            need(isinstance(L, dict) and text(L.get("id")), f'layers の {n} つ目は、{{"id": "層の名前", "cel": "絵の名前", "depth": 8}} のような形', L)
+            need(pos(L.get("depth")), f"層 {L['id']} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))
+        need(unset(an) or isinstance(an, list), 'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び', an)
+        for n, A in enumerate([] if unset(an) else an, 1):
+            many = isinstance(A, dict) and A.get("layers")
+            need(isinstance(A, dict) and text(A.get("prop")) and (isinstance(many, list) and all(map(text, many)) if many else text(A.get("layer"))),
+                 f'anim の {n} つ目は、{{"layer": "層の名前", "prop": "x", ...}} のような形（いくつかの層なら "layers": ["層 1", "層 2"]。layer か layers と、prop が要ります）', A)
 
 
 class Scene:
@@ -58,11 +69,11 @@ class Scene:
 
     @property
     def lines(self) -> list[dict]:
-        return self.data.get("lines", [])
+        return self.data.get("lines") or []
 
     @property
     def cast(self) -> dict:
-        return self.data.get("cast", {})
+        return self.data.get("cast") or {}
 
     def read_build(self, name: str):
         p = self.build / name
@@ -74,7 +85,8 @@ class Scene:
         return p
 
 
-TIME = re.compile(r"^(?:L(\d+)(?:\.(start|end))?|(end)|([A-Za-z_]\w*))?\s*(?:([+-])\s*([\d.]+))?$")
+NUM = r"(?:\d+(?:\.\d*)?|\.\d+)"
+TIME = re.compile(rf"(?:L(\d+)(?:\.(start|end))?|(end)|([A-Za-z_]\w*))?\s*(?:([+-])\s*({NUM}))?", re.ASCII)
 
 
 def make_time(lines: list[dict], duration: float, names: dict | None = None):
@@ -83,27 +95,32 @@ def make_time(lines: list[dict], duration: float, names: dict | None = None):
     names = names or {}
     by_i = {L.get("i", n): L for n, L in enumerate(lines)}
 
-    def T(e) -> float:
-        if isinstance(e, (int, float)):
+    def read(e, seen: tuple) -> float:
+        s = e.strip() if isinstance(e, str) else None
+        if is_num(e) or s is not None and re.fullmatch(NUM, s):
             return float(e)
-        m = TIME.match(str(e).strip())
+        m = TIME.fullmatch(s) if s is not None else None
         if not m:
-            return float(e)
+            raise SystemExit(f'時刻が読めません: {json.dumps(e, ensure_ascii=False)}（書き方は、3.5・"L0.start"・"L0.end+0.3"・"end-2" か、times の名前です）')
         t = 0.0
         if m[1] is not None:
-            L = by_i[int(m[1])]
+            L = by_i.get(int(m[1]))
+            if L is None:
+                raise SystemExit(f"時刻 {s} の台詞がありません（台詞は {len(lines)} 本で、L0 から数えます）")
             t = L["end"] if m[2] == "end" else L["start"]
         elif m[3]:
             t = duration
         elif m[4]:
             if m[4] not in names:
                 raise SystemExit(f"時刻の名前がありません: {m[4]}")
-            t = T(names[m[4]])
+            if m[4] in seen:
+                raise SystemExit(f"times の {m[4]} が、自分の時刻をもとにしています")
+            t = read(names[m[4]], (*seen, m[4]))
         if m[5]:
             t += (-1 if m[5] == "-" else 1) * float(m[6])
         return t
 
-    return T
+    return lambda e: read(e, ())
 
 
 def spoken_text(line: dict) -> str:
