@@ -22,6 +22,7 @@ art/art.json の "bgs"（書かなくても、範囲と大きさは出る）:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -62,18 +63,24 @@ def _sample(keys: list, t: float, dflt: float) -> float:
     return keys[-1][1]
 
 
-def _bumps(B: dict | None, T, ts: list[float]) -> list[float]:
+def _bumps(B: dict | None, T, ts: list[float], who: str = "") -> list[float]:
     """anim の bumps（ガタン・ゴトンの短い揺れ）の、コマごとのずれ（player/stage.js の rng・animValue と同じ式）"""
     if not B:
         return [0.0] * len(ts)
+    try:
+        every, amp = float(B.get("every", math.inf)), float(B["amp"])       # every がなければ 1 回だけ
+    except (KeyError, TypeError, ValueError):
+        every = amp = math.nan
+    if not every > 0 or not math.isfinite(amp):
+        raise SystemExit(f"anim の bumps（{who}）: every（何秒おきか）は 0 より大きい数、amp（揺れの大きさ）は数で書いてください")
     s, at = int(B.get("seed") or 11), []
     t, end = T(B.get("from", 0)) + (B.get("offset") or 0.3), T(B.get("to", "end"))
     while t < end:
         at += [t, t + B["pair"]] if B.get("pair") else [t]
         s = (s * 1664525 + 1013904223) % 2 ** 32
-        t += B["every"] * (0.9 + s / 2 ** 32 * 0.2)
+        t += every * (0.9 + s / 2 ** 32 * 0.2)
     decay = B.get("decay") or 0.1
-    return [sum(B["amp"] * min(1.0, (t - b) / 0.025) * math.exp(-(t - b) / decay) for b in at if 0 <= t - b < decay * 5) for t in ts]
+    return [sum(amp * min(1.0, (t - b) / 0.025) * math.exp(-(t - b) / decay) for b in at if 0 <= t - b < decay * 5) for t in ts]
 
 
 def _length(sc: Scene) -> tuple[float, list]:
@@ -118,32 +125,39 @@ def scene_windows(sc: Scene) -> tuple[list[dict], list[str]]:
         ks = {p: sorted(([T(k[0]), float(k[1]), k[2] if len(k) > 2 else None] for k in A.get(p, {}).get("keys") or []), key=lambda k: k[0])
               for p in ("x", "y")}
         amp = {p: sum(abs(float(w.get("amp", 0))) for w in _list(A.get(p, {}).get("wave"))) for p in ("x", "y")}
-        bump = {p: _bumps(A.get(p, {}).get("bumps"), T, ts) for p in ("x", "y")}
-        win, through = [], None
+        bump = {p: _bumps(A.get(p, {}).get("bumps"), T, ts, f"{L['id']} の {p}") for p in ("x", "y")}
+        win, gone = [], []                                       # gone: 層がカメラの後ろにあるコマ（寄って通りぬける・引いて前に出てくる）
         for i, t in enumerate(ts):
             z = _sample(cam["zoom"], t, 1.0)
             k = (d - F + F / z) / d                              # 映る枠の大きさ（層の px で、画面の何倍か）
             if k <= 0.02:
-                through = f"{t:.2f} 秒でカメラがこの層を通りぬけます（depth {d:g}、zoom {z:g}）"
-                break
+                gone.append(i)
+                continue
             r = math.radians(_sample(cam["roll"], t, 0.0))
             hw, hh = W / 2 * k, H / 2 * k
             hw, hh = hw * abs(math.cos(r)) + hh * abs(math.sin(r)), hh * abs(math.cos(r)) + hw * abs(math.sin(r))
             cx = _sample(cam["x"], t, 0.0) * F / d - _sample(ks["x"], t, 0.0) - bump["x"][i]
             cy = _sample(cam["y"], t, 0.0) * F / d - _sample(ks["y"], t, 0.0) - bump["y"][i]
             win.append((cx - hw - amp["x"], cy - hh - amp["y"], cx + hw + amp["x"], cy + hh + amp["y"], 1 / k))
-        if win:
-            out.append({"id": L["id"], "win": win, "layer": L, "size": (W, H), "fps": sc.fps, "through": through})
+        through = None
+        if gone:
+            on = set(gone)
+            runs = [(i, next(j for j in range(i, n) if j + 1 not in on)) for i in gone if i - 1 not in on]
+            through = (f"{'・'.join(f'{ts[a]:.2f}〜{(b + 1) / sc.fps:.2f} 秒' for a, b in runs)}は、この層がカメラの後ろになり、映りません（depth {d:g}）" if win else
+                       f"場面のあいだずっと、この層はカメラの後ろにあって映りません（depth {d:g}）")
+        out.append({"id": L["id"], "win": win, "layer": L, "size": (W, H), "fps": sc.fps, "through": through})
     return out, notes
 
 
 def _names(files: list[str]) -> dict:
-    """背景の絵 → 呼び名。ふだんはファイル名。別のフォルダに同じ名前の絵があれば、フォルダの名前まで入れて分ける"""
+    """背景の絵 → 呼び名（図と渡す文の名前になる）。ふだんはファイル名。別のフォルダに同じ名前の絵があれば、フォルダの名前まで入れて分ける。
+    それでも重なれば（a.1/x.png と a_1/x.png など）、場所から決まる印を付ける。大文字と小文字だけの違いは、同じ名前とみる（Windows・Mac のファイル名）"""
     word = lambda s: re.sub(r"[^\w-]+", "_", s).strip("_")
     out = {f: Path(f).stem for f in files}
-    for longer in (lambda f: word(Path(f).with_suffix("").as_posix()), word):
-        n = list(out.values())
-        out.update({f: longer(f) for f in files if n.count(out[f]) > 1})
+    base = lambda f: word(Path(f).with_suffix("").as_posix())
+    for longer in (base, word, lambda f: f"{base(f)}_{hashlib.md5(f.encode()).hexdigest()[:6]}"):
+        n = [v.casefold() for v in out.values()]
+        out.update({f: longer(f) for f in files if n.count(out[f].casefold()) > 1})
     return out
 
 
@@ -172,8 +186,8 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             rec["win"].append((cx - W / 2 / z, cy - H / 2 / z, cx + W / 2 / z, cy + H / 2 / z, z))
     names = _names(list(by))
     if any(names[f] != Path(f).stem for f in by):
-        notes.append("別のフォルダに同じ名前の背景があるので、フォルダの名前を付けて呼びます: " + "・".join(names[f] for f in by if names[f] != Path(f).stem)
-                     + "（bgs.layers と --only・--redo にも、この名前で書く）")
+        notes.append("同じ名前の背景があるので、分けて呼びます: " + "・".join(f"{names[f]}（{f}）" for f in by if names[f] != Path(f).stem)
+                     + "。bgs.layers と --only・--redo にも、この名前で書いてください")
     return [{"id": names[f], **r} for f, r in by.items()], notes
 
 
@@ -401,6 +415,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         data = sc.data
         recs, notes = scene_windows(sc)
     LS = B.get("layers") or {}
+    if not isinstance(LS, dict) or not all(isinstance(S, dict) for S in LS.values()):
+        raise SystemExit('art.json の bgs の layers は、[ ] の並びでなく、層の名前を付けて書きます: "layers": {"town": {"say": "..."}}')
     for i, S in LS.items():
         if S.get("ground") and S["ground"] not in GROUND:
             raise SystemExit(f'bgs.layers.{i} の ground は green か magenta です')
@@ -412,12 +428,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
     recs = [r for r in recs if not only or r["id"] in only]
     kept_p = art / "src" / "bg" / "bgguide.json"
     kept = json.loads(kept_p.read_text(encoding="utf-8")) if kept_p.exists() else {}
-    for r in recs:                                   # film: 同じ名前の絵が増えて呼び名が変わっても、描いたときの範囲は絵の場所で引く
-        if film:
-            k = next((k for k in kept.values() if k.get("file") == r["file"]), kept.get(r["id"]))
-            kept.pop(r["id"], None)
-            if k and k.get("file", r["file"]) == r["file"]:
-                kept[r["id"]] = k
+    kept = {v.get("file") or k: v for k, v in kept.items()}      # film の控えは、絵の場所で引く（同じ名前の絵が増えると、呼び名は変わる）。前の版は呼び名で控えていた（重なれば、後の方が新しい）
+    key = lambda r: r.get("file") or r["id"]
     margin = float(B.get("margin", 0.03))
     total, todo, wait, small = 0.0, [], [], False
     print(f"[bgguide] {scene.name}: カメラに映る所から、背景を描く範囲を決める（まわりの余り {margin:.0%}）")
@@ -427,8 +439,15 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         print("  描く範囲を数えられる背景がありません（" + ("film のカットに bg がないか、1 コマずつ替わる背景です" if film else "scene.json に、絵の層がありません") + "）")
     for r in recs:
         S = LS.get(r["id"]) or {}
+        kit = art / "src" / "draw" / "nb3" / f"bg_{r['id']}"
+        gone = ("" if not r.get("through") else f"    ⚠ {r['through']}。" + ("通りぬける前後は、近づくほど細かい絵が要り、描く大きさが決まらないので、" if r["win"] else "")
+                + "渡す文は作りません。\n      depth を大きくする（カメラから離す）か、zoom を小さくして、もう一度"
+                + (f"\n      前に出した渡す文（{kit}）は、前のカメラのものです。使わないでください" if (kit / "prompt.txt").exists() else ""))
+        if not r["win"]:
+            print(f"\n  {r['id']}\n{gone}")
+            continue
         P = plan(r, float(S.get("margin", margin)), centered=film, aspect=S.get("aspect"))
-        was = kept.get(r["id"]) or {}
+        was = kept.get(key(r)) or {}
         old_sigs = [was["old"]] if isinstance(was.get("old"), str) else was.get("old") or []        # old: 描き直す前の絵の印
         img, fresh = _painted(art, r, old_sigs)
         again = r["id"] in (redo or []) or (bool(was.get("wait")) and not (img and fresh))            # wait: 描き直しの途中で、下絵を待っている
@@ -450,8 +469,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
                 continue
         print(f"\n  {r['id']}" + (f"（カット {'・'.join(r['cuts'])}）" if r.get("cuts") else ""))
         if r.get("through") and not ours:             # 通りぬける直前は、映る枠がどこまでも小さくなる。頼む大きさが決まらない
-            print(f"    ⚠ {r['through']}。近づくほど細かい絵が要り、描く大きさが決まらないので、渡す文は作りません。"
-                  "\n      depth を大きくする（カメラから離す）か、zoom を小さくして、もう一度")
+            print(gone)
             continue
         if not ours:
             print(f"    映る所: 画面の 横 {P['wide']:g} 倍 × 縦 {P['tall']:g} 倍 → 縦横比 {P['aspect']} で 1 枚。いちばん寄る所は {P['near']:g} 倍")
@@ -500,7 +518,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             continue
         rec = {**{k: P[k] for k in ("rect", "aspect", "need", "near")}, **({"file": r["file"]} if film else {}), **({"old": old_sigs} if again and old_sigs else {})}
         if no_rough:
-            kept[r["id"]] = {**rec, "wait": True}
+            kept[key(r)] = {**rec, "wait": True}
             wait.append(r["id"])
             print(f"    下絵がまだありません。この図を下に敷いて、縦横比 {P['aspect']} で物の置き場所を描き、{art / S['rough']} に置いて、もう一度")
             continue
@@ -514,7 +532,6 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             if abs(off) > 0.02:
                 print(f"    ⚠ 下絵 {rough.name} の縦横比が {P['aspect']} と {abs(off):.0%} 違います。図に合わせて描き直してください")
         text = prompt(r, P, B, S, [k for k, _ in imgs])
-        kit = art / "src" / "draw" / "nb3" / f"bg_{r['id']}"
         kit.mkdir(parents=True, exist_ok=True)
         for old_f in kit.glob("image*.png"):
             old_f.unlink()
@@ -525,7 +542,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（縦横比 {P['aspect']}、{_size(P)}）")
         if not (B.get("say") or S.get("say")):
             print(f'    ⚠ 何の絵かがまだ書かれていません。art.json の "bgs" に "say" と "layers": {{"{r["id"]}": {{"say": "..."}}}} を英語で書いて、もう一度')
-        kept[r["id"]] = rec
+        kept[key(r)] = rec
         todo.append((r, P, S, text, imgs, dst))
     if todo or wait:
         kept_p.parent.mkdir(parents=True, exist_ok=True)

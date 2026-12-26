@@ -97,7 +97,7 @@ def main(argv=None):
         if not (target / "narration.json").is_file():
             raise SystemExit(f"{target} に narration.json がありません")
     elif (a.cmd not in ("play", "live", "vowels", "previz", "film") and not (target / "scene.json").is_file()
-          and not (a.cmd in ("split", "art", "draw", "bgguide") and (target / "art" / "art.json").is_file())):   # split はプリビズだけの場面（背景の層）、art・draw は絵だけ先に用意するとき（film で撮るなら scene.json はいらない）にも使う
+          and not (a.cmd in ("split", "art", "draw", "bgguide", "lights", "cutout", "faces", "facecrops", "puppet") and (target / "art" / "art.json").is_file())):   # art/art.json だけを読む命令は、scene.json を書く前（絵だけ先に用意するとき、film で撮るとき）にも使う
         raise SystemExit(f"{target} は場面のフォルダではありません（scene.json がありません）")
 
     if a.cmd == "play":

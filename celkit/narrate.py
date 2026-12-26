@@ -389,6 +389,25 @@ def load_slides(P: Project, path: str):
     return mod
 
 
+def stale_lines(P: Project, LS: list[dict]):
+    """声を作ったときから変わった台詞 → (番号, 変わったキー)。subtitle と MARKS は、ここでは見ない"""
+    from .voice import file_sig
+    first = P.scene(P.who[0])
+    made = load(first / "scene.json")["lines"]
+    man = first / "build" / "voice" / "manifest.json"
+    man = load(man) if man.is_file() else {}
+    for i, (V, M, N) in enumerate(zip(LS, made, P.lines)):
+        old = {**M, "text": V.get("text"), "who": V.get("who")}
+        new = {k: v for k, v in N.items() if k not in MARKS}
+        if new.get("file"):
+            new["file"] = sound_file(P, i, new["file"])
+        ks = [k for k in {**new, **old} if k != "subtitle" and new.get(k) != old.get(k)]
+        if new.get("file") and "file" not in ks and man.get(Path(V["wav"]).name) != file_sig(new["file"], first / new["file"]):
+            ks.append("file の中身")
+        if ks:
+            yield i, ks
+
+
 def compose(P: Project, page, ffmpeg: str) -> Path:
     first = P.scene(P.who[0])
     B = first / "build"
@@ -397,10 +416,9 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
     if len(LS) != len(P.lines):
         raise SystemExit(f"台詞の数が変わっています（声は {len(LS)} 本、narration.json は {len(P.lines)} 本）。--compose を外して、声と口からやり直してください"
                          "（文と声の同じ台詞は、声を作り直しません）")
-    for i, (V, N) in enumerate(zip(LS, P.lines)):    # 重ねるだけのやり直しでは、声と口は前のまま
-        if (V.get("text"), V.get("who")) != (N["text"], N["who"]):
-            print(f"  ⚠ 台詞 {i} は、声を作ったあとで文か話す人が変わっています（声と口は前の「{V.get('text')}」のまま）。--compose を外してやり直すか、"
-                  "字幕だけを変えるなら text は元のままにして subtitle に書いてください")
+    for i, ks in stale_lines(P, LS):                 # 重ねるだけのやり直しでは、声と口と時刻は前のまま
+        print(f"  ⚠ 台詞 {i} は、声を作ったあとで {'・'.join(ks)} が変わっています（声・口・時刻は前の「{LS[i].get('text')}」のまま）。--compose を外してやり直してください"
+              + ("。字幕だけを変えるなら、text は元のままにして subtitle に書きます" if "text" in ks else ""))
     detail = load(B / "timesheet.json")["detail"]
     L = layout(P)
     content = P.data.get("content") or {}

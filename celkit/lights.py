@@ -523,6 +523,10 @@ def run(scene_dir: str, only: list[str] | None = None) -> None:
     A = read_json(art / "art.json")
     spec = A.get("lights") or {}
     people = [P for P in A.get("poses", []) if P.get("rims")]
+    for where, D, eg in [("lights", spec, '"lights": {"bg": {"base": "src/light/base.png", "off": {"lampL": "src/light/off_lampL.png"}}}'),
+                         *((f"poses の {P.get('name')} の rims", P["rims"], '"rims": {"red": {"dir": [-1, -0.5], "color": [1, 0.12, 0.06]}}') for P in people)]:
+        if not isinstance(D, dict) or not all(isinstance(s, dict) for s in D.values()):
+            raise SystemExit(f"art.json の {where} は、[ ] の並びでなく、名前を付けて書きます: {eg}")
     if not spec and not people:
         raise SystemExit("art.json に \"lights\" も poses[].rims もありません")
     for name, s in spec.items():

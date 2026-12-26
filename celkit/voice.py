@@ -150,6 +150,12 @@ def load_file(path: Path) -> tuple[np.ndarray, int]:
     return y, sr
 
 
+def file_sig(name: str, path: Path) -> str:
+    """用意した音の印。名前・大きさ・時刻が変わったら、読み直す（秒に丸めると、同じ秒に入れかえた同じ大きさの音に気づかない）"""
+    st = path.stat()
+    return hashlib.sha1(json.dumps(["file", name, st.st_size, st.st_mtime_ns], ensure_ascii=False).encode()).hexdigest()[:12]
+
+
 def run(scene_dir: str, force: bool = False) -> None:
     sc = Scene(scene_dir)
     model = sc.data.get("ttsModel", DEFAULT_MODEL)
@@ -169,15 +175,13 @@ def run(scene_dir: str, force: bool = False) -> None:
         if src:
             if not src.exists():
                 raise SystemExit(f"台詞 {i} の音がありません: {src.resolve()}（file は、場面のフォルダからの場所で書きます）")
-            st = src.stat()
-            sig_src = ["file", line["file"], st.st_size, st.st_mtime_ns]   # 秒に丸めると、同じ秒に入れかえた同じ大きさの音に気づかない
         elif vv:
             style = {k: line.get(k, actor.get(k)) for k in VV_KEYS}
             sig_src = ["voicevox", actor["speaker"], style, line["text"]]
         else:
             style = mood.voice_style(sc, line, actor)   # 台詞の style。なければ人の style ＋ 台詞の気持ち（mood）の口調
             sig_src = [model, actor["voice"], style, line["text"]]
-        sig = hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
+        sig = file_sig(line["file"], src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
         wav = vdir / f"{i:02d}_{who}.wav"
         if force or manifest.get(wav.name) != sig or not wav.exists():
             print(f"  {'音を読む' if src else '声を作る'} {wav.name}: {line['text']}" + (f"（{line['file']}）" if src else ""))

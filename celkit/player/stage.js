@@ -1379,9 +1379,12 @@ async function main() {
     if (A.bumps) {
       const B = A.bumps, t0 = T(B.from ?? 0), t1 = T(B.to ?? "end"), list = [];
       const r = rng(B.seed || 11);
+      if ((B.every !== undefined && !(+B.every > 0)) || !isFinite(B.amp))   // every が 0 か負だと、並べる所が終わらない
+        throw new Error(`anim の bumps（${(A.layers || [A.layer]).join("・")} の ${A.prop}）: every（何秒おきか）は 0 より大きい数、amp（揺れの大きさ）は数で書いてください`);
       for (let t = t0 + (B.offset || 0.3); t < t1; t += B.every * (0.9 + r() * 0.2)) {
         list.push(t); if (B.pair) list.push(t + B.pair);
       }
+      list.sort((a, b) => a - b);   // pair が every より長いと、2 発目が次の 1 発目より後になる
       tr.bumps = { ...B, list };
       if (B.sound && !bumpTimes.length) for (const t of list) bumpTimes.push({ t, file: B.sound, gain: B.gain || 0.5 });
     }
