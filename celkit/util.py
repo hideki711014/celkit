@@ -118,6 +118,41 @@ def lacking(files) -> list[Path]:
     return [p for p in map(Path, files) if not _whole(p)]
 
 
+def readable(p: Path) -> bool:
+    """絵として、終わりまで読めるか"""
+    from PIL import Image
+    p = Path(p)
+    try:
+        with Image.open(p) as im:
+            if p.suffix.lower() != ".png" or not _whole(p):       # とちゅうで切れていないか（終わりに余分なデータの付いた絵は、読めればよい）
+                im.load()
+        return True
+    except (OSError, SyntaxError, ValueError):
+        return False
+
+
+def open_image(p: Path):
+    """人が用意した絵・描いた絵を開く（Image.open と同じ）。こわれていれば、名前を知らせて止まる"""
+    from PIL import Image
+    if Path(p).exists() and not readable(p):
+        raise SystemExit(f"絵として読めません（こわれているか、とちゅうで切れています）。描き直すか、入れ直してください: {p}")
+    return Image.open(p)
+
+
+def read_sound(p: Path, what: str = "", **k):
+    """人が用意した音を読む（soundfile の read と同じ形で返す）。読めなければ、what（どこで使う音か）と名前を知らせて止まる"""
+    import soundfile as sf
+    try:
+        return sf.read(str(p), **k)
+    except sf.LibsndfileError:
+        raise SystemExit(f"{what}音として読めません（空か、こわれているか、扱えない形です。wav・flac・ogg・mp3 で用意してください）: {p}")
+
+
+def file_sig(path: Path) -> str:
+    """用意した音の印（中身）"""
+    return print_of([path], "file")[:12]
+
+
 def must_have(files, what: str, again: str = "もう一度動かしてください") -> None:
     """要るファイルがそろっているかを確かめる。足りなければ、名前を知らせて止まる"""
     lost = lacking(files)
@@ -233,12 +268,10 @@ def made_from(made: Path, srcs, how=None) -> bool:
     from PIL import Image
     if not Path(made).exists():
         return False
-    try:
+    if readable(made):
         with Image.open(made) as im:
             tag = im.info.get("celkit-from")
-            if not _whole(Path(made)):                 # とちゅうで切れていないか（終わりに余分なデータの付いた絵は、読めればよい）
-                im.load()
-    except (OSError, SyntaxError, ValueError):
+    else:
         raise SystemExit(f"{made} が、絵として読めません（書きかけか、こわれています）。直した絵なら入れ直し、そうでなければ消して、もう一度動かしてください（元の絵から作り直します）")
     if tag:
         return tag == print_of(srcs, how)

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import read_json, read_kept, write_json
+from .util import read_json, read_sound, write_json
 
 SR = 24000
 P = {"sr": SR, "nfft": 512, "hop": 240, "bands": 24, "lo": 100.0, "hi": 7000.0, "ceps": 12, "pre": 0.97}
@@ -81,8 +81,7 @@ def features(y: np.ndarray, p=P) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def _read24(path: Path) -> np.ndarray:
-    import soundfile as sf
-    y, sr = sf.read(str(path), dtype="float32")
+    y, sr = read_sound(path, dtype="float32")
     if y.ndim > 1:
         y = y.mean(1)
     if sr != SR:
@@ -94,7 +93,7 @@ def _read24(path: Path) -> np.ndarray:
 def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, str, str]]:
     """(声のファイル, 読み, どこから) の並び。同じ台詞の同じ声は 1 つにする。
     声を作ったあとで台本が変わった台詞は、文と声が合わないので使わない（番号だけで組にすると、別の台詞の文で見本を作ってしまう）"""
-    from .scene import spoken_text
+    from .scene import read_lines, spoken_text
     from .voice import bare
     out, seen = [], set()
     for s in srcs:
@@ -103,7 +102,7 @@ def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, st
             continue
         if lf.is_file():
             sc = read_json(f)
-            rows = read_kept(lf, f"もう一度 python -m celkit voice {s} を動かしてください").get("lines", [])
+            rows = read_lines(lf, f"もう一度 python -m celkit voice {s} を動かしてください", ("i", "who", "wav"))["lines"]
         elif '"file"' in f.read_text(encoding="utf-8", errors="replace"):   # celkit voice をまだ動かしていなくても、用意した音（file）の台詞は使える
             sc = read_json(f)
             rows = [{"i": i, "who": L.get("who"), "wav": Path("..") / L["file"]} for i, L in enumerate(sc.get("lines") or []) if L.get("file")]

@@ -222,3 +222,7 @@ if __name__ == "__main__":
         if type(e).__name__ != "UnidentifiedImageError":
             raise
         raise SystemExit(f"絵として読めないファイルがあります（こわれているか、書きかけです）: {e}")
+    except RuntimeError as e:
+        if type(e).__name__ != "LibsndfileError":
+            raise
+        raise SystemExit(f"音として読めないファイルがあります（空か、こわれているか、扱えない形です）: {e}")

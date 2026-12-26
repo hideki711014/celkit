@@ -73,7 +73,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import effects as E
-from .util import is_num, load_made, read_json, save_made
+from .util import is_num, load_made, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -307,26 +307,36 @@ class Cut:
         self.placed: OrderedDict = OrderedDict()
         self.last = (None, None)                        # 前に作ったコマ（同じ絵が続くときは、そのまま使う）
 
-    def files(self) -> list[str]:
-        """このカットで使う絵の全部（art からの場所）。書き出す前に、あるかを見る"""
+    def shown(self, a: int = 0, b: int | None = None) -> list[int]:
+        """a〜b のコマのうち、絵が見えるコマ（画面ぜんぶが白・黒のコマを除く）"""
+        return [k for k in range(max(0, a), min(self.n, self.n if b is None else b)) if k not in self.cover]
+
+    def pics(self, L: dict) -> list[str]:
+        """層 L の絵のうち、見えるコマに使うもの（露出の表の名前。表のない層は ""）"""
+        s = self.sheets.get(L["name"]) or [""] * self.n
+        return list(dict.fromkeys(s[k] for k in self.shown() if s[k] not in NONE))
+
+    def uses(self) -> list[tuple[str, str]]:
+        """このカットで開く絵の全部（どこに使うか, art からの場所）。書き出す前に、あるか・読めるかを見る。黒コマの裏の絵のように、画面に出ない絵は入れない"""
         out = []
         b = self.spec.get("bg")
-        each = lambda f: [f.format(i=i) for i in range(self.n)] if "{" in f else [f]
+        each = lambda f: [f.format(i=i) for i in self.shown()] if "{" in f else [f] if self.shown() else []
         if b:
-            out += each(b if isinstance(b, str) else b["file"])
+            out += [("の背景", f) for f in each(b if isinstance(b, str) else b["file"])]
         for L in self.layers:
+            where = f" の層 {L['name']}"
             if "book" in L:
-                out += each(L["book"])
+                out += [(where, f) for f in each(L["book"])]
                 continue
             if not L.get("file"):
                 raise SystemExit(f"{self.name}: 層 {L['name']} に file（絵）か book（手前の物）がありません")
             if "{}" in L["file"] and L["name"] not in self.sheets:
                 raise SystemExit(f"{self.name}: {L['name']} の file に {{}} がありますが、sheet がありません")
-            pics = [x for k, x in enumerate(self.sheets.get(L["name"], [""])) if x not in NONE and k not in self.cover]
-            out += [L["file"].replace("{}", x) for x in pics]
+            out += [(where, L["file"].replace("{}", x)) for x in self.pics(L)]
             if L.get("arms"):
-                out += [L["arms"].replace("{}", x) for x in pics if not L.get("arms_for") or x in L["arms_for"]]
-        out += [f for _, _, fs, _ in self.lines for f in fs] + [e["bg"] for _, _, e in self.inverts if e.get("bg")]
+                out += [(where, L["arms"].replace("{}", x)) for x in self.pics(L) if not L.get("arms_for") or x in L["arms_for"]]
+        out += [(" の fx（lines）", f) for a, z, fs, _ in self.lines if self.shown(a, z) for f in fs]
+        out += [(" の fx（invert）", e["bg"]) for a, z, e in self.inverts if e.get("bg") and self.shown(a, z)]
         return list(dict.fromkeys(out))
 
     def at(self, v) -> int:
@@ -543,18 +553,21 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     pics = Pictures(scene)
     made = {c: Cut(pics, c, cfg["cuts"][c], W, H, fps) for c, _ in order}
     cuts = [made[c] for c, _ in order]
-    lost = [(c.name, f) for c in made.values() for f in c.files() if not (scene / "art" / f).is_file()]
+    uses = [(c.name, w, f) for c in made.values() for w, f in c.uses()]
+    lost = list(dict.fromkeys((n, f) for n, _, f in uses if not (scene / "art" / f).is_file()))
     if lost:
         mk = scene / "make_art.py"
         raise SystemExit("絵がありません:\n" + "\n".join(f"  {n}: {scene / 'art' / f}" for n, f in lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
                          + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.exists() else "\n  絵の場所は、場面の art/ からの場所で書きます"))
-    for f in dict.fromkeys(next((L["file"].replace("{}", x) for k, x in enumerate(c.sheets.get(L["name"], [""]))
-                                 if x not in NONE and k not in c.cover), None) for c in made.values() for L in c.layers if "book" not in L):
-        if f:
-            pics.check_cel(f)                # 層ごとに、はじめの 1 枚
-    for c in made.values():                  # width と at は、絵ごとの幅と真ん中で効く
-        for L in c.layers:
-            fs = [L["file"].replace("{}", x) for x in dict.fromkeys(c.sheets.get(L["name"], [])) if x not in NONE and x not in E.COVER] if "file" in L and "book" not in L else []
+    can = {f: readable(scene / "art" / f) for f in dict.fromkeys(f for *_, f in uses)}
+    if not all(can.values()):
+        raise SystemExit("絵として読めません（こわれているか、とちゅうで切れています）。描き直すか、入れ直してください:\n"
+                         + "\n".join(f"  {n}{w}: {scene / 'art' / f}" for n, w, f in [u for u in uses if not can[u[2]]][:20]))
+    cels = [(c, L, [L["file"].replace("{}", x) for x in c.pics(L)]) for c in made.values() for L in c.layers if "book" not in L]
+    for f in dict.fromkeys(fs[0] for *_, fs in cels if fs):
+        pics.check_cel(f)                    # 層ごとに、はじめの 1 枚
+    for c, L, fs in cels:                    # width と at は、絵ごとの幅と真ん中で効く
+        if fs:
             wh = {f: Image.open(scene / "art" / f).size for f in dict.fromkeys(fs)}
             odd = [f for f, (w, h) in wh.items() if abs(h / w * wh[fs[0]][0] / wh[fs[0]][1] - 1) > 0.01]
             if odd:

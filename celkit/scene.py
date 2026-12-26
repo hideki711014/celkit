@@ -1,6 +1,7 @@
 """場面フォルダ（scene.json と build/）の読み書き。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -59,21 +60,61 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
                  f'anim の {n} つ目は、{{"layer": "層の名前", "prop": "x", ...}} のような形（いくつかの層なら "layers": ["層 1", "層 2"]。layer か layers と、prop が要ります）', A)
 
 
+def read_lines(p: Path, again: str, need: tuple = ("i", "who", "text", "wav", "start", "end", "duration")) -> dict:
+    """声の一覧（build/lines.json）か、口の動き（build/timesheet.json）を読む。台詞の並びの形がちがえば、again（作り直し方）を知らせて止まる。
+    need: 要る所だけを見る（口の動きを場面のスクリプトで書いた作品では、lines のない・声の場所のない一覧もある）"""
+    info = read_kept(p, again)
+    if info.get("lines") is None and "duration" not in need:
+        info["lines"] = []
+    rows, fits = info.get("lines"), {"i": lambda v: type(v) is int, "start": is_num, "end": is_num}
+    if not (isinstance(rows, list) and ("duration" not in need or is_num(info.get("duration")))
+            and all(isinstance(r, dict) and all(fits.get(k, lambda v: isinstance(v, str))(r.get(k)) for k in need if k != "duration") for r in rows)):
+        raise SystemExit(f"{p} が読めません（台詞の並び lines の形がちがいます）。{again}")
+    return info
+
+
+def subtitle_of(line: dict) -> str | None:
+    """台詞の字幕（本文をそのまま出すときは None）。心の声は（ ）でくくる"""
+    if "subtitle" in line:
+        return line["subtitle"]
+    return "（" + line["text"].rstrip("。") + "）" if line.get("inner") else None
+
+
+MOUTH_CAST = ("eyes", "blink", "tracks", "face", "mood", "acts", "look", "body", "acting")
+MOUTH_LINE = ("yomi", "inner", "lipsync", "mood", "act", "look")
+
+
+def mouth_from(data: dict) -> dict[str, str]:
+    """口と目の動き（build/timesheet.json）が、scene.json のどこから決まるか（書いてある所 → 中身の印）。声から決まる分は入れない"""
+    mark = lambda v: hashlib.sha1(json.dumps(v, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+    some = lambda d, ks: {k: d[k] for k in ks if k in d}
+    out = {"fps": data.get("fps", 24), **{k: data.get(k) or {} for k in ("lipsync", "times", "moods")}}
+    out |= {f"cast の {w}": some(C, MOUTH_CAST) for w, C in (data.get("cast") or {}).items() if isinstance(C, dict)}
+    out |= {f"台詞 {i}": some(L, MOUTH_LINE) for i, L in enumerate(data.get("lines") or [])}
+    return {k: mark(v) for k, v in out.items()}
+
+
+def few(out: list[str]) -> str:
+    return "、".join(out[:2]) + ("、ほか" if len(out) > 2 else "")
+
+
 def lines_changed(lines: list[dict], made: list[dict]) -> str:
-    """声を作ったあとで、台本（scene.json の lines）の何が変わったか（変わっていなければ空）。made は、声を作ったときの台詞（build/lines.json の lines）。
+    """声を作ったあとで、台本（scene.json の lines）の人と文が変わったか（変わっていなければ空）。made は、声を作ったときの台詞（build/lines.json の lines）。
     台詞は番号で組にしているので、台本だけを直すと、声と文がちがう台詞の組になる"""
     say = lambda v: "なし" if v is None else f"「{v if len(str(v)) <= 14 else str(v)[:14] + '…'}」"
     out = [f"台詞の数（{len(made)} → {len(lines)}）"] if len(lines) != len(made) else []
     out += [f"台詞 {n} の{name}（{say(M[k])} → {say(L.get(k))}）" for n, (L, M) in enumerate(zip(lines, made))
             for k, name in (("who", "人"), ("text", "文")) if k in M and L.get(k) != M[k]]
-    return "、".join(out[:2]) + ("、ほか" if len(out) > 2 else "")
+    return few(out)
 
 
 class Scene:
-    def __init__(self, folder: str | Path):
+    def __init__(self, folder: str | Path, data: dict | None = None):
+        """data: もう読んで確かめてある scene.json の中身"""
         self.dir = Path(folder).resolve()
-        self.data = read_json(self.dir / "scene.json")
-        check(self.data)
+        self.data = read_json(self.dir / "scene.json") if data is None else data
+        if data is None:
+            check(self.data)
         self.build = self.dir / "build"
         self.build.mkdir(exist_ok=True)
 
@@ -89,13 +130,42 @@ class Scene:
     def cast(self) -> dict:
         return self.data.get("cast") or {}
 
+    def lines_moved(self, info: dict) -> str:
+        """声を作ったあとで、台詞の人と文のほか（時刻・音の大きさ・字幕・声の元・終わりの間）の何が変わったか（変わっていなければ空）。info は build/lines.json"""
+        from .voice import made_by
+        out, t = [], 0.0
+        for n, (L, M) in enumerate(zip(self.lines, info["lines"])):
+            a = float(L["at"]) if is_num(L.get("at")) else t + float(L["gap"] if is_num(L.get("gap")) else 0.5)
+            if abs(a - M["start"]) > 0.002:            # 一覧の時刻は 1/1000 秒まで
+                out.append(f"台詞 {n} の始まり（{M['start']:g} → {a:g} 秒）")
+            if is_num(L.get("gain", 1)) and float(L.get("gain", 1)) != M.get("gain", 1):
+                out.append(f"台詞 {n} の音の大きさ（gain）")
+            if bool(L.get("inner")) != bool(M.get("inner")) or subtitle_of(L) != M.get("subtitle"):
+                out.append(f"台詞 {n} の字幕")
+            if M.get("from"):
+                try:
+                    now = made_by(self, L)[-1]
+                except (SystemExit, OSError, KeyError):  # 元の音を片づけた、など（声はもうできているので、撮れる）
+                    now = M["from"]
+                if now != M["from"]:
+                    out.append(f"台詞 {n} の声の元（音のファイル・声・口調）")
+            t = M["end"]
+        tail = self.data.get("tail")                   # 書いていなければ見ない（場面の長さを、一覧のほうで決めた作品がある）
+        end = max([M["end"] for M in info["lines"]], default=0.0)
+        return few(out + (["終わりの間（tail）"] if is_num(tail) and is_num(info.get("duration")) and abs(end + tail - info["duration"]) > 0.002 else []))
+
     def made_lines(self) -> dict | None:
-        """声の一覧（build/lines.json）。まだなければ None。声を作ったあとで台本が変わっていれば、知らせて止まる"""
+        """声の一覧（build/lines.json）。まだなければ None。声を作ったあとで台本の人や文が変わっていれば、知らせて止まる。時刻や字幕だけなら、知らせて続ける"""
         p, again = self.build / "lines.json", f"python -m celkit voice {self.dir} を動かしてください"
-        info = read_kept(p, f"もう一度 {again}") if p.exists() else None
-        diff = lines_changed(self.lines, info["lines"]) if info else ""
+        if not p.exists():
+            return None
+        info, same = read_lines(p, f"もう一度 {again}"), "（同じ台詞の声は、作り直しません）"
+        diff = lines_changed(self.lines, info["lines"])
         if diff:
-            raise SystemExit(f"台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n  先に {again}（同じ台詞の声は、作り直しません）")
+            raise SystemExit(f"台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n  先に {again}{same}")
+        diff = self.lines_moved(info)
+        if diff:
+            print(f"  ⚠ 台本が、声を作ったあとで変わっています: {diff}\n    いまは、声を作ったときの台本で進めます。直した台本にするなら、先に {again}{same}")
         return info
 
     def write_build(self, name: str, obj) -> Path:

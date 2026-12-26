@@ -15,8 +15,8 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from .scene import check, lines_changed
-from .util import drop, half, read_json, read_kept, swap_in
+from .scene import Scene, check, few, lines_changed, mouth_from, read_lines
+from .util import drop, half, read_json, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -262,11 +262,19 @@ def check_lines(scene: Path, data: dict) -> None:
     f = {n: scene / "build" / f"{n}.json" for n in ("lines", "timesheet")}
     if not all(p.is_file() for p in f.values()):
         return
-    V, T = (read_kept(f[n], f"もう一度 python -m celkit {c} {scene} を動かしてください").get("lines") or [] for n, c in (("lines", "voice"), ("timesheet", "lipsync")))
+    info, sheet = (read_lines(f[n], f"もう一度 python -m celkit {c} {scene} を動かしてください", ("start", "end")) for n, c in (("lines", "voice"), ("timesheet", "lipsync")))
+    V, T, lip = info["lines"], sheet["lines"], f"python -m celkit lipsync {scene} を動かしてください"
     key = lambda rows: [[r.get(k) for k in ("who", "text", "start", "end", "subtitle")] for r in rows]
-    if key(V) != key(T):
-        raise SystemExit(f"声を作り直したあと、口の動きを作り直していません（口と字幕が、声とずれます）。先に python -m celkit lipsync {scene} を動かしてください")
-    diff = lines_changed(data.get("lines") or [], V)
+    known = [(v.get("sound"), t.get("sound")) for v, t in zip(V, T)]                 # 前の版の控えには、声の中身の印がない
+    if key(V) != key(T) or any(v != t for v, t in known if v and t):
+        raise SystemExit(f"声を作り直したあと、口の動きを作り直していません（口と字幕が、声とずれます）。先に {lip}")
+    if any(v and not t for v, t in known):
+        print(f"  ⚠ 口の動きは前の版の celkit で作ったものなので、いまの声と合っているかを確かめられません。声を替えたあとなら、先に {lip}")
+    was, now = sheet.get("from"), mouth_from(data)
+    if isinstance(was, dict) and was != now:
+        diff = few([k for k in {**now, **was} if now.get(k) != was.get(k)])
+        print(f"  ⚠ 台本（scene.json）が、口と目の動きを作ったあとで変わっています: {diff}\n    口と目は、前の台本のまま撮ります。直した台本で撮るなら、先に {lip}")
+    diff = lines_changed(data.get("lines") or [], V) or Scene(scene, data).lines_moved(info)
     if diff:
         print(f"  ⚠ 台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n    声・口・字幕は、前の台本のまま撮ります。直した台本で撮るなら、先に voice と lipsync を動かしてください")
 

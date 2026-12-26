@@ -58,7 +58,7 @@ import types as _t
 import webbrowser
 from pathlib import Path
 
-from .util import Before, half, read_json, read_kept, write_json
+from .util import Before, half, read_json, read_sound, write_json
 
 PLAYER = Path(__file__).resolve().parent / "player"
 
@@ -612,9 +612,8 @@ FAKE_SCRIPT_PLAN = [   # 命令の形 plan のとき: 頭で文ごとの予定�
 
 def _pcm24(path: Path) -> bytes:
     import numpy as np
-    import soundfile as sf
     from .voice import trim
-    y, sr = sf.read(str(path), dtype="float32")
+    y, sr = read_sound(path, dtype="float32")
     if y.ndim > 1:
         y = y.mean(1)
     y = trim(y, sr)   # 用意した音は前後に長い無音があることがある（Windows の読み上げは終わりに 0.75 秒）。celkit voice と同じく切る
@@ -627,10 +626,17 @@ def _pcm24(path: Path) -> bytes:
 def fake_clips(base: Path, sc: dict) -> list[Path | None]:
     """--fake で流す、台詞ごとの声: 台詞の "file"（用意した音）か、celkit voice で作った build/voice/ の声。
     まだないもの・声を作ったあとで台本が変わったもの（文と声が合わない）は None。"""
-    out, made = [], read_kept(base / "build" / "lines.json").get("lines") or []
+    from .scene import read_lines
+    out, made = [], []
+    try:
+        made = read_lines(base / "build" / "lines.json", "", ("who", "text"))["lines"]
+    except SystemExit:                                 # 一覧がない・こわれている（声のファイルがあれば、それを使う）
+        pass
     for i, L in enumerate(sc.get("lines") or []):
         f = base / L["file"] if L.get("file") else base / "build" / "voice" / f"{i:02d}_{L.get('who')}.wav"
         old = not L.get("file") and i < len(made) and any(L.get(k) != made[i].get(k) for k in ("who", "text"))
+        if f.is_file() and not old:
+            read_sound(f, f"--fake で流す台詞 {i} の声が、", frames=1)       # 読めない音は、話し始める前に知らせる
         out.append(f if f.is_file() and not old else None)
     return out
 

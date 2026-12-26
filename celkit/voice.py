@@ -32,8 +32,8 @@ import numpy as np
 import soundfile as sf
 
 from . import mood
-from .scene import Scene
-from .util import Before, half, is_num, print_of, read_kept, swap_in, write_json
+from .scene import Scene, subtitle_of
+from .util import Before, file_sig, half, is_num, read_kept, read_sound, swap_in, write_json
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -138,7 +138,7 @@ def trim(y: np.ndarray, sr: int, db: float = -45.0, pad: float = 0.04) -> np.nda
 
 def load_file(path: Path) -> tuple[np.ndarray, int]:
     """用意した音を読む（1 ch にして、SR に合わせる）。"""
-    y, sr = sf.read(str(path), dtype="float32")
+    y, sr = read_sound(path, dtype="float32")
     if y.ndim > 1:
         y = y.mean(axis=1)
     if sr != SR:
@@ -151,11 +151,6 @@ def load_file(path: Path) -> tuple[np.ndarray, int]:
             y = np.interp(np.arange(int(len(y) * SR / sr)) * sr / SR, np.arange(len(y)), y).astype(np.float32)
         sr = SR
     return y, sr
-
-
-def file_sig(path: Path) -> str:
-    """用意した音の印（中身）"""
-    return print_of([path], "file")[:12]
 
 
 def same_file(sig: str | None, name: str, path: Path) -> bool:
@@ -204,6 +199,26 @@ def _sound(w: Path) -> bool:
     return h[:4] != b"RIFF" or n <= w.stat().st_size or n > 2 ** 31 - 2 ** 20
 
 
+def sound_sig(w: Path) -> str:
+    """声の中身の印（どの台詞の声かの印は外して見る）。同じ長さの別の声に入れかわっても、分かるように"""
+    return hashlib.sha1(bare(w.read_bytes())).hexdigest()[:12]
+
+
+def made_by(sc: Scene, line: dict) -> tuple[Path | None, str | None, str]:
+    """台詞の声を何から作るか: (用意した音, 口調, 印)。印が同じなら、同じ声"""
+    actor = sc.cast[line["who"]]
+    if line.get("file"):
+        src = sc.dir / line["file"]
+        return src, None, file_sig(src)
+    if actor.get("engine") == "voicevox":
+        style = {k: line.get(k, actor.get(k)) for k in VV_KEYS}
+        what = ["voicevox", actor["speaker"], style, line["text"]]
+    else:
+        style = mood.voice_style(sc, line, actor)      # 台詞の style。なければ人の style ＋ 台詞の気持ち（mood）の口調
+        what = [sc.data.get("ttsModel", DEFAULT_MODEL), actor["voice"], style, line["text"]]
+    return None, style, hashlib.sha1(json.dumps(what, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
 def made_of(d: Path) -> dict[str, str]:
     """フォルダ d の声が、どの台詞の声か（ファイル名 → 印）。WAV の中の印で見る。印のない WAV（手で直した声・前の版で作った声）は manifest.json で見る。
     一覧がこわれていても、印のある声はそのまま使える。読めない声は、ないのと同じに扱う"""
@@ -235,20 +250,13 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
                 raise SystemExit(f"台詞 {i} の {k} は、{how}で書いてください（いまは {json.dumps(line[k], ensure_ascii=False)}）")
         who = line["who"]
         actor = sc.cast[who]
-        vv = actor.get("engine") == "voicevox"
-        src = sc.dir / line["file"] if line.get("file") else None
+        if line.get("file") and not (sc.dir / line["file"]).is_file():
+            raise SystemExit(f"台詞 {i} の音がありません: {(sc.dir / line['file']).resolve()}（file は、場面のフォルダからの場所で書きます）")
+        src, style, sig = made_by(sc, line)
         if src:
-            if not src.exists():
-                raise SystemExit(f"台詞 {i} の音がありません: {src.resolve()}（file は、場面のフォルダからの場所で書きます）")
-        elif vv:
-            style = {k: line.get(k, actor.get(k)) for k in VV_KEYS}
-            sig_src = ["voicevox", actor["speaker"], style, line["text"]]
-        else:
-            style = mood.voice_style(sc, line, actor)   # 台詞の style。なければ人の style ＋ 台詞の気持ち（mood）の口調
-            sig_src = [model, actor["voice"], style, line["text"]]
-        sig = file_sig(src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
+            read_sound(src, f"台詞 {i} の file が、", frames=1)
         wav = vdir / f"{i:02d}_{who}.wav"
-        plan.append((i, line, actor, src, None if src else style, sig, wav,
+        plan.append((i, line, actor, src, style, sig, wav,
                      force or not (same_file(have.get(wav.name), line["file"], src) if src else have.get(wav.name) == sig)))
     need = {sig for *_, sig, _, make in plan if make}
     pool = {} if force else {s: (d / n).read_bytes() for d in [*sorted(before.home.glob("*")), spare, vdir] if d and d.is_dir()   # 同じ印の声がいくつもあれば、あとのフォルダの声
@@ -294,15 +302,14 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         if start < 0:
             raise SystemExit(f"台詞 {i} が、場面のはじめより前から始まります（{start:.2f} 秒）。gap を大きくするか、at で時刻を決めてください")
         L = {"i": i, "who": who, "text": line["text"], "wav": f"voice/{wav.name}",
-             "start": round(start, 3), "end": round(start + dur, 3), "gain": float(line.get("gain", 1.0))}
+             "start": round(start, 3), "end": round(start + dur, 3), "gain": float(line.get("gain", 1.0)),
+             "from": sig, "sound": sound_sig(wav)}     # 何から作った声か・声の中身（口の動きや台本が、いまの声と合っているかを見る）
         if not src and actor.get("voice"):             # だれの声で作ったか（vowels が、同じ声の台詞を集める）
             L["voice"] = actor["voice"]
         if line.get("inner"):
             L["inner"] = True
-        if "subtitle" in line:
-            L["subtitle"] = line["subtitle"]
-        elif line.get("inner"):
-            L["subtitle"] = "（" + line["text"].rstrip("。") + "）"
+        if subtitle_of(line) is not None:
+            L["subtitle"] = subtitle_of(line)
         out_lines.append(L)
         t = start + dur
         last = max(last, t)

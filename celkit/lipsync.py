@@ -41,8 +41,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from . import mood
-from .scene import Scene, make_time, spoken_text
+from . import mood, voice
+from .scene import Scene, make_time, mouth_from, spoken_text
 
 VOWEL = {"a": "A", "i": "I", "u": "U", "e": "E", "o": "O"}
 BILABIAL = {"m", "my", "b", "by", "p", "py"}
@@ -282,10 +282,15 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
         raise SystemExit("先に voice を実行してください")
     for L in info["lines"]:                            # 声だけが、一覧を書いたあとで入れかわっていないか（voice がとちゅうで止まった、手で直した）
         w = sc.build / L["wav"]
-        n = sf.info(w).duration if w.is_file() else None
-        if n is None or abs(n - (L["end"] - L["start"])) > 0.003:
-            raise SystemExit(f"台詞 {L['i']} の声（{w}）が" + ("ありません" if n is None else "、時刻を決めたあとで変わっています")
-                             + f"。先に python -m celkit voice {sc.dir} を動かしてください（いまある声は、そのまま使います）")
+        if not w.is_file():
+            why = "ありません"
+        elif not voice._sound(w):
+            why = "、音として読めません（空か、こわれています）"
+        elif L["sound"] != voice.sound_sig(w) if L.get("sound") else abs(sf.info(w).duration - (L["end"] - L["start"])) > 0.003:
+            why = "、時刻を決めたあとで変わっています"
+        else:
+            continue
+        raise SystemExit(f"台詞 {L['i']} の声（{w}）が{why}。先に python -m celkit voice {sc.dir} を動かしてください（いまある声は、そのまま使います）")
     frames = int(np.ceil(info["duration"] * fps))
     tracks = {who: {"mouth": ["X"] * frames, "pin": [False] * frames} for who in sc.cast}
     detail = []
@@ -366,7 +371,8 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
                 levels[L["who"]][f] = np.clip((db + 50) / 40, 0, 1)
 
     mode = mode0
-    out = {"fps": fps, "frames": frames, "duration": info["duration"], "mode": mode, "lead": lead, "hold": hold, "tracks": {}, "lines": info["lines"], "detail": detail}
+    out = {"fps": fps, "frames": frames, "duration": info["duration"], "mode": mode, "lead": lead, "hold": hold, "tracks": {}, "lines": info["lines"], "detail": detail,
+           "from": mouth_from(sc.data)}
     T = make_time(info["lines"], info["duration"], sc.data.get("times", {}))
     # map: 描いた口が少ないとき、口の形を寄せる（例 {"I": "E", "U": "E", "O": "A", "N": "X"} で 閉じ・半開き・開き の 3 枚に）
     cmap = cfg.get("map", {})

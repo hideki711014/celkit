@@ -57,7 +57,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .util import Before, half, is_num, print_of, read_json, save_image, swap_in, write_json
+from .util import Before, half, is_num, open_image, print_of, read_json, save_image, swap_in, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -413,7 +413,7 @@ def _prep(art: Path, src: Path, box: list[int], s: float, out: Path) -> Path:
 
 def _prep_now(src: Path, box: list[int], s: float, out: Path) -> None:
     x, y, w, h = box
-    im = Image.open(src)
+    im = open_image(src)
     from .art import bare_alpha
     if bare_alpha(im):   # 背景が透明な PNG は、緑の上に置いてから渡す（そのままだと、背景がまっ黒になる）
         im = Image.alpha_composite(Image.new("RGBA", im.size, (0, 255, 0, 255)), im.convert("RGBA"))
@@ -429,6 +429,7 @@ def _prep_now(src: Path, box: list[int], s: float, out: Path) -> None:
 
 def _imread(p: Path) -> np.ndarray:
     import cv2
+    open_image(p).close()                              # こわれた絵は、ここで知らせる（cv2 は、とちゅうまでの絵を返すことがある）
     buf = np.fromfile(str(p), np.uint8)
     if buf[:4].tobytes() == b"\x89PNG" and len(buf) > 25 and buf[25] in (4, 6):   # 透明度を持った PNG: 背景が透明なら、緑の上に置いた形で読む
         from .art import bare_alpha
@@ -2329,10 +2330,11 @@ def check(scene_dir: str) -> None:
             if A is None or Z is None:
                 continue
             print(f"  {P['name']}: {B['a']} → {B['b']}")
-            where, split, bad = {B["a"]: 0.0, B["b"]: 1.0, **dict(zip(B["names"], B["at"]))}, {}, []
+            where, split, bad, frm = {B["a"]: 0.0, B["b"]: 1.0, **dict(zip(B["names"], B["at"]))}, {}, [], {}      # frm: もとにした 2 枚（割りが測れなくても分かる）
             for f, n in zip(B["at"], B["names"]):          # 割り: もとにした 2 枚の間のどこにいるか（もとの絵に ⚠ が付くかを、先に全部見る）
                 refs = log.get(f"{P['name']}_{n}", {}).get("refs") or []
                 if len(refs) == 2 and all(r in where for r in refs) and all(img(r) is not None for r in (n, *refs)):
+                    frm[n] = refs
                     sp, (l, r) = split_of(img(refs[0]), img(n), img(refs[1]), box), (where[r] for r in refs)
                     if sp is not None:
                         split[n] = (sp, (f - l) / (r - l), refs)
@@ -2347,15 +2349,17 @@ def check(scene_dir: str) -> None:
                 if n in split:
                     sp, want, refs = split[n]
                     line += f"  割り {sp:.2f}（{refs[0]} と {refs[1]} の間で、ねらい {want:.2f}）" + ("  ⚠" if n in bad else "")
-                    if any(r in bad for r in refs):
-                        line += f"  ← もとにした {'・'.join(r for r in refs if r in bad)} に ⚠ があるので、先にそちらを見る"
+                elif n in frm:
+                    line += f"  割りは測れない（{frm[n][0]} と {frm[n][1]} が、ほとんど同じ絵）"
+                if any(r in bad for r in frm.get(n, [])):
+                    line += f"  ← もとにした {'・'.join(r for r in frm[n] if r in bad)} に ⚠ があるので、先にそちらを見る"
                 if n not in B["shown"]:
                     line += "  （見せない下書き）"
                 print(line)
             if bad:
                 again, grow = list(bad), True
                 while grow:                                # ずれた絵と、それをもとに割った絵
-                    more = [n for n, (_, _, refs) in split.items() if n not in again and any(r in again for r in refs)]
+                    more = [n for n, refs in frm.items() if n not in again and any(r in again for r in refs)]
                     again, grow = again + more, bool(more)
                 print("    ⚠ ねらいから 0.2 より離れています。前後の絵と並べて、顔の向き・髪の先・手の位置がどちらかに寄っていないかを見てください"
                       "（首振りの真ん中の正面の顔のように、前後のどちらにも似ない絵では、合っていても離れることがあります）。\n"

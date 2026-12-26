@@ -30,7 +30,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .scene import NUM
+from .scene import NUM, read_lines
 from .util import drop, half, is_num, read_json, swap_in, write_json
 
 OUT_W, OUT_H = 1920, 1080
@@ -506,7 +506,7 @@ def stale_cast(P: Project, detail: list):
 def compose(P: Project, page, ffmpeg: str) -> Path:
     first = P.scene(P.who[0])
     B = first / "build"
-    info = load(B / "lines.json")
+    info = read_lines(B / "lines.json", "--compose を外してやり直してください（文と声の同じ台詞は、声を作り直しません）", ("start", "end", "duration"))
     LS, total = info["lines"], info["duration"]
     if len(LS) != len(P.lines):
         raise SystemExit(f"台詞の数が変わっています（声は {len(LS)} 本、narration.json は {len(P.lines)} 本）。--compose を外して、声と口からやり直してください"

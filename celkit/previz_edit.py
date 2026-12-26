@@ -84,7 +84,7 @@ from . import effects as EF
 from .previz import cam_u, load_cfg, motion_index
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import drop, is_num, load_made, must_have, print_of, read_kept, save_made, unmark, write_json
+from .util import drop, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -466,7 +466,7 @@ class CutEditor:
             elif "lines" in e:
                 a = resolve_at(e["at"], self.frames, cn)
                 fs = [e["lines"]] if isinstance(e["lines"], str) else e["lines"]
-                maps = [EF.lines_map(Image.open(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) for f in fs]
+                maps = [EF.lines_map(open_image(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) for f in fs]
                 self.lines.append((a, a + int(e.get("frames", self.n - a)), int(e.get("every", 2)), maps))
             elif "nudge" in e:
                 who = e.get("who") or [self.person]
@@ -537,7 +537,7 @@ class CutEditor:
             if im is not None:
                 self.cache[nm] = im.convert("RGBA")
                 return self.cache[nm]
-            rgb = np.asarray(Image.open(src).convert("RGB"))
+            rgb = np.asarray(open_image(src).convert("RGB"))
             if mix:
                 fg, a = mix_key(rgb, mix)
             else:
@@ -583,7 +583,7 @@ class CutEditor:
     # ------------------------------------------------ 手前の机と、机の上に出す腕（"book" と "arms"）
     def _book_image(self, f: str) -> Image.Image:
         """手前の物の濃さ（L）。白黒の濃さの絵か透明度つきの絵はそのまま。1 色の地に「机だけ残して」描かせた絵は型にする"""
-        im = Image.open(self.art / f)
+        im = open_image(self.art / f)
         if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
             return im.getchannel("A")
         rgb = np.asarray(im.convert("RGB")).astype(int)
@@ -600,7 +600,7 @@ class CutEditor:
             p = self.art / f
             if not p.exists():
                 raise SystemExit(f"腕の型がありません: {p}（腕が机にかからない絵なら、arms_for に型のある絵だけを書く）")
-            im = Image.open(p)
+            im = open_image(p)
             if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
                 m = im.getchannel("A")
                 m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
@@ -643,7 +643,7 @@ class CutEditor:
             cp = cd / f"{O['name']}_{nm}.png"
             im = load_made(cp, [src])
             if im is None:
-                fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
+                fg, a, _ = key_green(np.asarray(open_image(src).convert("RGB")))
                 im = to_rgba(fg, a)
                 save_made(im, cp, [src])
             im = im.convert("RGBA")
