@@ -65,7 +65,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -73,7 +72,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import load_cfg, run_blender
-from .util import Before, drop, made_from, save_image, save_made, write_json
+from .util import Before, is_num, made_from, print_of, save_image, save_made, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -82,22 +81,33 @@ def _sig(obj) -> str:
     return hashlib.sha1(json.dumps(obj, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
+class _Print(str):
+    """絵の中身の印。was: 前の版の印（大きさと時刻。その前の版は、時刻が秒まで）"""
+    was: tuple = ()
+
+
 def _file_sig(p: Path) -> str:
-    """絵が入れかわったかを見る印（大きさと時刻。秒に丸めると、同じ秒に入れかえた同じ大きさの絵に気づかない）"""
+    """絵が入れかわったかを見る印（中身）"""
     st = p.stat()
     s, ns = divmod(st.st_mtime_ns, 10 ** 9)
-    return f"{st.st_size}-{s}.{ns:09d}"
+    out = _Print(print_of([p]))
+    out.was = f"{st.st_size}-{s}.{ns:09d}", f"{st.st_size}-{s}"
+    return out
 
 
 def _same_file(saved: str, p: Path) -> bool:
-    """控えの印 saved が、いまの絵 p のものか（前の版の控えは、時刻が秒まで）"""
+    """控えの印 saved が、いまの絵 p のものか（前の版の形でもよい）"""
     now = _file_sig(p)
-    return saved in (now, now.rsplit(".", 1)[0])
+    return saved in (now, *now.was)
 
 
 def _same_sig(saved, obj) -> bool:
-    """控えの _sig が、いまの obj のものか。中の絵の印が前の版の形（秒まで）で作ってあれば、写し直さない"""
-    return saved == _sig(obj) or saved == _sig(json.loads(re.sub(r'"(\d+-\d+)\.\d{9}"', r'"\1"', json.dumps(obj))))
+    """控えの _sig が、いまの obj のものか。中の絵の印が前の版の形で作ってあれば、写し直さない"""
+    def old(o, k):
+        if isinstance(o, dict):
+            return {a: old(b, k) for a, b in o.items()}
+        return [old(b, k) for b in o] if isinstance(o, (list, tuple)) else o.was[k] if isinstance(o, _Print) else o
+    return saved in (_sig(obj), _sig(old(obj, 0)), _sig(old(obj, 1)))
 
 
 def bg_prompt(B: dict, has_style: bool, has_first: bool) -> str:
@@ -284,6 +294,40 @@ def pan_value(P: dict, axis: str, t: float) -> float:
     return v
 
 
+def check_pans(pans, fps: int) -> None:
+    """パン用の大判（pans）の書き間違いを、写す前に知らせる"""
+    if not isinstance(pans, dict) or not all(isinstance(P, dict) for P in pans.values()):
+        raise SystemExit('previz.bg の pans は、{"c1": {"at": [0, -2, 1.5], "lens": 35, "duration": 4, "moves": [...]}} のように、名前ごとに { } で書いてください')
+    place = lambda v: isinstance(v, list) and len(v) == 3 and all(is_num(x) for x in v)
+    for name, P in pans.items():
+        def must(key, good, how):
+            if not good:
+                raise SystemExit(f"previz.bg の pans の {name}: {key} は、{how}（いまは {json.dumps(P[key], ensure_ascii=False) if key in P else '書いてありません'}）")
+        follow = P.get("kind") == "follow"
+        must("kind", P.get("kind") in (None, "follow"), '横に動くカメラなら "follow"。1 か所から振るカメラなら書きません')
+        for key in ("from", "to") if follow else ("at",):
+            must(key, place(P.get(key)), "カメラの位置を [x, y, z]（m）で書いてください")
+        must("lens", is_num(P.get("lens", 35)) and P.get("lens", 35) > 0, "レンズの mm を、0 より大きい数で書いてください")
+        must("duration", is_num(P.get("duration", 4)) and round(P.get("duration", 4) * fps) >= 1, "秒を、1 コマより長い数で書いてください")
+        must("density", is_num(P.get("density", 1)) and P.get("density", 1) > 0, "画面の 1 px に絵の何 px かを、0 より大きい数で書いてください")
+        must("margin", is_num(P.get("margin", 0)) and P.get("margin", 0) >= 0, "まわりの余白を、0 以上の数（0.03 = 3 %）で書いてください")
+        axes = ("travel", "elev") if follow else ("yaw", "elev")
+        for m in P["moves"] if isinstance(P.get("moves"), list) else [] if "moves" not in P else [None]:
+            t = m.get("t") if isinstance(m, dict) else None
+            must("moves", isinstance(m, dict) and m.get("axis") in axes and is_num(m.get("from")) and is_num(m.get("to")) and isinstance(t, list) and len(t) == 2
+                 and all(is_num(x) for x in t) and t[0] <= t[1] and m.get("ease", "linear") in ("linear", "out", "in", "inout") and is_num(m.get("ease_time", 0.5)),
+                 f'[{{"axis": "{axes[0]}", "from": 0, "to": 1, "t": [0, 2], "ease": "out"}}, ...] のように書いてください。axis は {" か ".join(axes)}、t は [はじめ, 終わり] の秒、ease は linear・out・in・inout')
+            must("moves", m["axis"] != "elev" or max(abs(m["from"]), abs(m["to"])) <= 80, "elev（見上げ）を -80〜80 度で書いてください（真上に近いほど、大判がはてしなく高くなる）")
+        if follow:
+            must("to", P["from"] != P["to"], "from と別の位置にしてください（カメラが動く道）")
+            must("yaw", is_num(P.get("yaw", 90)), "見る向きを、数（度）で書いてください")
+            names = [L.get("name") if isinstance(L, dict) else None for L in P["layers"]] if isinstance(P.get("layers"), list) else []
+            must("layers", names and all(isinstance(n, str) and n for n in names) and len(set(names)) == len(names),
+                 '奥から順に [{"name": "far", "types": [...]}, ...] のように、1 層ごとに別の name を付けて書いてください')
+        else:
+            must("book", isinstance(P.get("book") or {}, dict), '{"near": 4.5, "speed": 1.3} のように書いてください')
+
+
 def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
     """パン用の大判の下絵を写し、2D のカメラの道（枠）を重ねる"""
     import math
@@ -323,7 +367,7 @@ def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
         old = (bgd / f"{name}_pano_sig.txt").read_text(encoding="utf-8") if (bgd / f"{name}_pano_sig.txt").exists() else ""
         if old != sig or not (bgd / f"{name}_layout.png").exists():
             todo[name] = P
-            drop(bgd / f"{name}_pano_sig.txt")         # 写しているとちゅうで止まったら、次に写し直す
+            unmark(bgd / f"{name}_pano_sig.txt")       # 写しているとちゅうで止まったら、次に写し直す
             done[name] = sig
         print(f"  {name}（パン用の大判）: {size[0]}×{size[1]} px（画面の 1 px に絵 {d:g} px）。横 {l1 - l0:.1f}°・見上げ "
               f"{min(els):.1f}〜{max(els):.1f}°。いちばん速い所 {info['speed_px_per_frame_max']} px/コマ（画面で）")
@@ -345,7 +389,7 @@ def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
         fw, fh = pj["frame"]
         pts = pj["path"]
         lw = max(3, im.width // 700)
-        for k in list(range(0, len(pts), fps // 2)) + [len(pts) - 1]:
+        for k in list(range(0, len(pts), max(1, fps // 2))) + [len(pts) - 1]:
             q = pts[k]
             col = (255, 40, 40) if k == 0 else (40, 90, 255) if k == len(pts) - 1 else (150, 150, 150)
             dr.rectangle([q["x"] - fw / 2, q["y"] - fh / 2, q["x"] + fw / 2, q["y"] + fh / 2], outline=col,
@@ -684,6 +728,12 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     W, H = cfg.get("size", [1920, 1080])
     lsize = B.get("layout_size", [2720, round(2720 * H / W)])
     pans = B.get("pans") or {}
+    check_pans(pans, fps)
+    known = list(dict.fromkeys([c["name"] for c in cfg.get("cuts") or []] + list(pans)))
+    lost = [n for n in only or [] if n not in known]
+    if lost:
+        raise SystemExit(f"--only の {'・'.join(lost)} がありません（ある名前: {'・'.join(known)}）")
+    B = {**B, "pans": {k: v for k, v in pans.items() if not only or k in only}}
     same = [c["name"] for c in cfg.get("cuts") or [] if c["name"] in pans]
     if same:                                           # 同じ名前だと、下絵 <名前>_layout.png を互いに上書きする
         print(f"  {'・'.join(same)}: pans に同じ名前の大判があるので、背景は大判のほうで作る（このカットの下絵は写さない）")
@@ -698,12 +748,10 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         mine = previz_room.run(scene, cfg, base, bgd, only=only, redo=redo, nb3=nb3, dry=dry, jobs=jobs)
         cuts = [c for c in cuts if c["name"] not in mine]
         names = [n for n in names if n not in mine]
-        if not names:
-            return
         cfg = {**cfg, "cuts": cuts}
         base = {**base, "cuts": cuts}
 
-    if not cuts:                                       # パン用の大判だけの場面
+    if not names:                                      # パン用の大判だけ（部屋を回り込むカットは、上で作った）
         return run_pans(scene, cfg, B, bgd, base)
 
     # 1. 下絵（形か カメラが変わったら、全部のカットを写し直す）
@@ -717,7 +765,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
     if meta.get("sig") != lsig or any(not (bgd / f"{c['name']}_layout.png").exists() for c in cuts):
         print(f"[previz --bg] 場所の形を Blender に組んで、カットごとの下絵を写す（{len(cuts)} カット）")
-        drop(meta_p)                                   # 写しているとちゅうで止まったら、次に写し直す
+        unmark(meta_p)                                 # 写しているとちゅうで止まったら、次に写し直す
         run_blender({**base, "mode": "layout", "out": str(bgd), "only": None, "layout_size": lsize}, bgd, "job_bg_layout.json", TOOL)
         keys = [c["name"] for c in cuts] + [f"{c['name']}_n{k}" for c in cuts for k in range(len(B.get("nest", {}).get(c["name"], [])))]
         meta = {"sig": lsig, "cuts": {n: json.loads((bgd / f"{n}_paint.json").read_text(encoding="utf-8")) for n in keys}}
@@ -856,7 +904,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
             stale.append(n)
         pl[n] = _sig(s)   # 前の版の形（秒まで）の控えも、ここで今の形に書き替える
         if not want_front and (bgd / f"{n}_front").exists():   # front をやめたら、前の写しを消す
-            drop(bgd / f"{n}_front")
+            unmark(bgd / f"{n}_front")
     if not stale and pl != was:
         write_json(pl_p, pl)
     if stale:

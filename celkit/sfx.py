@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from .util import is_num
+
 SR = 24000
 
 
@@ -52,6 +54,16 @@ def check(files, scene_dir: Path, where: str = "") -> None:
     if bad:
         raise SystemExit(f"{where}音が使えません:\n" + "\n".join(bad) + "\n  file は、場面のフォルダからの場所（例 sound/voice.wav）か、コードで作る音で書きます: "
                          + "、".join(f"builtin:{k}" for k in SOUNDS))
+
+
+def check_list(ls, where: str, eg: str) -> None:
+    """効果音の並び ls の書き方を、書き出す前に見る。where: どこの並びか、eg: 書き方の例"""
+    if ls is not None and not isinstance(ls, list):
+        raise SystemExit(f"{where} は、[{eg}, ...] のように [ ] の並びで書いてください（いまは {json.dumps(ls, ensure_ascii=False)}）")
+    for i, s in enumerate(ls or [], 1):
+        at = s.get("at") if isinstance(s, dict) else None
+        if not (is_num(at) or isinstance(at, str) and at.strip()) or not isinstance(s.get("file"), str):
+            raise SystemExit(f"{where} の {i} つ目は、{eg} のように書いてください（いまは {json.dumps(s, ensure_ascii=False)}）")
 
 
 def _env(n: int, attack: float, decay: float) -> np.ndarray:

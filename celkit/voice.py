@@ -1,6 +1,6 @@
 """台詞ごとに声を作り（Gemini TTS か VOICEVOX）、前後の無音を詰めて、1 本の音声に並べる。
 
-- 同じ台詞・声・口調なら作り直さない（build/voice/manifest.json で覚える）。
+- 同じ台詞・声・口調なら作り直さない。どの台詞の声かの印は、声の WAV の終わりに付ける（ほかの道具は読み飛ばす）。一覧は build/voice/manifest.json。
 - 声の作り方は cast ごとに選ぶ:
     Gemini TTS（既定）: {"voice": "Sulafat", "style": "口調の指示"}（台詞ごとに "style" で上書きできる）
     VOICEVOX: {"engine": "voicevox", "speaker": 53, "speed": 0.9, "pitch": 0, "intonation": 1.1, "volume": 1,
@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
+import struct
 import urllib.request
 from pathlib import Path
 
@@ -31,7 +33,7 @@ import soundfile as sf
 
 from . import mood
 from .scene import Scene
-from .util import Before, half, write_json
+from .util import Before, half, print_of, swap_in, write_json
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -151,19 +153,47 @@ def load_file(path: Path) -> tuple[np.ndarray, int]:
     return y, sr
 
 
-def file_sig(name: str, path: Path) -> str:
-    """用意した音の印。名前・大きさ・時刻が変わったら、読み直す（秒に丸めると、同じ秒に入れかえた同じ大きさの音に気づかない）"""
+def file_sig(path: Path) -> str:
+    """用意した音の印（中身）"""
+    return print_of([path], "file")[:12]
+
+
+def same_file(sig: str | None, name: str, path: Path) -> bool:
+    """印 sig の声が、用意した音 path を読んだものか（前の版の印は、名前・大きさ・時刻）"""
     st = path.stat()
-    return hashlib.sha1(json.dumps(["file", name, st.st_size, st.st_mtime_ns], ensure_ascii=False).encode()).hexdigest()[:12]
+    return sig in (file_sig(path), hashlib.sha1(json.dumps(["file", name, st.st_size, st.st_mtime_ns], ensure_ascii=False).encode()).hexdigest()[:12])
 
 
-def _voices(folders) -> dict[str, Path]:
-    """フォルダにある声（manifest.json の印 → 音のファイル）。同じ印の声がいくつもあれば、あとのフォルダの声"""
-    out = {}
-    for d in folders:
-        if d and (d / "manifest.json").is_file():
-            out.update({s: d / n for n, s in json.loads((d / "manifest.json").read_text(encoding="utf-8")).items() if (d / n).is_file()})
-    return out
+# どの台詞の声かの印は、WAV の終わりに 1 かたまり（"ckit"、12 文字）足して書く。
+# 一覧（manifest.json）だけに書くと、声を入れかえてから一覧を書くまでに止まったとき、別の台詞の声を前の声と取りちがえる
+_TAG = b"ckit" + struct.pack("<I", 12)
+
+
+def bare(wav: bytes) -> bytes:
+    """印を外した WAV（中の音が同じかを見るため）"""
+    if wav[-20:-12] != _TAG:
+        return wav
+    return wav[:4] + struct.pack("<I", len(wav) - 28) + wav[8:-20]
+
+
+def _tagged(wav: bytes, sig: str) -> bytes:
+    wav = bare(wav)
+    if wav[:4] != b"RIFF" or len(wav) % 2:         # WAV でない音を手で置いてあれば、そのまま（一覧で見る）
+        return wav
+    return wav[:4] + struct.pack("<I", len(wav) + 12) + wav[8:] + _TAG + sig.encode()
+
+
+def made_of(d: Path) -> dict[str, str]:
+    """フォルダ d の声が、どの台詞の声か（ファイル名 → 印）。WAV の中の印で見る。印のない WAV（手で直した声・前の版で作った声）は manifest.json で見る"""
+    man = d / "manifest.json"
+    out = json.loads(man.read_text(encoding="utf-8")) if man.is_file() else {}
+    for w in d.glob("*.wav"):
+        with w.open("rb") as f:
+            f.seek(max(0, w.stat().st_size - 20))
+            t = f.read()
+        if t[:8] == _TAG:
+            out[w.name] = t[8:].decode("ascii", "replace")
+    return {n: s for n, s in out.items() if (d / n).is_file()}
 
 
 def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Path | None = None) -> None:
@@ -174,8 +204,7 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
     vdir = sc.build / "voice"
     vdir.mkdir(exist_ok=True)
     man_path = vdir / "manifest.json"
-    manifest = json.loads(man_path.read_text(encoding="utf-8")) if man_path.exists() else {}
-
+    have = {n: s for n, s in made_of(vdir).items() if not n.startswith("_")}      # _ で始まるのは、とちゅうで止まったときの書きかけ（half）
     before, kept = Before(vdir, home or sc.build / "voice_before", "作り直す前の声"), {}
 
     plan = []
@@ -193,11 +222,13 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         else:
             style = mood.voice_style(sc, line, actor)   # 台詞の style。なければ人の style ＋ 台詞の気持ち（mood）の口調
             sig_src = [model, actor["voice"], style, line["text"]]
-        sig = file_sig(line["file"], src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
+        sig = file_sig(src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
         wav = vdir / f"{i:02d}_{who}.wav"
-        plan.append((i, line, actor, src, None if src else style, sig, wav, force or manifest.get(wav.name) != sig or not wav.exists()))
-    pool = {} if force else {s: p.read_bytes() for s, p in _voices([*sorted(before.home.glob("*")), spare, vdir]).items()
-                             if any(s == sig and make for *_, sig, _, make in plan)}
+        plan.append((i, line, actor, src, None if src else style, sig, wav,
+                     force or not (same_file(have.get(wav.name), line["file"], src) if src else have.get(wav.name) == sig)))
+    need = {sig for *_, sig, _, make in plan if make}
+    pool = {} if force else {s: (d / n).read_bytes() for d in [*sorted(before.home.glob("*")), spare, vdir] if d and d.is_dir()   # 同じ印の声がいくつもあれば、あとのフォルダの声
+                             for n, s in made_of(d).items() if s in need}
 
     out_lines = []
     t = 0.0      # 直前の台詞の終わり（"at" のない台詞は、ここから gap あけて置く）
@@ -207,9 +238,8 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         if make:
             how = "前の声を使う" if sig in pool else "音を読む" if src else "声を作る"
             print(f"  {how} {wav.name}: {line['text']}" + (f"（{line['file']}）" if src else ""))
-            if sig in pool:
-                half(wav).write_bytes(pool[sig])
-            else:
+            new = pool.get(sig)
+            if new is None:
                 if src:
                     y, sr = load_file(src)
                 else:
@@ -221,13 +251,19 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
                         ramp = np.linspace(0, 1, f, dtype=np.float32)
                         y[:f] *= ramp
                         y[-f:] *= ramp[::-1]
-                sf.write(half(wav), y, sr, subtype="PCM_16")
-            before.put(half(wav), wav)
-            if before.names and before.names[-1].name == wav.name and wav.name in manifest:
-                kept[wav.name] = manifest[wav.name]
-                write_json(before.dir / "manifest.json", kept)
-            manifest[wav.name] = sig
-            write_json(man_path, manifest)
+                buf = io.BytesIO()
+                sf.write(buf, y, sr, format="WAV", subtype="PCM_16")
+                new = buf.getvalue()
+            if wav.is_file() and bare(wav.read_bytes()) != bare(new):
+                before.keep(wav)
+                if wav.name in have:
+                    kept[wav.name] = have[wav.name]
+                    write_json(before.dir / "manifest.json", kept)
+            half(wav).write_bytes(_tagged(new, sig))
+            swap_in(half(wav), wav)
+            have[wav.name] = sig
+            write_json(man_path, have)
+        have[wav.name] = sig
         y, sr = sf.read(wav, dtype="float32")
         dur = len(y) / sr
         start = float(line["at"]) if "at" in line else t + float(line.get("gap", 0.5))
@@ -243,6 +279,8 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         t = start + dur
         last = max(last, t)
 
+    if not man_path.is_file() or json.loads(man_path.read_text(encoding="utf-8")) != have:      # 前にとちゅうで止まって、一覧だけが古いとき
+        write_json(man_path, have)
     total = last + float(sc.data.get("tail", 2.0))
     mix = np.zeros(int(total * SR) + 1, dtype=np.float32)
     for L in out_lines:
@@ -254,6 +292,7 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
     peak = np.abs(mix).max()
     if peak > 0.98:
         mix *= 0.98 / peak
-    sf.write(sc.build / "voice.wav", mix, SR, subtype="PCM_16")
+    sf.write(half(sc.build / "voice.wav"), mix, SR, subtype="PCM_16")
+    swap_in(half(sc.build / "voice.wav"), sc.build / "voice.wav")
     sc.write_build("lines.json", {"duration": round(total, 3), "lines": out_lines})
     print(f"  {len(out_lines)} 本の台詞、全体 {total:.2f} 秒 → build/voice.wav, build/lines.json")

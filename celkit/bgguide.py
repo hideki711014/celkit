@@ -33,7 +33,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
-from .previz_bg import _file_sig
+from .previz_bg import _file_sig, _same_file
 from .util import Before, is_num, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
@@ -399,7 +399,7 @@ def _files(art: Path, rec: dict) -> list[Path]:
 def _painted(art: Path, rec: dict, old: list[str]) -> tuple[Path | None, bool]:
     """描けた絵と、それが描き直したあとの新しい絵か。old = 描き直す前にあった絵の印（.png を残して .jpg を置いても、新しい方を取る）"""
     ps = _files(art, rec)
-    new = [p for p in ps if _file_sig(p) not in old]
+    new = [p for p in ps if not any(_same_file(s, p) for s in old)]
     return (new or ps or [None])[0], bool(new)
 
 

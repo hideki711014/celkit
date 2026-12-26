@@ -43,6 +43,13 @@ def say(*a):
     print("PREVIZ", *a, flush=True)
 
 
+def write_json(obj, p):
+    """書き終えてから入れかえる（とちゅうで止まっても、前の控えが残る）"""
+    with open(p + ".part", "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False)
+    os.replace(p + ".part", p)
+
+
 def bone(arm, short):
     """骨の名前の後ろ（Hips など）で探す（mixamorig: / mixamorig1: などの前の所は人で違う）"""
     for b in arm.pose.bones:
@@ -195,7 +202,7 @@ if PLACED:
         for n in r:
             x, y = r[n][0], r[n][1]
             r[n][0], r[n][1] = _c * x - _s * y + AT[0], _s * x + _c * y + AT[1]
-json.dump({"fps": FPS, "f0": F0, "f1": F1, "joints": rows}, open(os.path.join(OUT, "motion.json"), "w"))
+write_json({"fps": FPS, "f0": F0, "f1": F1, "joints": rows}, os.path.join(OUT, "motion.json"))
 A.location.z -= FLOOR
 if PLACED:
     # 親の空の物で動かす。骨組みそのものに位置のキーがある動き（FBX で焼き込んだもの）は、matrix_world を変えてもコマを替えると戻る
@@ -548,7 +555,7 @@ if job.get("keys"):
         old = json.load(open(kp, encoding="utf-8"))
         if old.get("over") == meta["over"]:
             meta["cuts"] = {**old.get("cuts", {}), **meta["cuts"]}
-    json.dump(meta, open(kp, "w", encoding="utf-8"), ensure_ascii=False)
+    write_json(meta, kp)
 
 for cut in ([] if job.get("keys") else job["cuts"]):
     if job.get("only") and cut["name"] not in job["only"]:
@@ -573,7 +580,7 @@ for cut in ([] if job.get("keys") else job["cuts"]):
                        "cam": {"loc": [round(x, 3) for x in CAM.location], "lens": round(cd.lens, 2)}})
         sc.render.filepath = os.path.join(d, f"{i:04d}.png")
         bpy.ops.render.render(write_still=True)
-    json.dump({"name": cut["name"], "fps": FPS, "size": [W, H], "from": cut["from"], "to": cut["to"], "frames": frames},
-              open(os.path.join(OUT, cut["name"] + ".json"), "w", encoding="utf-8"), ensure_ascii=False)
+    write_json({"name": cut["name"], "fps": FPS, "size": [W, H], "from": cut["from"], "to": cut["to"], "frames": frames},
+               os.path.join(OUT, cut["name"] + ".json"))
     say(f"{cut['name']}: {len(frames)} コマ写した")
 say("DONE")

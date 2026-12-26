@@ -58,7 +58,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig
-from .util import Before, drop, made_from, save_made, write_json
+from .util import Before, made_from, save_made, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -379,7 +379,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     if stale:
         print(f"[previz --bg] 回り込む部屋の、絵を描く所を決めて下絵を写す（{'・'.join(stale)}）")
         for r in stale:                                # 写しているとちゅうで止まったら、次に写し直す
-            drop(bgd / f"{r}_plan_sig.txt")
+            unmark(bgd / f"{r}_plan_sig.txt")
         run_blender({**base, "mode": "room_plan", "only": None, "rooms": stale}, bgd, "job_bg_room_plan.json", TOOL)
         for r, R_ in stale.items():
             plan = json.loads((bgd / f"{r}_plan.json").read_text(encoding="utf-8"))
@@ -480,7 +480,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         write_json(sp, {k: v for k, v in was.items() if k not in want})   # とちゅうで止まったら、写しかけたカットは次に写し直す
         for c in want:
             if (bgd / f"{c}_front").exists():
-                drop(bgd / f"{c}_front")
+                unmark(bgd / f"{c}_front")
         run_blender({**base, "mode": "room_plates", "only": want, "rooms": go, "pictures": pics}, bgd, "job_bg_room_plates.json", TOOL)
         write_json(sp, old)
     for r, R in use.items():

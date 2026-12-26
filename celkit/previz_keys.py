@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .util import Before, write_json
+from .util import Before, print_of, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -620,6 +620,23 @@ def genga_movie(art: Path, out: Path, cfg: dict, sheets: dict, name: str) -> Pat
     return seq_movie(art, out, cfg, seq, name, out / "keys" / "genga.mp4")
 
 
+def doll_sigs(art: Path, cfg: dict) -> dict:
+    """人形の写しを決めるもの（カットごと。人と動きの FBX は中身も見る）。これが同じなら、前に写した人形を使う"""
+    from .previz import _path
+    fbx = {k: print_of([p]) for k in ("character", "motion") if (p := _path(art, cfg.get(k))) and Path(p).is_file()}
+    how = {k: cfg[k] for k in ("fps", "grid", "overscan", "motion_loop", "floor") if k in cfg}
+    return {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
+                        **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
+                        **({"fbx": fbx} if fbx else {}), **({"props": cfg["props"]} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
+
+
+def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:
+    """控え saved の人形を、そのまま使えるか。前の版の控え（how がない）は、そのとき見ていなかった項目 unseen を比べない"""
+    if saved and "how" not in saved:
+        now = {k: v for k, v in now.items() if k not in (*unseen, "how")}
+    return saved == now
+
+
 def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean: bool = False) -> None:
     from .previz import load_cfg, run_blender, _path
     scene = Path(scene)
@@ -636,15 +653,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     idx = {k: v for k, v in key_indices(cfg, fps).items() if k in {g["cut"] for g in groups.values()}}
     kp = out / "keys" / "keys.json"
     meta = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else {"cuts": {}}
-    # 人と動きの FBX の中身も見る（見ないと、作り直した FBX で写し直さず、前の人形の紙を使い回してしまう）
-    import hashlib
-    fbx = {k: hashlib.sha1(Path(p).read_bytes()).hexdigest()[:16]
-           for k in ("character", "motion") if (p := _path(art, cfg.get(k))) and Path(p).is_file()}
-    sig = {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
-                       **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
-                       **({"fbx": fbx} if fbx else {})} for c in cfg["cuts"]}
+    sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     stale = [k for k, v in idx.items()
-             if [r["i"] for r in meta["cuts"].get(k, [])] != v or (meta.get("sig") or {}).get(k) != sig[k] or meta.get("size") != [W, H]]
+             if [r["i"] for r in meta["cuts"].get(k, [])] != v or not same_doll(had.get(k), sig[k], ("props",)) or meta.get("size") != [W, H]]
     print(f"[previz --keys] 原画 {sum(len(g['idx']) for g in groups.values())} 枚（" + "、".join(f"{k} {len(g['idx'])} 枚" for k, g in groups.items()) + "）")
     if stale:
         if dry and not nb3:
@@ -654,9 +665,12 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5),
                "keys": {k: idx[k] for k in stale}, "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
                "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物は原画の下絵にも写す
+        had = {k: v for k, v in had.items() if k not in stale}
+        if kp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
+            write_json(kp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_keys.json")
         meta = json.loads(kp.read_text(encoding="utf-8"))
-        meta["sig"] = {**(meta.get("sig") or {}), **{k: sig[k] for k in stale}}
+        meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(kp, meta, indent=None)
     beats = json.loads((out / "beats.json").read_text(encoding="utf-8")) if (out / "beats.json").exists() else None
     sheets = build_sheets(out, meta, cfg, beats, only=set(groups))

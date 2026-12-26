@@ -57,7 +57,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .util import Before, half, is_num, read_json, save_image, swap_in, write_json
+from .util import Before, half, is_num, print_of, read_json, save_image, swap_in, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -404,7 +404,7 @@ def _prep(art: Path, src: Path, box: list[int], s: float, out: Path) -> Path:
     """元の絵（台紙の大きさ）から crop の所を切り出し、s 倍にして、描かせる見本にする。
     前の回に作った見本は使わない（crop を変えたときや、前の絵に戻したときに、古い見本を渡してしまうため）。"""
     with _PREPPING:                                    # 同じ見本を使う絵を、何枚か並べて描かせる
-        now = (src.stat().st_mtime_ns, tuple(box), s)
+        now = (print_of([src]), tuple(box), s)
         if _PREPPED.get(out) != now or not out.exists():
             _prep_now(src, box, s, out)
             _PREPPED[out] = now

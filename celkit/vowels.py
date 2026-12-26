@@ -95,6 +95,7 @@ def _read24(path: Path) -> np.ndarray:
 def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, str, str]]:
     """(声のファイル, 読み, どこから) の並び。同じ台詞の同じ声は 1 つにする。"""
     from .scene import spoken_text
+    from .voice import bare
     out, seen = [], set()
     for s in srcs:
         f, lf = s / "scene.json", s / "build" / "lines.json"
@@ -119,7 +120,7 @@ def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, st
             if not wav.is_file():
                 continue
             text = spoken_text(line)
-            key = (text, wav.stat().st_size)
+            key = (text, bare(wav.read_bytes()))
             if key in seen:
                 continue
             seen.add(key)

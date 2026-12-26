@@ -50,7 +50,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .util import read_json, write_json
+from .util import is_num, read_json, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_blender.py"
 
@@ -206,6 +206,11 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
         raise SystemExit("art.json に \"previz\" がありません（書き方は celkit/previz.py の先頭か docs/reference.ja.md「Mixamo のプリビズ」）")
     if not cfg.get("cuts") and not (bg and (cfg.get("bg") or {}).get("pans")):
         raise SystemExit("previz の cuts がありません" + ("（パン用の大判だけなら、bg の pans だけでも動きます）" if bg else ""))
+    fps, size = cfg.get("fps", 24), cfg.get("size", [1920, 1080])
+    if not is_num(fps) or fps < 1:
+        raise SystemExit(f"previz の fps は、1 以上の数で書いてください（いまは {json.dumps(fps, ensure_ascii=False)}）")
+    if not isinstance(size, list) or len(size) != 2 or not all(is_num(v) and v >= 1 for v in size):
+        raise SystemExit(f"previz の size は、[1920, 1080] のように書いてください（いまは {json.dumps(size, ensure_ascii=False)}）")
     return cfg
 
 

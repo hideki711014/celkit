@@ -32,8 +32,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .util import Before, write_json
-from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_mask, load_key_sheets,
-                          measure, seq_movie, trail_words, view_words)
+from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_mask, doll_sigs, load_key_sheets,
+                          measure, same_doll, seq_movie, trail_words, view_words)
 
 
 def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
@@ -252,9 +252,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         want.setdefault(G["cut"], set()).update(G["ib"])
     mp = ib_dir / "keys.json"
     meta = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {"cuts": {}}
-    sig = {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
-                       **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
-                       **({"props": cfg["props"]} if cfg.get("props") else {})} for c in cfg["cuts"]}
+    sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     full = {}   # 写すときは、そのカットの間の絵を全部写す（--only で一部だけ写すと、次に別の間を描くとき写し直しになる）
     for G in gaps_of(cfg, key_sheets, step):
         full.setdefault(G["cut"], set()).update(G["ib"])
@@ -263,7 +261,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         return bool((cut.get("camera") or {}).get("tb")) and any(r.get("shift") != "frame" for r in meta["cuts"].get(k, []))
 
     stale = {k: sorted(full[k]) for k, v in want.items()
-             if not v <= {r["i"] for r in meta["cuts"].get(k, [])} or (meta.get("sig") or {}).get(k) != sig[k] or meta.get("size") != [W, H]
+             if not v <= {r["i"] for r in meta["cuts"].get(k, [])} or not same_doll(had.get(k), sig[k], ("fbx",)) or meta.get("size") != [W, H]
              or old_shift(k)}
     if stale:
         if dry and not nb3:
@@ -274,9 +272,12 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
                "keys_dir": "inbetween", "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
                "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物（ばちなど）は、原画の下絵と同じく中割りの人形にも写す
         print(f"  間の絵の人形を写す: " + "、".join(f"{k} {len(v)} 枚" for k, v in stale.items()))
+        had = {k: v for k, v in had.items() if k not in stale}
+        if mp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
+            write_json(mp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_inbetween.json")
         meta = json.loads(mp.read_text(encoding="utf-8"))
-        meta["sig"] = {**(meta.get("sig") or {}), **{k: sig[k] for k in stale}}
+        meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(mp, meta, indent=None)
     things = D.get("trails", "her hair")
     sheets = {G["name"]: build_sheet(art, out, cfg, meta, G, name, things) for G in gaps}

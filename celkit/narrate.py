@@ -142,7 +142,7 @@ def prepare(P: Project) -> None:
 def take_new(P: Project) -> None:
     """全員を撮り終えたら、作った場面（build/_new_<人>）を、前の場面（build/<人>）と入れかえる。
     全員の分がそろうまで前の場面（_old_<人>）を残し、1 人でも入れかえられなければ、全員を前の場面に戻す。
-    build/_swap.json があるあいだは、入れかえのとちゅう（落ちたら、次に動かしたときに put_back が戻す）"""
+    build/_swap.json があって done がなければ、入れかえのとちゅう（落ちたら、次に動かしたときに put_back が戻す）"""
     P.redo = False
     put_back(P)
     mark, old = P.build / "_swap.json", [w for w in P.who if P.scene(w).exists()]
@@ -152,33 +152,36 @@ def take_new(P: Project) -> None:
             swap_in(P.scene(w), P.build / f"_old_{w}")
         for w in P.who:
             swap_in(P.build / f"_new_{w}", P.scene(w))
+        write_json(mark, {"who": P.who, "old": old, "done": True})   # ここで、入れかえが済んだことになる（このあと印や前の場面を消せなくても、前の人には戻さない）
     except BaseException as e:
         put_back(P)
         if isinstance(e, SystemExit):
             raise SystemExit(f"{P.build} の中の物（人の動画など）が、ほかのアプリ（動画の再生など）で開かれているので、撮り直した人と入れかえられません。"
                              "前の人に戻しました。閉じて、もう一度動かしてください（声は作り直しません）")
         raise
-    drop(mark)                                 # ここで、入れかえが済んだことになる
-    if not mark.exists():
-        for w in old:
-            drop(P.build / f"_old_{w}")
+    for w in old:
+        drop(P.build / f"_old_{w}")
+    drop(mark)
 
 
 def put_back(P: Project) -> None:
-    """入れかえのとちゅうで止まっていたら（_swap.json が残っている）、全員を前の場面に戻す。済んだあとの残り（_old_<人>）は片づける"""
+    """入れかえのとちゅうで止まっていたら（_swap.json が残っていて、done がない）、全員を前の場面に戻す。済んだあとの残り（_old_<人>）は片づける"""
     at = lambda w, k="": P.build / f"{k}{w}"
     mark = P.build / "_swap.json"
     if mark.is_file():
-        m = load(mark)
-        for w in m["who"]:
+        m, moved = load(mark), False
+        for w in [] if m.get("done") else m["who"]:
             if w in m["old"] and not at(w, "_old_").exists():
                 continue                       # まだ、前の場面のまま
             if at(w).exists():                 # もう入れた新しい場面
                 swap_in(at(w), at(w, "_new_"))
+                moved = True
             if w in m["old"]:
                 swap_in(at(w, "_old_"), at(w))
+                moved = True
+        if moved:
+            print("  入れかえのとちゅうで止まっていたので、前に撮った人に戻しました")
         drop(mark)
-        print("  入れかえのとちゅうで止まっていたので、前に撮った人に戻しました")
     for w in P.who:
         if at(w, "_old_").exists():
             drop(at(w, "_old_")) if at(w).exists() else swap_in(at(w, "_old_"), at(w))
@@ -464,18 +467,17 @@ def load_slides(P: Project, path: str):
 
 def stale_lines(P: Project, LS: list[dict]):
     """声を作ったときから変わった台詞 → (番号, 変わったキー)。subtitle は重ねるときに読む。MARKS は stale_cast で見る"""
-    from .voice import file_sig
+    from .voice import made_of, same_file
     first = P.scene(P.who[0])
     made = load(first / "scene.json")["lines"]
-    man = first / "build" / "voice" / "manifest.json"
-    man = load(man) if man.is_file() else {}
+    have = made_of(first / "build" / "voice")
     for i, (V, M, N) in enumerate(zip(LS, made, P.lines)):
         old = {**M, "text": V.get("text"), "who": V.get("who")}
         new = {k: v for k, v in N.items() if k not in MARKS}
         if new.get("file"):
             new["file"] = sound_file(P, i, new["file"])
         ks = [k for k in {**new, **old} if k != "subtitle" and new.get(k) != old.get(k)]
-        if new.get("file") and "file" not in ks and man.get(Path(V["wav"]).name) != file_sig(new["file"], first / new["file"]):
+        if new.get("file") and "file" not in ks and not same_file(have.get(Path(V["wav"]).name), new["file"], first / new["file"]):
             ks.append("file の中身")
         if ks:
             yield i, ks

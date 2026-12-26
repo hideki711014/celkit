@@ -61,6 +61,7 @@ sfx・sound: previz --edit の sfx と同じ（file・start・dur・fade_in・fa
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -72,7 +73,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import effects as E
-from .util import is_num, mark_made, read_json, save_image, still_good
+from .util import is_num, made_from, read_json, save_made
 
 NONE = ("-", "なし")
 
@@ -142,7 +143,7 @@ def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
 
 
 class Pictures:
-    """絵を読む。緑の上の絵は抜いて、1 色の地に描かせた型は型にして、art/src/film/_cache に残す（元の絵が新しくなるまで使う）"""
+    """絵を読む。緑の上の絵は抜いて、1 色の地に描かせた型は型にして、art/src/film/_cache に残す（元の絵の中身が変わるまで使う）"""
 
     def __init__(self, scene: Path):
         self.scene, self.art = scene, scene / "art"
@@ -167,10 +168,10 @@ class Pictures:
 
     def _cached(self, name: str, srcs: list[Path], make) -> Image.Image:
         self.dir.mkdir(parents=True, exist_ok=True)
-        q = self.dir / (re.sub(r"[^\w.\-]+", "_", name) + ".png")
-        if not still_good(q, srcs):
-            save_image(make(), q)
-            mark_made(q, srcs)
+        whole = "|".join([name, *(p.relative_to(self.art).as_posix() for p in srcs)])     # 記号を _ に替えると同じ名前になる絵（d/x.png と d_x.png）を分ける
+        q = self.dir / (re.sub(r"[^\w.\-]+", "_", name) + f"_{hashlib.md5(whole.encode()).hexdigest()[:6]}.png")
+        if not made_from(q, srcs, own=True):
+            save_made(make(), q, srcs)
         im = Image.open(q)
         im.load()
         return im
@@ -330,7 +331,7 @@ class Cut:
 
     def at(self, v) -> int:
         """コマ番号か、「層:絵」（その絵が最初に出るコマ）。「+2」のように足せる"""
-        if isinstance(v, (int, float)):
+        if is_num(v):
             return int(v)
         m = re.fullmatch(r"\s*(?:([^:+\s]+):([^+\s]+))?\s*(?:\+?\s*(-?\d+))?\s*", str(v))
         if not m or not (m.group(1) or m.group(3)):
@@ -553,11 +554,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             pics.check_cel(f)                # 層ごとに、はじめの 1 枚
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
-        if ls is not None and not isinstance(ls, list):
-            raise SystemExit(f"film の {where} は、[{eg}, ...] のように [ ] の並びで書いてください（いまは {json.dumps(ls, ensure_ascii=False)}）")
-        for i, s in enumerate(ls or [], 1):
-            if not isinstance(s, dict) or not isinstance(s.get("file"), str) or not isinstance(s.get("at"), (int, float, str)) or s["at"] == "":
-                raise SystemExit(f"film の {where} の {i} つ目は、{eg} のように書いてください（いまは {json.dumps(s, ensure_ascii=False)}）")
+        sfx.check_list(ls, f"film の {where}", eg)
     sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx") or []] + [s.get("file") for s in cfg.get("sound") or []], scene, "film の ")
     work = scene / "build" / "film"
     work.mkdir(parents=True, exist_ok=True)

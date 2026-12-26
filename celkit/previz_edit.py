@@ -83,9 +83,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import effects as EF
 from .previz import cam_u, load_cfg, motion_index
-from .previz_bg import douga_seq, follow_frames, front_path, plate_path, push_start
+from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, plate_path, push_start
 from .render import Frames
-from .util import drop, mark_made, save_image, still_good, write_json
+from .util import drop, is_num, made_from, print_of, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -136,7 +136,7 @@ def _full(name: str, cut: str) -> str:
 
 def resolve_at(at, frames: list[str], cut: str) -> int:
     """fx の at（コマ番号か、絵の名前 + 足すコマ）→ カットの中のコマ番号"""
-    if isinstance(at, (int, float)):
+    if is_num(at):
         return int(at)
     m = re.fullmatch(r"\s*([^+\-\s]+)\s*([+\-]\s*\d+)?\s*", str(at))
     if not m:
@@ -523,7 +523,7 @@ class CutEditor:
 
     # ------------------------------------------------ 絵
     def cel(self, nm: str):
-        """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は edit/_cels/ に残し、元の絵が新しくなるまで使い回す"""
+        """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は edit/_cels/ に残し、元の絵の中身（と mix_key の色）が変わるまで使い回す"""
         if nm not in self.cache:
             from .greenkey import key_green, to_rgba
             if len(self.cache) > 24:
@@ -534,7 +534,7 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{nm}{'_mix' if mix else ''}.png"
-            if still_good(cp, [src]):
+            if made_from(cp, [src], mix or None, own=True):
                 self.cache[nm] = Image.open(cp).convert("RGBA")
                 return self.cache[nm]
             rgb = np.asarray(Image.open(src).convert("RGB"))
@@ -543,8 +543,7 @@ class CutEditor:
             else:
                 fg, a, _ = key_green(rgb)
             self.cache[nm] = to_rgba(fg, a)          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
-            save_image(self.cache[nm], cp)
-            mark_made(cp, [src])
+            save_made(self.cache[nm], cp, [src], how=mix or None)
         return self.cache[nm]
 
     def joints(self, j: int) -> np.ndarray:
@@ -642,13 +641,12 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{O['name']}_{nm}.png"
-            if still_good(cp, [src]):
+            if made_from(cp, [src], own=True):
                 im = Image.open(cp).convert("RGBA")
             else:
                 fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
                 im = to_rgba(fg, a)
-                save_image(im, cp)
-                mark_made(cp, [src])
+                save_made(im, cp, [src])
             ys, xs = np.nonzero(np.asarray(im.getchannel("A")) > 0)
             O["cels"][nm] = (im, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
         return O["cels"][nm]
@@ -1131,7 +1129,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     from . import sfx
     used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
     used += [v for G in (E.get("try") or {}).values() if not only or G["cut"] in only for v in G["variants"].values()]
-    sfx.check([s.get("file") for sp in used for s in sp.get("sfx", [])], scene, "previz.edit の ")
+    for sp in used:
+        sfx.check_list(sp.get("sfx"), "previz.edit の sfx", '{"at": "k05", "file": "builtin:taiko"}')
+    sfx.check([s["file"] for sp in used for s in sp.get("sfx") or []], scene, "previz.edit の ")
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
 
     def editor(name, variant=None):
@@ -1145,26 +1145,31 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         cdir.mkdir(exist_ok=True)
         n = len(plan["travel"])
         push = sp.get("push")
-        def _files():
-            return {L["name"]: [L["file"], round((out / "bg" / L["file"]).stat().st_mtime, 1)] for L in plan["layers"]}
-        files0 = _files()
         for L in plan["layers"]:         # 層の絵の差しかえ（"layer_files": {"yagura": "<ファイル>"}。舞台に人を描き足した層など）
             if L["name"] in (sp.get("layer_files") or {}):
                 L["file"] = sp["layer_files"][L["name"]]
-        files = _files()
-        have = 0                       # 前に作ったコマ（流し方を変えたあとのもの）の続きから作る
-        while have < n and (cdir / f"{have:04d}.png").exists() and (cdir / f"{have:04d}.png").stat().st_mtime >= plan_p.stat().st_mtime:
+        pics = {L["name"]: out / "bg" / L["file"] for L in plan["layers"]}
+        fine = {k: q for k, p in pics.items() if push and (q := p.with_name(p.stem + "@2x.png")).exists()}     # 寄るコマに使う、細かい絵
+        now = {"push": push, "plan": print_of([plan_p]), "files": {k: [p.name, _file_sig(p)] for k, p in pics.items()}, "fine": {k: _file_sig(p) for k, p in fine.items()}}
+        frame = lambda i: cdir / f"{i:04d}.png"
+        have = 0                         # 前に作ったコマの続きから作る
+        while have < n and frame(have).exists():
             have += 1
-        sig_p = cdir / "_push.json"      # 寄り（push）を変えたら寄りにかかるコマから、層の絵を変えたら頭から作り直す
-        old_sig = json.loads(sig_p.read_text(encoding="utf-8")) if sig_p.exists() else {}
-        if not isinstance(old_sig, dict) or "files" not in old_sig:       # 前の形（寄りだけを書いていた、または何も書いていない）: 層は差しかえていなかった
-            old_sig = {"push": old_sig or None, "files": files0}
-        if old_sig["files"] != files:
+        sig_p = cdir / "_push.json"      # 寄り（push）を変えたら寄りにかかるコマから、層の絵や流し方を変えたら頭から作り直す
+        old = (json.loads(sig_p.read_text(encoding="utf-8")) if sig_p.exists() else None) or {}
+        if "plan" in old:
+            same = old["plan"] == now["plan"] and old["files"] == now["files"]
+        else:                            # 前の版の控え（層の絵は時刻、流し方はコマの時刻で見ていた）
+            same = old.get("files") == {k: [p.name, round(p.stat().st_mtime, 1)] for k, p in pics.items()} and \
+                all(frame(i).stat().st_mtime >= plan_p.stat().st_mtime for i in range(have))
+        if not same:
             have = 0
-        if old_sig.get("push") != push:
-            cut = [x for x in (push_start(old_sig.get("push")), push_start(push)) if x is not None]
-            if cut:
-                have = min(have, min(cut))
+        if old.get("push") != push or old.get("fine", now["fine"]) != now["fine"]:
+            have = min([have] + [x for x in (push_start(old.get("push")), push_start(push)) if x is not None])
+        for i in range(have, n):         # 前の絵で作ったコマを先に消し、印を書いてから作る（とちゅうで止まっても、残っているコマは印のとおり）
+            if frame(i).exists():
+                unmark(frame(i))
+        write_json(sig_p, now, indent=None)
         if have < n:
             print(f"  {name}: 層を等倍で流す（{have} コマ目から {n} コマまで。作ったコマは次からも使う）")
             for i, acc in enumerate(follow_frames(out / "bg", plan, scale=1.0, start=have, push=push), start=have):
@@ -1173,7 +1178,6 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     im = im.resize((W, H), Image.LANCZOS)
                 im.save(cdir / f"_{i:04d}.png")
                 (cdir / f"_{i:04d}.png").replace(cdir / f"{i:04d}.png")   # 書きかけのコマを残さない
-        write_json(sig_p, {"push": push, "files": files}, indent=None)
         for i in range(n):
             yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
 
@@ -1190,7 +1194,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         rows = [(lab, e.frames) for lab, e in eds]
         marks = []
         for ri, (_, e) in enumerate(eds):
-            for s in e.spec.get("sfx", []):
+            for s in e.spec.get("sfx") or []:
                 marks.append({"row": ri, "at": resolve_at(s["at"], e.frames, cn)})
         sheet_chart(rows, cn, 1920, 540, marks=marks).save(ed / f"try_{safe}_sheet.png")
         if dry:

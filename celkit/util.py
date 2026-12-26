@@ -49,6 +49,9 @@ def is_num(v) -> bool:
 # 1. 書くときは、別の名前（half）に書き終えてから入れかえる（swap_in）。とちゅうで止まっても、前の物はそのまま残る
 # 2. 前の物は、新しい物ができるまで消さない
 # 3. 描かせた絵や声のように、同じ物をもう一度作れない物は、入れかえる前に控えへ写す（Before）
+# 4. 何から作ったかは、作った物の中に書く（save_made、声は voice.py）。別のファイルに書くと、とちゅうで止まったときに食いちがう
+# 5. 同じ物かは、中身で見る（print_of）。名前・大きさ・時刻が同じでも、中身のちがうことがある
+# 6. 別のファイルにしか書けない印は、作り始める前に消し（unmark）、作り終えてから書く
 
 def half(p: Path) -> Path:
     """書いているとちゅうの物の名前。書き終わったら swap_in で p と入れかえる（同じ場面を 2 つ同時に動かしても、ぶつからない）"""
@@ -94,6 +97,14 @@ def drop(p: Path) -> None:
             return shutil.rmtree(p) if Path(p).is_dir() else Path(p).unlink(missing_ok=True)
         except OSError:
             time.sleep(0.25)
+
+
+def unmark(p: Path) -> None:
+    """「できている」の印（控えのファイル）や、前の設定で作ったコマを消す。作り始める前に呼ぶ。
+    消せないまま作ると、とちゅうで止まったときに、作りかけの物を前のできあがりと取りちがえるので、手をつけずに止まる"""
+    drop(p)
+    if Path(p).exists():
+        raise SystemExit(f"{p} が、ほかのアプリで開かれているので、作り直せません。閉じて、もう一度動かしてください")
 
 
 class Before:
@@ -161,48 +172,37 @@ class Before:
             return Path(Path(p).name)
 
 
-def still_good(made: Path, srcs) -> bool:
-    """srcs から作っておいた物が、いまも使えるか。前の絵に戻したとき（元の日時のほうが古い）にも気づくように、新しいかではなく、作ったときと同じかを見る"""
-    return Path(made).exists() and abs(Path(made).stat().st_mtime_ns - _when(srcs)) < 1000
+def print_of(srcs, how=None) -> str:
+    """元のファイル srcs の中身と、作り方の値 how の印"""
+    import hashlib
+    h = hashlib.sha1()
+    for s in srcs:
+        h.update(Path(s).read_bytes())
+    if how is not None:
+        h.update(json.dumps(how, sort_keys=True, ensure_ascii=False).encode())
+    return h.hexdigest()[:16]
 
 
-def mark_made(made: Path, srcs) -> None:
-    """made を srcs から作った、という印を付ける（日時を、元の物の日時の平均にする）"""
-    import os
-    os.utime(made, ns=(_when(srcs),) * 2)
-
-
-def _when(srcs) -> int:
-    ns = [Path(s).stat().st_mtime_ns for s in srcs]
-    return sum(ns) // len(ns)
-
-
-def made_from(made: Path, srcs) -> bool:
-    """srcs から作って、人も開く所に置く絵（緑を抜いた PNG など）が、いまの srcs から作ったものか。絵の中に残した印で見る。
-    印のない絵（人が直した絵や、前の版で作った絵）は、srcs より新しければ、そのまま使う"""
+def made_from(made: Path, srcs, how=None, own: bool = False) -> bool:
+    """made が、いまの srcs（と how）から作った絵か。絵の中に残した印で見る。
+    印のない絵は、人も開く所の絵なら、人が直した絵かもしれないので、srcs より新しければそのまま使う。own: 道具だけが使う控え（印がなければ作り直す）"""
     from PIL import Image
     if not Path(made).exists():
         return False
     with Image.open(made) as im:
         tag = im.info.get("celkit-from")
-    return tag == _print_of(srcs) if tag else Path(made).stat().st_mtime >= max(Path(s).stat().st_mtime for s in srcs)
+    if tag or own:
+        return tag == print_of(srcs, how)
+    return Path(made).stat().st_mtime >= max(Path(s).stat().st_mtime for s in srcs)
 
 
-def save_made(im, made: Path, srcs, before: Before) -> None:
-    """srcs から作った絵 im を、印を付けて made に置く（前の絵は控えへ）"""
+def save_made(im, made: Path, srcs, before: Before | None = None, how=None) -> None:
+    """srcs（と how）から作った絵 im を、印を付けて made に置く。before: 前の絵を写しておく控え"""
     from PIL.PngImagePlugin import PngInfo
     tag = PngInfo()
-    tag.add_text("celkit-from", _print_of(srcs))
+    tag.add_text("celkit-from", print_of(srcs, how))
     im.save(half(made), pnginfo=tag)
-    before.put(half(made), made)
-
-
-def _print_of(srcs) -> str:
-    import hashlib
-    h = hashlib.sha1()
-    for s in srcs:
-        h.update(Path(s).read_bytes())
-    return h.hexdigest()[:16]
+    (before.put if before else swap_in)(half(made), made)
 
 
 def read_json(path) -> dict:
