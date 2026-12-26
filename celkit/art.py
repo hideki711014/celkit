@@ -1437,6 +1437,8 @@ def graded_cel(art: Path, P: dict, pose: str, cel: Image.Image) -> tuple[Image.I
 def run(scene_dir: str) -> None:
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
+    if not spec.get("frame"):
+        raise SystemExit(f'{art / "art.json"} に "frame": [横, 縦] がありません。元の絵の大きさ（置き場所の基準の px）を書いてください。例: "frame": [1920, 1080]')
     outdir = art / "cels"
     outdir.mkdir(exist_ok=True)
     index = {"frame": spec["frame"], "cels": {}, "parts": {}}

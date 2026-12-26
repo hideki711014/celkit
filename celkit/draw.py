@@ -2098,7 +2098,7 @@ def check(scene_dir: str) -> None:
                 continue
             print(f"  {P['name']}: 動きの紙 {M['name']}（{' → '.join(names)}）")
             j = jumps(ims, box) if len(ims) > 2 else []
-            print("    跳び   " + (" ".join(f"{v * 100:3.0f}%" for v in j) + "（となりの絵との変わり方。合わせて 100%）" if j else "測れるほど変わっていない"))
+            print("    跳び   " + (" ".join(f"{v * 100:3.0f}%" for v in j) + "（となりの絵との変わり方。合わせて 100%）" if j else "測れるほど変わっていない" if len(ims) > 2 else "絵が 2 枚だけなので、比べる跳びがない"))
         for C in _cycle_specs(P["draw"]):
             said = True
             mv = cycle_moves(art, P, C)

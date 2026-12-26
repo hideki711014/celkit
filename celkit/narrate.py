@@ -397,6 +397,10 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
     if len(LS) != len(P.lines):
         raise SystemExit(f"台詞の数が変わっています（声は {len(LS)} 本、narration.json は {len(P.lines)} 本）。--compose を外して、声と口からやり直してください"
                          "（文と声の同じ台詞は、声を作り直しません）")
+    for i, (V, N) in enumerate(zip(LS, P.lines)):    # 重ねるだけのやり直しでは、声と口は前のまま
+        if (V.get("text"), V.get("who")) != (N["text"], N["who"]):
+            print(f"  ⚠ 台詞 {i} は、声を作ったあとで文か話す人が変わっています（声と口は前の「{V.get('text')}」のまま）。--compose を外してやり直すか、"
+                  "字幕だけを変えるなら text は元のままにして subtitle に書いてください")
     detail = load(B / "timesheet.json")["detail"]
     L = layout(P)
     content = P.data.get("content") or {}
