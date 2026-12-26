@@ -6,7 +6,7 @@
 
 art/art.json の "film":
   "size": [1920, 1080], "fps": 24,
-  "order": ["c1", "c2"],                       つなぐ順（書かなければ cuts の順）
+  "order": ["c1", "c2"],                       つなぐ順（書かなければ cuts の順）。同じカットを、何度並べてもよい（["c1", "c2", "c1"]）
   "cuts": {
     "c1": {
       "frames": 32,                            カットの長さ（コマ）。書かなければ、いちばん長い露出の表の長さ
@@ -32,7 +32,8 @@ art/art.json の "film":
       "fx": [...],  "sfx": [...]                          下
     }
   },
-  "sound": [{"at": "c1+0", "file": "sound/room.wav", "loop": true, "dur": 20, "gain_db": -24}]   カットをまたぐ音（at は「カット+コマ」）
+  "sound": [{"at": "c1+0", "file": "sound/room.wav", "loop": true, "dur": 20, "gain_db": -24}]   カットをまたぐ音（at は「カット+コマ」。
+                                               同じカットを 2 度並べたら、「c1+0」は 1 回目、「c1#2+0」は 2 回目）
 
 体 → 机 → 腕:
   机の前に座る人は、足は机の下、腕と箸は机の上。1 枚の絵のままでは、どちらに重ねても片方がまちがう。
@@ -71,17 +72,16 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import effects as E
-from .util import read_json
+from .util import is_num, read_json
 
 NONE = ("-", "なし")
 
 
 def _rows(where: str, a, n: int, eg: str) -> list:
     """コマごとの値の並び（zoom・bg_gain・path）の点検。値が 1 つの並びは、数 1 つでもよい（ずっとその値）"""
-    ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
-    if n == 2 and ok(a):
+    if n == 2 and is_num(a):
         return [[0, a]]
-    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) >= n and all(map(ok, k)) for k in a):
+    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) >= n and all(map(is_num, k)) for k in a):
         raise SystemExit(f"film の {where} は、{eg} の並び{'か、数 1 つ' if n == 2 else ''}で書いてください（いまは {json.dumps(a, ensure_ascii=False)}）")
     return a
 
@@ -530,46 +530,54 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     W, H = cfg.get("size", [1920, 1080])
     if scale != 1.0:
         W, H = int(round(W * scale / 2) * 2), int(round(H * scale / 2) * 2)
-    order = [c for c in (cfg.get("order") or list(cfg["cuts"])) if not only or c in only]
+    full = cfg.get("order") or list(cfg["cuts"])
+    # カットの並び（名前, 何回目か）。同じカットを何度並べてもよいので、始まりの時刻は、名前でなく並びの順で持つ
+    order = [(c, full[:i + 1].count(c)) for i, c in enumerate(full) if not only or c in only]
+    if only:                                          # 確かめるだけのときは、続けて同じカットを出さない
+        order = [o for i, o in enumerate(order) if not i or o[0] != order[i - 1][0]]
     if not order:
         raise SystemExit("書き出すカットがありません（--only の名前を確かめてください）")
     pics = Pictures(scene)
-    cuts = [Cut(pics, c, cfg["cuts"][c], W, H, fps) for c in order]
-    lost = [(c.name, f) for c in cuts for f in c.files() if not (scene / "art" / f).is_file()]
+    made = {c: Cut(pics, c, cfg["cuts"][c], W, H, fps) for c, _ in order}
+    cuts = [made[c] for c, _ in order]
+    lost = [(c.name, f) for c in made.values() for f in c.files() if not (scene / "art" / f).is_file()]
     if lost:
         mk = scene / "make_art.py"
         raise SystemExit("絵がありません:\n" + "\n".join(f"  {n}: {scene / 'art' / f}" for n, f in lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
                          + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.exists() else "\n  絵の場所は、場面の art/ からの場所で書きます"))
     for f in dict.fromkeys(next((L["file"].replace("{}", x) for k, x in enumerate(c.sheets.get(L["name"], [""]))
-                                 if x not in NONE and k not in c.cover), None) for c in cuts for L in c.layers if "book" not in L):
+                                 if x not in NONE and k not in c.cover), None) for c in made.values() for L in c.layers if "book" not in L):
         if f:
             pics.check_cel(f)                # 層ごとに、はじめの 1 枚
     sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx", [])] + [s.get("file") for s in cfg.get("sound", [])], scene, "film の ")
     work = scene / "build" / "film"
     work.mkdir(parents=True, exist_ok=True)
     print(f"[film] {len(cuts)} カット、{sum(c.n for c in cuts)} コマ（{sum(c.n for c in cuts) / fps:.2f} 秒）、{W}×{H}" + ("（--dry: 確かめるためのコマだけ）" if dry else ""))
-    start, k = {}, 0
-    for c in cuts:
-        start[c.name] = k
-        k += c.n
-    total = k
+    start = [sum(c.n for c in cuts[:i]) for i in range(len(cuts))]
+    total = sum(c.n for c in cuts)
     events = []
-    for c in cuts:
+    for c, k in zip(cuts, start):
         for s in c.spec.get("sfx", []):
             a = c.at(s["at"])
-            events.append({**s, "t": (start[c.name] + a) / fps, "cut_end": (start[c.name] + c.n) / fps, "label": f"{c.name}+{a}"})
+            events.append({**s, "t": (k + a) / fps, "cut_end": (k + c.n) / fps, "label": f"{c.name}+{a}"})
     for s in cfg.get("sound", []):
         m = re.fullmatch(r"\s*([^+/\s]+)\s*(?:/\s*(.+)|\+\s*(\d+))?\s*", str(s["at"]))
-        if not m or m.group(1) not in cfg["cuts"]:
-            raise SystemExit(f"film の sound の at が読めません: {s['at']}（「カット+コマ」か「カット/層:絵+コマ」）")
-        if m.group(1) in start:
-            c = next(x for x in cuts if x.name == m.group(1))
+        name, _, nth = (m.group(1), "", "") if not m or m.group(1) in cfg["cuts"] else m.group(1).partition("#")
+        if not m or name not in cfg["cuts"] or not re.fullmatch(r"([1-9]\d*)?", nth) or m.group(1).endswith("#"):
+            raise SystemExit(f"film の sound の at が読めません: {s['at']}（「カット+コマ」か「カット/層:絵+コマ」。同じカットの 2 回目なら「カット#2+コマ」）")
+        times, which = full.count(name), (name, int(nth or 1))
+        if name in full and which[1] > times:
+            raise SystemExit(f"film の sound の at: {s['at']} の {name} は、order に {times} 回しかありません")
+        if times > 1 and not nth:
+            print(f"  sound の {s['at']} は、1 回目の {name} に合わせます（2 回目なら {name}#2{str(s['at']).strip()[len(name):]}）")
+        if which in order:
+            c, k = made[name], start[order.index(which)]
             a = c.at(m.group(2)) if m.group(2) else int(m.group(3) or 0)
-            events.append({**s, "t": (start[c.name] + a) / fps, "label": f"{c.name}+{a}"})
-    for c in cuts:
+            events.append({**s, "t": (k + a) / fps, "label": f"{c.name}+{a}"})
+    for c in made.values():
         sheet_chart(c.rows(), "", 1920, 160 + 130 * len(c.rows())).save(work / f"sheet_{c.name}.png")
     if dry:
-        for c in cuts:
+        for c in made.values():
             ks = {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx", [])}
             for i in sorted(q for q in ks if 0 <= q < c.n):
                 Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}.png")
@@ -578,19 +586,19 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     tmp = work / f"_film_{os.getpid()}.mp4"           # 同じ場面を 2 つ同時に書き出しても、ぶつからない
     pr = _writer(tmp, W, H, fps)
     lum = []
-    for c in cuts:
+    for c, k in zip(cuts, start):
         for i in range(c.n):
             fr = c.frame(i)
             lum.append(E.luma(fr))
             pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
-        print(f"  {c.name}: {c.n} コマ（{start[c.name] / fps:.2f} 秒から）", flush=True)
+        print(f"  {c.name}: {c.n} コマ（{k / fps:.2f} 秒から）", flush=True)
         c.placed.clear()
         c.last = (None, None)
     pr.stdin.close()
     if pr.wait():
         raise SystemExit("ffmpeg で書き出せませんでした")
     E.print_flashes(lum, fps)
-    final = Path(out) if out else scene / "build" / (scene.name + ("" if not only else "_" + "_".join(order)) + ".mp4")
+    final = Path(out) if out else scene / "build" / (scene.name + ("" if not only else "_" + "_".join(made)) + ".mp4")
     final = _mux(tmp, events, total / fps, scene, final)
     tmp.unlink()
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")

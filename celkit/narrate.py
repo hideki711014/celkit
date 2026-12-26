@@ -24,12 +24,13 @@ import importlib.util
 import json
 import math
 import os
+import filecmp
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
-from .util import read_json
+from .util import is_num, read_json
 
 OUT_W, OUT_H = 1920, 1080
 NAR = 500                                  # 人の四方の大きさ（画面の px）
@@ -94,6 +95,22 @@ class Project:
 
 # ---- 1. 人ごとの場面 ----
 
+def cel_index(P: Project, who: str) -> dict:
+    """写す絵の一覧（art/cels/index.json）。viewTop があれば、撮る枠を上へ広げる（絵はさわらない）。髪のてっぺんが枠のふちに近いと、頭が上がったときに切れる。
+    上へ広げる px は、narration.json に書かなければ、借りる場面の cast.<人>.viewTop（頭がふちに近いキャラは、場面のほうに書いておける）"""
+    S = P.src(who)
+    if not (S / "art" / "cels" / "index.json").is_file():
+        raise SystemExit(f"{S} にセル（art/cels）がありません。先に python -m celkit art {S} を動かしてください")
+    idx = load(S / "art" / "cels" / "index.json")
+    top = P.cast[who].get("viewTop", (load(S / "scene.json").get("cast", {}).get(who) or {}).get("viewTop", 0))
+    if not is_num(top or 0):
+        raise SystemExit(f"cast.{who}.viewTop（撮る枠を上へ広げる px）は、数で書いてください（いまは {json.dumps(top, ensure_ascii=False)}）")
+    if top:
+        x, y, w, h = idx.get("view") or [0, 0, *idx["frame"]]
+        idx["view"] = [x, y - top, w, h + top]
+    return idx
+
+
 def prepare(P: Project) -> None:
     """人ごとの場面のフォルダを作り直す（絵を写す）。作った声と時刻取り（料金と時間のかかった物）は残す。"""
     for who in P.who:
@@ -108,20 +125,11 @@ def prepare(P: Project) -> None:
         if D.exists():
             shutil.rmtree(D)
         S = P.src(who)
-        if not (S / "art" / "cels" / "index.json").is_file():
-            raise SystemExit(f"{S} にセル（art/cels）がありません。先に python -m celkit art {S} を動かしてください")
         (D / "art").mkdir(parents=True)
         if (S / "art" / "art.json").is_file():   # 絵の作り方。撮るのには使わない（セルだけの場面もある）
             shutil.copy2(S / "art" / "art.json", D / "art" / "art.json")
         shutil.copytree(S / "art" / "cels", D / "art" / "cels")
-        # 上へ広げる px は、narration.json に書かなければ、借りる場面の cast.<人>.viewTop（頭がふちに近いキャラは、場面のほうに書いておける）
-        top = P.cast[who].get("viewTop", (load(S / "scene.json").get("cast", {}).get(who) or {}).get("viewTop", 0))
-        if top:   # 撮る枠を上へ広げる（絵はさわらない）。髪のてっぺんが枠のふちに近いと、頭が上がったときに切れる
-            ip = D / "art" / "cels" / "index.json"
-            idx = load(ip)
-            x, y, w, h = idx.get("view") or [0, 0, *idx["frame"]]
-            idx["view"] = [x, y - top, w, h + top]
-            save(ip, idx)
+        save(D / "art" / "cels" / "index.json", cel_index(P, who))
         for name, tmp in keep.items():
             (D / "build").mkdir(exist_ok=True)
             shutil.copytree(tmp, D / "build" / name)
@@ -180,6 +188,22 @@ def cast_entry(P: Project, who: str) -> dict:
 
 # ---- 台本の印 → 見る所・うなずき ----
 
+def check_marks(P: Project) -> None:
+    """台詞の point・nod の書きまちがいを、声を作る前に知らせる。null は、書いていないのと同じ"""
+    form = re.compile(r"(?:L(\d+))?(?:\s*[+-]\s*[\d.]+|(?:\.(?:start|end)(?:\s*[+-]\s*[\d.]+)?|~[^+-]+(?:[+-][\d.]+)?))|L(\d+)|\d[\d.]*")
+
+    def ok(t):
+        m = form.fullmatch(t) if isinstance(t, str) else None
+        return is_num(t) or bool(m) and int(m[1] or m[2] or 0) < len(P.lines)
+    for i, L in enumerate(P.lines):
+        p, n = L.get("point"), L.get("nod")
+        eg = 'は、".start"・".end-0.2"・"~k o n o"（音の並び）・"L2.end"・秒の数のどれか'
+        if p is not None and not (isinstance(p, list) and len(p) == 2 and all(map(ok, p)) and not (is_num(p[0]) and is_num(p[1]) and p[0] >= p[1])):
+            raise SystemExit(f'台詞 {i} の point は、中身を見る始まりと終わりの 2 つを、"point": [".start", ".end"] のように書いてください（いまは {json.dumps(p, ensure_ascii=False)}）。時刻{eg}です')
+        if n is not None and not ok(n):
+            raise SystemExit(f'台詞 {i} の nod は、うなずく時刻を、"nod": ".end-0.2" のように書いてください（いまは {json.dumps(n, ensure_ascii=False)}）。時刻{eg}です')
+
+
 def anchor(t: str, detail: list) -> float:
     """"L2~s o r e g a-0.1" を秒に直す: 台詞 2 の音の並び（口パクの時刻取りの detail）の始まり ＋ 足し引き。"""
     m = re.match(r"L(\d+)~([^+-]+)([+-][\d.]+)?$", t)
@@ -213,7 +237,7 @@ def solo_looks(lines: list, base: str, detail) -> list:
     if base == "front":   # 正面が基本。point の所だけ中身を見る
         keys = [[0, "front"]]
         for i, L in enumerate(lines):
-            if "point" in L:
+            if L.get("point") is not None:
                 a, b = (at(s, i, detail) for s in L["point"])
                 if a is None or b is None:
                     continue
@@ -248,7 +272,7 @@ def group_nods(lines: list, who_list: list, detail) -> dict:
     """聞き手のあいづち: 台詞の nod の時刻に、話していない人が小さくうなずく（強さ 0.5）。"""
     acts = {w: [] for w in who_list}
     for i, L in enumerate(lines):
-        if "nod" in L:
+        if L.get("nod") is not None:
             t = at(L["nod"], i, detail)
             if t is not None:
                 for w in who_list:
@@ -273,6 +297,7 @@ def sound_file(P: Project, i: int, f: str) -> str:
 
 def make_scenes(P: Project, detail) -> dict:
     """人 → その人だけを撮る場面（scene.json の中身）"""
+    check_marks(P)
     cast = {w: cast_entry(P, w) for w in P.who}
     lines = [{k: (sound_file(P, i, v) if k == "file" and v else v) for k, v in L.items() if k not in MARKS} for i, L in enumerate(P.lines)]
     if len(P.who) == 1:
@@ -418,6 +443,12 @@ def stale_cast(P: Project, detail: list):
         a, b = new["cast"][w], old["cast"][w]
         ks = [v for k, v in names.items() if a.get(k) != b.get(k)]
         ks += ["絵（from・layer）"] * (new["layers"] != old["layers"]) + ["口の決め方（lipsync）"] * (new["lipsync"] != old["lipsync"])
+        src, cels = P.src(w) / "art" / "cels", P.scene(w) / "art" / "cels"
+        a, b = cel_index(P, w), load(cels / "index.json")
+        ks += ["撮る枠（viewTop）"] * (a.get("view") != b.get("view"))
+        files = {f.relative_to(src) for f in src.rglob("*") if f.is_file() and f.name != "index.json"}
+        if {**a, "view": 0} != {**b, "view": 0} or not all((cels / f).is_file() and filecmp.cmp(src / f, cels / f) for f in files):
+            ks.append("元の場面の絵（art/cels）")
         if not video_path(P) and new["tail"] != old["tail"]:      # 後ろの動画が長いときは、tail をのばして撮っている
             ks.append("最後の間（tail）")
         if ks:
@@ -571,6 +602,8 @@ def run(folder: str, only_compose: bool = False, force: bool = False) -> Path:
             raise SystemExit(f"--compose は、重ねるところだけのやり直しです。人の書き出しがまだないので（{lost[0]}）、先に --compose なしで動かしてください")
     if not only_compose:
         print(f"[narrate] {P.dir.name}: {'・'.join(P.who)}（声は {P.who[0]} の場面で作る）")
+        for w in make_scenes(P, None):         # 書きまちがいは、前に撮った物を消して作り直す前に知らせる
+            cel_index(P, w)
         prepare(P)
         write_scenes(P, None)                  # 1 回目: 音の並びの時刻（~）はまだ分からないので外す
         print("[voice]")

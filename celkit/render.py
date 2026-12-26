@@ -15,6 +15,7 @@ import threading
 import urllib.parse
 from pathlib import Path
 
+from .scene import check
 from .util import read_json
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
@@ -217,6 +218,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
+    check(data, view)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     ffmpeg = ffmpeg_exe()
@@ -280,6 +282,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
 
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
+    check(data, view)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     srv, port = serve(scene=scene)

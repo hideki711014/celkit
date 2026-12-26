@@ -62,6 +62,12 @@ function sample(keys, t) {
   return keys[keys.length - 1].v;
 }
 
+// 書きまちがいの点検（scene.py の check と同じ決まり・同じ文）。書きまちがいの数は、知らせのないまま層や画面を消してしまう
+const unset = (v) => v == null || v === false;   // 書いていないのと同じ
+function need(ok, m, v) {
+  if (!ok || typeof v === "string") throw new Error(`${m}で書いてください（いまは ${JSON.stringify(v ?? null)}）`);
+}
+
 // キーの並び [[時刻, 値, ease], ...] → [{t, v, ease}]。数 1 つなら、ずっとその値。書いていなければ null
 function toKeys(a, where, T = (t) => t) {
   if (a == null || (Array.isArray(a) && !a.length)) return null;
@@ -154,6 +160,7 @@ async function main() {
   const S = scene.frameFit === "height" ? H / VB[3] : W / VB[2];
   const OX = scene.frameFit ? W / 2 - (VB[0] + VB[2] / 2) * S : -VB[0] * S, OY = scene.frameFit ? H / 2 - (VB[1] + VB[3] / 2) * S : -VB[1] * S;   // 撮る枠の真ん中を画面の真ん中に
   const fov = scene.fov || 30;
+  if (!unset(scene.focusDepth)) need(scene.focusDepth > 0, "focusDepth は、0 より大きい数", scene.focusDepth);
   const focus = scene.focusDepth || 8;   // カメラの pan・zoom を測る面の距離
   const kAt = (d) => (2 * d * Math.tan((fov * Math.PI) / 360)) / H; // 出力 1px → その距離での世界の長さ
 
@@ -950,6 +957,7 @@ async function main() {
 
   for (const L of view.layers || scene.layers) {
     const d = L.depth;
+    need(d > 0, `層 ${L.id} の depth（カメラからの距離）は、0 より大きい数`, d);
     const k = kAt(d);
     const lit = litIds.has(L.id);
     const shift = LS ? (d - focus) * (LS.depthShift || 0) : 0;   // 奥の層ほど帯の当たる位置がずれる
@@ -1380,6 +1388,8 @@ async function main() {
   //   bumps: {every, pair, amp, decay, from, to, sound}   ガタン・ゴトンのような短い揺れ（pair 秒あけて 2 回）
   //   wave: {amp, period, phase, from, to, fade}   ゆっくり揺れる（いくつか並べると、時刻で揺れ方を替えられる）
   //   layer か layers（複数）で層を選ぶ
+  need(unset(view.anim) || Array.isArray(view.anim) && view.anim.every((A) => A && A.prop && (A.layer || A.layers)),
+    'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び（layer と prop は、どれにも要ります）', view.anim);
   const anim = {};
   const bumpTimes = [];
   // 数で書く所の点検（bgguide.py の _nums と同じ決まり・同じ文）。null は、書いていないのと同じ。書きまちがいの数は、層が消えたり、見立てとずれたりする
@@ -1391,11 +1401,12 @@ async function main() {
   for (const A of view.anim || []) {
     const who = `${(A.layers || [A.layer]).join("・")} の ${A.prop}`;
     // wave は 1 つか、いくつか（[{...}, {...}]）。from・to（時刻）の間だけ揺らす（fade 秒で出入り。歩く・止まる・走るで揺れを替える）
-    for (const w of [].concat(A.wave || [])) {
+    const ws = A.wave == null || A.wave === false ? [] : [].concat(A.wave);
+    for (const w of ws) {
       nums(`anim の wave（${who}）`, w, ["amp", "period"], ["phase", "fade"]);
       if (!w.period) throw new Error(`anim の wave（${who}）: period（1 回揺れる秒）は、0 でない数で書いてください`);
     }
-    const waves = [].concat(A.wave || []).map((w) => ({ ...w, t0: w.from != null ? T(w.from) : -Infinity, t1: w.to != null ? T(w.to) : Infinity, fade: w.fade ?? 0.12 }));
+    const waves = ws.map((w) => ({ ...w, t0: w.from != null ? T(w.from) : -Infinity, t1: w.to != null ? T(w.to) : Infinity, fade: w.fade ?? 0.12 }));
     const tr = { keys: A.keys != null ? toKeys(A.keys, `anim（${who}）の keys`, T) : null, wave: waves.length ? waves : null, bumps: null };
     if (A.bumps != null && A.bumps !== false) {
       const B = A.bumps;
@@ -1436,9 +1447,17 @@ async function main() {
   // camKeysOf: カメラのキーの表 → (t) => {x, y, zoom, orbit, tilt, roll}
   const CAM_PROPS = ["x", "y", "zoom", "orbit", "tilt", "roll"];
   const CAM_DFLT = { x: 0, y: 0, zoom: 1, orbit: 0, tilt: 0, roll: 0 };
-  function camKeysOf(list, tf) {
+  function camKeysOf(list, tf, where = "camera") {
     const K = {};
-    for (const c of list || [{ t: 0 }]) for (const p of CAM_PROPS) if (c[p] !== undefined) (K[p] ||= []).push({ t: tf(c.t), v: c[p], ease: c.ease });
+    if (unset(list)) list = [{ t: 0 }];
+    need(Array.isArray(list) && list.every((c) => c && typeof c === "object" && !Array.isArray(c)), `${where} は、[{"t": 0, "zoom": 1}, ...] の並び`, list);
+    list.forEach((c, i) => {
+      need(c.t != null, `${where} の ${i + 1} つ目: t は、時刻`, null);
+      for (const p of CAM_PROPS) if (c[p] != null) {
+        need(typeof c[p] === "number" && (p !== "zoom" || c[p] > 0), `${where} の ${i + 1} つ目: ${p} は、${p === "zoom" ? "0 より大きい数（1 で画面ちょうど）" : "数"}`, c[p]);
+        (K[p] ||= []).push({ t: tf(c.t), v: c[p], ease: c.ease });
+      }
+    });
     for (const p in K) K[p].sort((a, b) => a.t - b.t);
     return (t) => Object.fromEntries(CAM_PROPS.map((p) => [p, K[p] ? sample(K[p], t) : CAM_DFLT[p]]));
   }
@@ -1495,7 +1514,7 @@ async function main() {
       const p0 = T(S.play ? S.play[0] : 0);
       const seg = { ...S, start: t0, p0, p1: S.play ? T(S.play[1]) : p0 + S.dur * (S.speed || 1), gridIds: new Set(S.grid || []) };
       if (S.panel) seg.panelImgs = await Promise.all((S.panel.frames || []).map((f) => loadImage(BASE + f)));
-      seg.cam = S.camera === "story" || !S.camera ? null : camKeysOf(S.camera, (x) => x);
+      seg.cam = S.camera === "story" || !S.camera ? null : camKeysOf(S.camera, (x) => x, "after の camera");
       seg.spreadKeys = toKeys(S.spread, "after の spread");
       // reveal: [[秒, "層の id" か ["id", ...]], ...] … そのパートでは、書いた層だけを、書いた秒から 1 枚ずつ出す
       if (S.reveal) {

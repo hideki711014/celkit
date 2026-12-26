@@ -26,14 +26,15 @@ import hashlib
 import json
 import math
 import re
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .scene import Scene, make_time
+from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig
-from .util import read_json
+from .util import is_num, read_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -63,15 +64,11 @@ def _sample(keys: list, t: float, dflt: float) -> float:
     return keys[-1][1]
 
 
-def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
-
-
 def _to_keys(a, where: str, T) -> list:
     """キーの並び [[時刻, 値, ease], ...] か、数 1 つ（player/stage.js の toKeys と同じ決まり・同じ文）"""
-    if a is None or _num(a):
+    if a is None or is_num(a):
         return [] if a is None else [[0.0, a, None]]
-    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) > 1 and _num(k[1]) for k in a):
+    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) > 1 and is_num(k[1]) for k in a):
         raise SystemExit(f"{where} は、[[時刻, 値], ...] の並びか、数 1 つで書いてください（いまは {json.dumps(a, ensure_ascii=False)}）")
     return sorted(([T(k[0]), k[1], k[2] if len(k) > 2 else None] for k in a), key=lambda k: k[0])
 
@@ -82,7 +79,7 @@ def _nums(where: str, o, need: tuple, may: tuple) -> None:
         raise SystemExit(f"{where}は、{{ }} で書いてください")
     for k in (*need, *may):
         v = o.get(k)
-        if k in need if v is None else not _num(v):
+        if k in need if v is None else not is_num(v):
             raise SystemExit(f"{where}: {k} は、数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
 
 
@@ -121,7 +118,7 @@ def scene_windows(sc: Scene) -> tuple[list[dict], list[str]]:
     F = float(D.get("focusDepth") or 8)
     dur, lines = _length(sc)
     T = make_time(lines, dur, D.get("times"))
-    cam = {p: sorted(([T(c["t"]), float(c[p]), c.get("ease")] for c in D.get("camera") or [] if p in c), key=lambda k: k[0])
+    cam = {p: sorted(([T(c["t"]), float(c[p]), c.get("ease")] for c in D.get("camera") or [] if c.get(p) is not None), key=lambda k: k[0])
            for p in ("x", "y", "zoom", "orbit", "tilt", "roll")}
     anim: dict = {}
     for A in D.get("anim") or []:
@@ -147,6 +144,8 @@ def scene_windows(sc: Scene) -> tuple[list[dict], list[str]]:
         for p in ("x", "y"):
             for w in _list(A.get(p, {}).get("wave")):
                 _nums(f"anim の wave（{L['id']} の {p}）", w, ("amp", "period"), ("phase", "fade"))
+                if not w["period"]:
+                    raise SystemExit(f"anim の wave（{L['id']} の {p}）: period（1 回揺れる秒）は、0 でない数で書いてください")
         amp = {p: sum(abs(w["amp"]) for w in _list(A.get(p, {}).get("wave"))) for p in ("x", "y")}
         bump = {p: _bumps(A.get(p, {}).get("bumps"), T, ts, f"{L['id']} の {p}") for p in ("x", "y")}
         win, gone = [], []                                       # gone: 層がカメラの後ろにあるコマ（寄って通りぬける・引いて前に出てくる）
@@ -215,7 +214,7 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
 
 
 def _list(v):
-    return v if isinstance(v, list) else [v] if v else []
+    return [] if unset(v) else v if isinstance(v, list) else [v]
 
 
 # ---------------------------------------------------------------- 描く範囲
@@ -318,6 +317,15 @@ def draw_frames(rec: dict, P: dict, under: Path | None, out: Path) -> None:
         g.text((b[0] + 14, b[1] + dy), name, fill=c, font=ft, stroke_width=3, stroke_fill="white")
     out.parent.mkdir(parents=True, exist_ok=True)
     im.save(out)
+
+
+def _old_size(was: dict, P: dict, W: int, H: int) -> list | None:
+    """size のない控え（前の版）の、描いたときの画面の大きさ。カメラが同じなら、範囲の比が、そのまま画面の大きさの比になる（1/2・2/3・1・3/2・2 倍など）"""
+    f = was["rect"][2] / P["rect"][2]
+    q = Fraction(f).limit_denominator(4)
+    same = was.get("near") == P["near"] and abs(f - q) < 5e-4 and all(abs(a - b * f) < 0.5 for a, b in zip(was["rect"], P["rect"]))
+    w, h = W * q, H * q
+    return [int(w), int(h)] if same and w.denominator == h.denominator == 1 else None
 
 
 def _over(rect, win) -> dict:
@@ -474,7 +482,10 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         old_sigs = [was["old"]] if isinstance(was.get("old"), str) else was.get("old") or []        # old: 描き直す前の絵の印
         img, fresh = _painted(art, r, old_sigs)
         W, H = r["size"]
-        w0, h0 = was.get("size") or (W, H)            # 範囲（rect）は、決めたときの画面の px。size だけを替えたら、いまの px に直す（前の版の控えには size がない）
+        guess = None if not was or was.get("size") else _old_size(was, P, W, H)       # 前の版の控えには size がない
+        if guess:
+            was["size"], add = guess, True
+        w0, h0 = was.get("size") or (W, H)            # 範囲（rect）は、決めたときの画面の px。size だけを替えたら、いまの px に直す
         again = r["id"] in (redo or []) or (bool(was.get("wait")) and not (img and fresh))            # wait: 描き直しの途中で、下絵を待っている
         if again:
             old_sigs, img = [_file_sig(p) for p in _files(art, r)] if r["id"] in (redo or []) else old_sigs, None
@@ -483,8 +494,6 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             f = H / h0 if data.get("frameFit") == "height" else W / w0
             was = {**was, "rect": [v * f for v in was["rect"]]}
             over = _over(was["rect"], r["win"])
-            if not was.get("size") and not over:
-                kept[key(r)]["size"], add = [W, H], True
             P = {**was, "need": round(was["rect"][2] * P["near"]), "near": P["near"]}
         got = None if ours or again or old_sigs else ((img, now_film(r, img)) if img else None) if film else now(r, art, cfg, data.get("frameFit"))
         if got:                                       # もう絵のある層: 足りているかだけを見る（bgs.layers に書いた層は、描く文も続けて出す）
@@ -525,6 +534,9 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
                 print(f"    ⚠ 描いたあとに{'画面の縦横比' if shape else 'カメラ'}が変わり、絵のはしが見えます（{'・'.join(bad)}）。{'画面' if shape else 'カメラ'}を戻すか、描き直してください（--redo {r['id']}）")
             elif shape:
                 print(f"    ⚠ 描いたあとに画面の縦横比が変わりました（{w0}×{h0} → {W}×{H}）。はしは見えませんが、物の置き場所が合うかを、上の図で見てください")
+            if not was.get("size"):
+                print(f"    ⚠ 前の版の控えなので、描いたときの画面の大きさが分かりません。いまの {W}×{H} とみて数えました。ちがうときは、{kept_p} の \"{key(r)}\" に"
+                      f' "size": [横, 縦] を書き足して、もう一度')
             write = "このまま置くなら（はしが見えます）、" if bad else ""
             if r.get("through"):
                 print(f"    ⚠ {r['through']}")

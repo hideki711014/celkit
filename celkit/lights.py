@@ -46,7 +46,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import read_json
+from .util import is_num, read_json
 
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
@@ -404,10 +404,10 @@ def check_spec(art: Path, name: str, s: dict) -> None:
         if not (art / v).is_file():
             bad(f"{k} の絵がありません: {art / v}")
 
-    def num(k, v, n=0):   # n: 数がいくつ並ぶか（0 は数 1 つ）
-        ok = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)
+    def num(k, v, n=0, ok=is_num, kind="数"):   # n: 数がいくつ並ぶか（0 は数 1 つ）
         if not (isinstance(v, list) and len(v) == n and all(map(ok, v)) if n else ok(v)):
-            bad(f"{k} は、{f'数 {n} つを [ ] に並べて' if n else '数で'}書きます（いまは {json.dumps(v, ensure_ascii=False)}）")
+            bad(f"{k} は、{kind}{f' {n} つを [ ] に並べて' if n else 'で'}書きます（いまは {json.dumps(v, ensure_ascii=False)}）")
+    pos, whole = (lambda x: is_num(x) and x > 0), (lambda x: type(x) is int)
 
     def named(k, v, eg):
         if not isinstance(v, dict) or not v:
@@ -419,14 +419,28 @@ def check_spec(art: Path, name: str, s: dict) -> None:
     for k, v in [("base", s["base"]), *((f"off.{k}", v) for k, v in off), *((k, s[k]) for k in ("normal", "wet") if s.get(k))]:
         pic(k, v)
     if s.get("size"):
-        num("size", s["size"], 2)
+        num("size", s["size"], 2, lambda x: whole(x) and x > 0, "0 より大きい整数")
     for g in ("at", "foot"):
         for k, v in named(g, s[g], f'"{g}": {{"lampL": [x, y]}}') if s.get(g) else ():
+            if k not in s["off"]:
+                bad(f"{g} の {k} が、off にありません（あるのは {'・'.join(s['off'])}）")
             num(f"{g}.{k}", v, 2)
+    for k in ("residual", "splitPower", "fill"):
+        if s.get(k):
+            num(k, s[k], 0, pos, "0 より大きい数")
+    if s.get("neutral"):
+        for n, v in enumerate(dict(named("neutral", s["neutral"], '"neutral": {"ground": true, "boxes": [[x0, y0, x1, y1]]}')).get("boxes") or [], 1):
+            num(f"neutral.boxes の {n} つ目", v, 4, whole, "整数")
     if s.get("camera"):
         c = dict(named("camera", s["camera"], '"camera": {"height": 1.3, "horizon": 870, "focal": 2644}'))
-        for k in ("horizon", "height", "focal") if s.get("foot") else ("horizon",):
-            num(f"camera.{k}", c.get(k))
+        num("camera.horizon", c.get("horizon"))
+        for k in ("height", "focal") if s.get("foot") else ():
+            num(f"camera.{k}", c.get(k), 0, pos, "0 より大きい数")
+        if "cx" in c:
+            num("camera.cx", c["cx"])
+        for k, v in (s.get("foot") or {}).items():
+            if v[1] <= c["horizon"]:
+                bad(f"foot.{k}（灯りの真下の地面の点）は、地平線（camera.horizon の {c['horizon']}）より下に書きます（いまは {json.dumps(v)}）")
     for k, v in named("split", s["split"], '"split": {"far": {"farL": [x, y], "farR": [x, y]}}') if s.get("split") else ():
         if k not in s["off"]:
             bad(f"split の {k} が、off にありません（あるのは {'・'.join(s['off'])}）")
@@ -439,6 +453,10 @@ def check_spec(art: Path, name: str, s: dict) -> None:
             it = dict(named(f"props.items.{k}", it, '{"box": [x0, y0, x1, y1], "ground": 1135}'))
             num(f"props.items.{k}.box", it.get("box"), 4)
             num(f"props.items.{k}.ground", it.get("ground"))
+            if it.get("at"):
+                num(f"props.items.{k}.at", it["at"], 2)
+            if it.get("pivot", "left") not in ("left", "right"):
+                bad(f"props.items.{k}.pivot は left か right です（いまは {json.dumps(it['pivot'], ensure_ascii=False)}）")
 
 
 def run_set(art: Path, name: str, spec: dict) -> None:
@@ -478,6 +496,8 @@ def run_set(art: Path, name: str, spec: dict) -> None:
         ax, ay = at
         iy, ix = int(ay), int(ax)
         near = L[max(0, iy - 30):iy + 30, max(0, ix - 30):ix + 30].reshape(-1, 3).sum(axis=0)
+        if not near.any():                                          # 光る所が画面の外にある灯りは、画面に入った光の全部から色を決める
+            near = L.reshape(-1, 3).sum(axis=0)
         col = near / max(near.max(), 1e-9)
         info = {"at": at, "color": [round(float(c), 3) for c in col],
                 "energy": round(float((L @ LUM).mean()), 6)}

@@ -40,6 +40,11 @@ def strip_comments(text: str) -> str:
     return _COMMENT.sub(lambda m: m.group(1) or "", text)
 
 
+def is_num(v) -> bool:
+    """数か（true・false は数にしない）"""
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def read_json(path) -> dict:
     """人が書く設定のファイルを読む。説明書の例のように、// の説明が付いていてもよい。
     読めないときは、どのファイルの何行目かを出して止まる。"""
