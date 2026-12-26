@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, read_json, write_json
+from .util import is_num, read_json, read_kept, write_json
 
 
 _warned: set = set()   # 1 回だけ知らせる
@@ -1576,7 +1576,7 @@ def run(scene_dir: str) -> None:
                 continue
             if C.get("puppet"):  # 部品を動かして描いた歩き: 地面の速さは、描いたときに決まっている（ずらさない）
                 pj = art / "src" / "draw" / f"{P['name']}_{C['name']}.json"
-                info = json.loads(pj.read_text(encoding="utf-8"))
+                info = read_kept(pj, "python -m celkit puppet <場面> を動かしてください")
                 n = len(C["names"])
                 cycles[C["name"]] = {"poses": C["names"], "moves": [info["even"]] * n, "even": info["even"],
                                      "offsets": [0.0] * n, "step": C["step"], "facing": C["facing"]}

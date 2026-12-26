@@ -719,18 +719,24 @@ ARC = ("Moving parts travel along a natural curved path (an arc), not a straight
 BLINK = "In this drawing both eyes are closed (a blink in the middle of the motion), drawn as simple closed-eye lines."
 
 
-def fix_note(got: float, want: float) -> str:
-    """描けた中割りが、ねらった位置からずれていたときに、描き直しの指示に足す一言。"""
+def fix_note(got: float, want: float, blink: bool = False) -> str:
+    """描けた中割りが、ねらった位置からずれていたときに、描き直しの指示に足す一言。blink: 目をつむらせる絵（目は閉じたままにする）"""
     where = _frac_words(want)
     if got > want:
-        side, how = "END", ("LESS: a mouth that is opening is open less wide, eyes that are closing are less closed, "
-                            "a head that is turning is turned less")
+        side, how = "END", ("LESS: a mouth that is opening is open less wide, " + ("" if blink else "eyes that are closing are less closed, ")
+                            + "a head that is turning is turned less")
     else:
-        side, how = "START", ("MORE: a mouth that is opening is open wider, eyes that are closing are more closed, "
-                              "a head that is turning is turned more")
+        side, how = "START", ("MORE: a mouth that is opening is open wider, " + ("" if blink else "eyes that are closing are more closed, ")
+                              + "a head that is turning is turned more")
     return (f"IMPORTANT: a previous try of this drawing came out too close to the {side} drawing (the moving parts had moved "
             f"about {round(got * 100)}% of the way from START to END). This time move every moving part clearly {how}, "
-            f"so that it is really {where}.")
+            f"so that it is really {where}." + (" Both eyes stay fully closed." if blink else ""))
+
+
+# 目をつむる絵の割りの読み方。実際の振り向きの絵で、目の所を除いて測ると 1.02 が 1.03（頭の向きそのものが行きすぎていた）。
+# 頭を 6〜40 px 動かした絵の真ん中（0.50）で目だけを閉じると 0.50〜0.54、頭を止めて目だけを 6〜10 px 動かすと 0.16〜0.24
+BLINK_NOTE = ("目をつむる絵ですが、頭も動く組なら、目の分はこの数にほとんど入りません。頭の向きが前後のどちらかに寄っていないかを、絵を並べて見てください。"
+              "頭が止まって目だけが動く組では、この数は当てになりません")
 
 
 def between_prompt(P: dict, left: str, right: str, f: float, hint: str, blink: bool = False, mid: str = "") -> str:
@@ -1307,7 +1313,7 @@ def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> 
     s = RF["h"] / figs0[0]["h"]   # 1 枚目の背を ref の背に
     G = None
     if M["align"] == "guide":   # プリビズの下絵の .json（ます目ごとの置き場と、頭・靴の目じるし）
-        G = json.loads((art / M["guide"]).with_suffix(".json").read_text(encoding="utf-8"))
+        G = read_json((art / M["guide"]).with_suffix(".json"))
         ry = img.shape[0] / G["size"][1]   # 描けた紙（4K の清書も）と下絵の紙の大きさの比
         ks = []
         for mm, c in zip(masks, G["cells"]):
@@ -1466,7 +1472,7 @@ def _ends_guide(art: Path, P: dict, M: dict) -> Path:
 
     大きさは、2 枚とも同じ倍率にする（はじめの原画を人形の背に合わせた倍率。プリビズの下絵は、その縮尺）。
     1 枚ずつ人形の頭の高さに合わせると、原画の背が人形と少し違うだけで原画がのび縮みし、間の絵から原画へ移る所で背が変わる"""
-    G = json.loads((art / M["guide"]).with_suffix(".json").read_text(encoding="utf-8"))
+    G = read_json((art / M["guide"]).with_suffix(".json"))
     img = _imread(art / M["guide"])
     cols, rows = M["grid"]
     H, W = img.shape[:2]
@@ -1698,7 +1704,7 @@ def _generate(out: Path, prompt: str, refs: list[Path]) -> tuple[bool, str]:
 
 class Job:
     def __init__(self, P, pose, kind, refs, prompt, rel=None):
-        self.P, self.pose, self.kind, self.refs, self.prompt, self.rel = P, pose, kind, refs, prompt, rel
+        self.P, self.pose, self.kind, self.refs, self.prompt, self.rel, self.blink = P, pose, kind, refs, prompt, rel, False
 
 
 def _ready_jobs(art: Path, P: dict, have: set, only: set | None) -> list[Job]:
@@ -1738,6 +1744,7 @@ def _ready_jobs(art: Path, P: dict, have: set, only: set | None) -> list[Job]:
                 blink = B["blink"] and mid  # 目パチは真ん中の絵だけ（そのまわりの絵は、真ん中から割るので半目になる）
                 prompt = between_prompt(P, l, r, rel, B["hint"], blink, B["mid"] if mid else "")
                 jobs.append(Job(P, n, "中割り", [l, r], prompt, rel))
+                jobs[-1].blink = blink
     for M in _move_specs(D):  # 動きの紙: 見本（model か基準のポーズ）と下絵で、紙ごと 1 回で描かせる
         ref = M["ref"] or P["base"]
         if ref not in have or all(n in have for n in M["names"]):
@@ -1784,7 +1791,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     logp = art / "src" / "draw" / "draw.json"
-    log = json.loads(logp.read_text(encoding="utf-8")) if logp.exists() else {}
+    log = read_json(logp) if logp.exists() else {}
     people = [P for P in spec.get("poses", []) if P.get("draw")]
     if not people:
         print("  art.json の poses に draw がありません")
@@ -2108,7 +2115,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             # ねらった位置からずれていたら、どちらにずれたかを書き足して描き直し、近いほうを残す
             n += 1
             new = raw.with_name(raw.stem + ".new.png")
-            prompt = job.prompt + " " + fix_note(R["split"], R["want"])
+            prompt = job.prompt + " " + fix_note(R["split"], R["want"], job.blink)
             ok, err = generate(job, new, prompt, ins)
             R2, tmp = place_best(new) if ok else (None, None)
             if R2 is not None and abs(R2.get("split", 9) - R2.get("want", 0)) < abs(R["split"] - R["want"]):
@@ -2244,6 +2251,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                             f"、1 回目 {R['first']:.2f} から描き直した）" if R.get("first") is not None else "）")
                     print(f"  ✓ {key}: 大きさ {R['size']:.3f} 回転 {R['rot']:+.2f}° 合う点 {R['inliers']}{sp}"
                           + (f" 色の直し RGB {R['color']}" if R.get("color") else "") + (f"  ⚠ {w}" if w else ""))
+                    if job.blink and "割りの位置" in w:
+                        print(f"      {BLINK_NOTE}")
                 else:
                     fails += 1
                     print(f"  ✗ {key}: {w}（src/draw/raw/ に描けた絵はある）\n"
@@ -2283,7 +2292,7 @@ def check(scene_dir: str) -> None:
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     logp = art / "src" / "draw" / "draw.json"
-    log = json.loads(logp.read_text(encoding="utf-8")) if logp.exists() else {}
+    log = read_json(logp) if logp.exists() else {}
     for P in [P for P in spec.get("poses", []) if P.get("draw")]:
         box, _ = _crop_box(art, P)
 
@@ -2320,6 +2329,14 @@ def check(scene_dir: str) -> None:
             if A is None or Z is None:
                 continue
             print(f"  {P['name']}: {B['a']} → {B['b']}")
+            where, split, bad = {B["a"]: 0.0, B["b"]: 1.0, **dict(zip(B["names"], B["at"]))}, {}, []
+            for f, n in zip(B["at"], B["names"]):          # 割り: もとにした 2 枚の間のどこにいるか（もとの絵に ⚠ が付くかを、先に全部見る）
+                refs = log.get(f"{P['name']}_{n}", {}).get("refs") or []
+                if len(refs) == 2 and all(r in where for r in refs) and all(img(r) is not None for r in (n, *refs)):
+                    sp, (l, r) = split_of(img(refs[0]), img(n), img(refs[1]), box), (where[r] for r in refs)
+                    if sp is not None:
+                        split[n] = (sp, (f - l) / (r - l), refs)
+                        bad += [n] if abs(sp - split[n][1]) > SPLIT_TOL else []
             for f, n in zip(B["at"], B["names"]):
                 X = img(n)
                 if X is None:
@@ -2327,18 +2344,24 @@ def check(scene_dir: str) -> None:
                     continue
                 pos = split_of(A, X, Z, box)
                 line = f"    {_tag(f)}  位置 {pos:.2f}（ねらい {f:.2f}）" if pos is not None else f"    {_tag(f)}"
-                refs = log.get(f"{P['name']}_{n}", {}).get("refs")
-                if refs and len(refs) == 2 and img(refs[0]) is not None and img(refs[1]) is not None:
-                    L, R = (f if r == B["a"] else (1.0 if r == B["b"] else next(
-                        (g for g, m in zip(B["at"], B["names"]) if m == r), None)) for r in refs)
-                    sp = split_of(img(refs[0]), X, img(refs[1]), box)
-                    if sp is not None and L is not None and R is not None:
-                        want = (f - (0.0 if refs[0] == B["a"] else L)) / ((1.0 if refs[1] == B["b"] else R) - (0.0 if refs[0] == B["a"] else L))
-                        bad = "  ⚠" if abs(sp - want) > SPLIT_TOL else ""
-                        line += f"  割り {sp:.2f}（{refs[0]} と {refs[1]} の間で、ねらい {want:.2f}）{bad}"
+                if n in split:
+                    sp, want, refs = split[n]
+                    line += f"  割り {sp:.2f}（{refs[0]} と {refs[1]} の間で、ねらい {want:.2f}）" + ("  ⚠" if n in bad else "")
+                    if any(r in bad for r in refs):
+                        line += f"  ← もとにした {'・'.join(r for r in refs if r in bad)} に ⚠ があるので、先にそちらを見る"
                 if n not in B["shown"]:
                     line += "  （見せない下書き）"
                 print(line)
+            if bad:
+                again, grow = list(bad), True
+                while grow:                                # ずれた絵と、それをもとに割った絵
+                    more = [n for n, (_, _, refs) in split.items() if n not in again and any(r in again for r in refs)]
+                    again, grow = again + more, bool(more)
+                print("    ⚠ ねらいから 0.2 より離れています。前後の絵と並べて、顔の向き・髪の先・手の位置がどちらかに寄っていないかを見てください"
+                      "（首振りの真ん中の正面の顔のように、前後のどちらにも似ない絵では、合っていても離れることがあります）。\n"
+                      f"      寄っていたら、そこから割った絵も一緒に描き直します: --redo {' '.join(P['name'] + '_' + n for n in again)}")
+                if B["blink"] and any(where[n] == 0.5 for n in bad):
+                    print(f"      {BLINK_NOTE}")
             seq = [B["a"]] + B["shown"] + [B["b"]]
             ims = [img(s) for s in seq]
             if all(i is not None for i in ims):

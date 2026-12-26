@@ -597,12 +597,14 @@ async function main() {
       #include <colorspace_fragment>
     }`;
 
-  // 元の絵の座標（src px）→ 出力 px。scale はセルの中心、overscan は画面の中心を基準に広げる
-  function mapper(L, box) {
-    const ov = L.overscan || 1, sc = L.scale || 1, mv = L.move || [0, 0];
-    const ccx = (box[0] + box[2] / 2) * S + OX, ccy = (box[1] + box[3] / 2) * S + OY;
-    const cx = W / 2 + (ccx - W / 2) * ov + mv[0], cy = H / 2 + (ccy - H / 2) * ov + mv[1];
-    return { cx, cy, celScale: S * sc * ov, pt: (x, y) => [cx + (x * S + OX - ccx) * sc * ov, cy + (y * S + OY - ccy) * sc * ov] };
+  // 元の絵の座標（src px）→ 出力 px。overscan は画面の中心、scale は scaleAt（元の絵の px。書かなければ、描いてある所の真ん中）を基準に広げる。
+  //   base: ポーズの層の、はじめのポーズの範囲。どのポーズも同じ点を基準にする（ポーズごとの真ん中を基準にすると、しゃがむと足が浮き、歩くと足がすべる）
+  function mapper(L, box, base = box) {
+    const ov = L.overscan || 1, sc = L.scale || 1, mv = L.move || [0, 0], mid = (b) => [b[0] + b[2] / 2, b[1] + b[3] / 2];
+    const at = L.scaleAt || mid(sc === 1 ? box : base), px = at[0] * S + OX, py = at[1] * S + OY;
+    const ox = W / 2 + (px - W / 2) * ov + mv[0], oy = H / 2 + (py - H / 2) * ov + mv[1];
+    const pt = (x, y) => [ox + (x * S + OX - px) * sc * ov, oy + (y * S + OY - py) * sc * ov], [cx, cy] = pt(...mid(box));
+    return { cx, cy, celScale: S * sc * ov, pt };
   }
   const toLocal = (k, x, y) => [(x - W / 2) * k, -(y - H / 2) * k];
 
@@ -973,6 +975,7 @@ async function main() {
     need(isMap(L) && isText(L.id), `layers の ${i + 1} つ目は、{"id": "層の名前", "cel": "絵の名前", "depth": 8} のような形`, L);
     const d = L.depth;
     need(typeof d === "number" && d > 0, `層 ${L.id} の depth（カメラからの距離）は、0 より大きい数`, d);
+    need(unset(L.scaleAt) || Array.isArray(L.scaleAt) && L.scaleAt.length === 2 && L.scaleAt.every(Number.isFinite), `層 ${L.id} の scaleAt（scale の中心）は、元の絵の px の [横, 縦]`, L.scaleAt);
     const k = kAt(d);
     const lit = litIds.has(L.id);
     const shift = LS ? (d - focus) * (LS.depthShift || 0) : 0;   // 奥の層ほど帯の当たる位置がずれる
@@ -1179,7 +1182,7 @@ async function main() {
         if (!cel) throw new Error("セルがありません: " + celName);
         const im = await loadImage(BASE + "art/" + cel.file);
         const { canvas, pad } = imageToCanvas(im, L.blur || 0);
-        const M = mapper(L, cel.box);
+        const M = mapper(L, cel.box, main ? box : cel.box);   // box は、はじめのポーズの範囲
         celScale = M.celScale;
         const mw = canvas.width * celScale, mh = canvas.height * celScale;
         const hmap = lit ? heightMap(canvas) : null;

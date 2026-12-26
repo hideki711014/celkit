@@ -58,7 +58,7 @@ import types as _t
 import webbrowser
 from pathlib import Path
 
-from .util import Before, half, read_json, write_json
+from .util import Before, half, read_json, read_kept, write_json
 
 PLAYER = Path(__file__).resolve().parent / "player"
 
@@ -102,7 +102,7 @@ def memory_file(d: Path, cfg: dict) -> Path | None:
 def memory_load(f: Path | None) -> list[dict]:
     if not f or not f.is_file():
         return []
-    return json.loads(f.read_text(encoding="utf-8")).get("notes", [])
+    return read_json(f).get("notes", [])
 
 
 def memory_add(f: Path, text: str) -> bool:
@@ -166,7 +166,7 @@ def drawn(base: Path, sc: dict, who: str, kind: str = "mouth") -> set[str] | Non
     f = base / "art" / "cels" / "index.json"
     if not f.is_file():
         return None
-    parts = json.loads(f.read_text(encoding="utf-8")).get("parts", {})
+    parts = read_json(f).get("parts", {})
     for L in sc.get("layers", []):
         for P in L.get("parts", []) or []:
             t = P.get("track")
@@ -184,7 +184,7 @@ def lipsync_config(d: Path, base: Path, sc: dict, cfg: dict, who: str) -> dict:
         vf = d / mine.get("vowels", "vowels.json")
         if not vf.is_file():
             raise SystemExit(f"{vf} がありません。先に python -m celkit vowels {d} で、声の響きから母音を見分ける見本を作ってください")
-        lip["vowels"] = json.loads(vf.read_text(encoding="utf-8"))
+        lip["vowels"] = read_json(vf)
         have = drawn(base, sc, who)
         if have:
             m = dict(lip.get("map") or {})
@@ -625,11 +625,13 @@ def _pcm24(path: Path) -> bytes:
 
 
 def fake_clips(base: Path, sc: dict) -> list[Path | None]:
-    """--fake で流す、台詞ごとの声: 台詞の "file"（用意した音）か、celkit voice で作った build/voice/ の声。まだないものは None。"""
-    out = []
+    """--fake で流す、台詞ごとの声: 台詞の "file"（用意した音）か、celkit voice で作った build/voice/ の声。
+    まだないもの・声を作ったあとで台本が変わったもの（文と声が合わない）は None。"""
+    out, made = [], read_kept(base / "build" / "lines.json").get("lines") or []
     for i, L in enumerate(sc.get("lines") or []):
         f = base / L["file"] if L.get("file") else base / "build" / "voice" / f"{i:02d}_{L.get('who')}.wav"
-        out.append(f if f.is_file() else None)
+        old = not L.get("file") and i < len(made) and any(L.get(k) != made[i].get(k) for k in ("who", "text"))
+        out.append(f if f.is_file() and not old else None)
     return out
 
 

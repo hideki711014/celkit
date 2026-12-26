@@ -216,4 +216,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as e:
+        if type(e).__name__ != "UnidentifiedImageError":
+            raise
+        raise SystemExit(f"絵として読めないファイルがあります（こわれているか、書きかけです）: {e}")

@@ -44,7 +44,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .util import Before, print_of, write_json
+from .util import Before, lacking, must_have, print_of, read_kept, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -104,7 +104,7 @@ def load_key_sheets(cfg: dict, out: Path) -> dict:
         cells = []
         for p in [kd / f"{c['name']}_sheet.json", *sorted(kd.glob(f"{c['name']}@*_sheet.json"))]:
             if p.exists():
-                S = json.loads(p.read_text(encoding="utf-8"))
+                S = read_kept(p, "python -m celkit previz <場面> --keys を動かすと、作り直します")
                 cells += [{**x, "sheet": S.get("sheet", c["name"])} for x in S["cells"]]
         if cells:
             res[c["name"]] = {"cut": c["name"], "cells": sorted(cells, key=lambda x: x["i"])}
@@ -531,12 +531,12 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     seq: {カット: [(カットの中のコマ, 絵の名前), …]}（絵は art/src/draw/<name>_<絵の名前>.png、まわりを広げた台紙）
     bg: (カット, コマ) → 背景の絵（Path か None）。あれば、絵の緑を抜いて背景に重ねる。labels・clicks_on で字と音を消せる
     fg: (カット, コマ) → 人物より手前の物の絵（透明度つきの Path か None）。あれば、描いた絵の上に重ねる"""
-    from .previz import _beat_times, _clicks
+    from .previz import _beat_times, _clicks, shot_frames
     from .render import write_movie
     fps = int(cfg.get("fps", 24))
-    meta = json.loads((out / "keys" / "keys.json").read_text(encoding="utf-8"))
+    meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
     ox, oy = meta["offset"]
-    beats = json.loads((out / "beats.json").read_text(encoding="utf-8")) if (out / "beats.json").exists() else {}
+    beats = read_kept(out / "beats.json")
     tmp = mp4.with_name("_" + mp4.stem)
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -551,6 +551,9 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
         n = max(1, round((cut["to"] - cut["from"]) * fps))
         hold = int(round(float(cut.get("hold", 0)) * fps))
         cache, pcache, fcache = {}, {}, {}
+        dolls = [out / cut["name"] / f"{i:04d}.png" for i in range(shot_frames(cut, fps))]
+        if not have or have[0][0] > 0:                 # 描いた絵がまだない所は、プリビズの人形のコマを見せる
+            must_have(dolls[: have[0][0]] if have else dolls, f"{cut['name']} のプリビズのコマ", "先に python -m celkit previz <場面> を動かしてください")
         for i in range(n + hold):
             ii = min(i, n - 1)
             ks = [x for x in have if x[0] <= ii]
@@ -589,7 +592,7 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
                     fr = cache[nm].copy()
                 lab = f"{cut['name']}  {nm}"
             else:
-                fr = Image.open(out / cut["name"] / f"{ii:04d}.png").convert("RGB").resize((w, h), Image.LANCZOS)
+                fr = Image.open(dolls[min(ii, len(dolls) - 1)]).convert("RGB").resize((w, h), Image.LANCZOS)
                 lab = f"{cut['name']}  previz"
             t = cut["from"] + ii / fps
             d = ImageDraw.Draw(fr)
@@ -618,6 +621,11 @@ def genga_movie(art: Path, out: Path, cfg: dict, sheets: dict, name: str) -> Pat
     """原画撮: 原画だけで動かした下見"""
     seq = {k: [(c["i"], c["name"]) for c in S["cells"]] for k, S in sheets.items()}
     return seq_movie(art, out, cfg, seq, name, out / "keys" / "genga.mp4")
+
+
+def doll_files(kd: Path, cut: str, idx) -> list[Path]:
+    """人形の写し（原画は keys/、中割りは inbetween/）のファイル"""
+    return [kd / f"{cut}_{i:04d}.png" for i in idx]
 
 
 def doll_sigs(art: Path, cfg: dict) -> dict:
@@ -652,10 +660,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         groups = {k: v for k, v in groups.items() if k in only or v["cut"] in only}
     idx = {k: v for k, v in key_indices(cfg, fps).items() if k in {g["cut"] for g in groups.values()}}
     kp = out / "keys" / "keys.json"
-    meta = json.loads(kp.read_text(encoding="utf-8")) if kp.exists() else {"cuts": {}}
+    meta = {"cuts": {}, **read_kept(kp)}
     sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     stale = [k for k, v in idx.items()
-             if [r["i"] for r in meta["cuts"].get(k, [])] != v or not same_doll(had.get(k), sig[k], ("props",)) or meta.get("size") != [W, H]]
+             if [r["i"] for r in meta["cuts"].get(k, [])] != v or lacking(doll_files(kp.parent, k, v)) or not same_doll(had.get(k), sig[k], ("props",)) or meta.get("size") != [W, H]]
     print(f"[previz --keys] 原画 {sum(len(g['idx']) for g in groups.values())} 枚（" + "、".join(f"{k} {len(g['idx'])} 枚" for k, g in groups.items()) + "）")
     if stale:
         if dry and not nb3:
@@ -669,10 +677,11 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         if kp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
             write_json(kp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_keys.json")
-        meta = json.loads(kp.read_text(encoding="utf-8"))
+        must_have([p for k in stale for p in doll_files(kp.parent, k, idx[k])], "原画の人形の写し")
+        meta = read_kept(kp, "もう一度動かしてください")
         meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(kp, meta, indent=None)
-    beats = json.loads((out / "beats.json").read_text(encoding="utf-8")) if (out / "beats.json").exists() else None
+    beats = read_kept(out / "beats.json") or None
     sheets = build_sheets(out, meta, cfg, beats, only=set(groups))
     if not nb3:
         return
@@ -749,8 +758,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         print(f"    見直しの紙 → {check_sheet(art, out, S, name)}")
     if report:
         pj = out / "keys" / "placed.json"   # --only で一部だけ置いたときも、ほかの紙の記録は残す
-        prev = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
-        write_json(pj, {**prev, **report})
+        write_json(pj, {**read_kept(pj), **report})
         mp4 = genga_movie(art, out, cfg, load_key_sheets(cfg, out), name)
         if mp4:
             print(f"  原画撮（原画だけで動かした下見）→ {mp4}")

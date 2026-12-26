@@ -72,7 +72,6 @@ fx の at はカットの中のコマ番号か、露出の表の絵の名前（�
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -83,9 +82,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import effects as EF
 from .previz import cam_u, load_cfg, motion_index
-from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, plate_path, push_start
+from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import drop, is_num, made_from, print_of, save_made, unmark, write_json
+from .util import drop, is_num, load_made, must_have, print_of, read_kept, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -400,10 +399,10 @@ class CutEditor:
         self.fps = int(cfg.get("fps", 24))
         self.W, self.H = cfg.get("size", [1920, 1080])
         self.person = (cfg.get("draw") or {}).get("name", "dancer")
-        meta = json.loads((self.out / "keys" / "keys.json").read_text(encoding="utf-8"))
+        meta = read_kept(self.out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
         self.ox, self.oy = meta["offset"]
         mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
-        self.mot = json.loads(mp.read_text(encoding="utf-8"))["joints"]
+        self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください")["joints"]
         cn = cut["name"]
         self.n_prev = max(1, round((cut["to"] - cut["from"]) * self.fps))
         src = {nm: i for i, nm in seq.get(cn, [])}
@@ -534,8 +533,9 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{nm}{'_mix' if mix else ''}.png"
-            if made_from(cp, [src], mix or None, own=True):
-                self.cache[nm] = Image.open(cp).convert("RGBA")
+            im = load_made(cp, [src], mix or None)
+            if im is not None:
+                self.cache[nm] = im.convert("RGBA")
                 return self.cache[nm]
             rgb = np.asarray(Image.open(src).convert("RGB"))
             if mix:
@@ -616,8 +616,8 @@ class CutEditor:
         frames = parse_sheet(o["sheet"], cn)
         if len(frames) != self.n:
             raise SystemExit(f"edit.cuts.{cn}.others の {o['name']} の露出の表は {len(frames)} コマ（主の表の {self.n} コマにそろえる）")
-        meta = json.loads((self.art / o["keys"]).read_text(encoding="utf-8"))
-        mot = json.loads((self.art / o["motion"]).read_text(encoding="utf-8"))["joints"]
+        meta = read_kept(self.art / o["keys"], f"edit.cuts.{cn}.others の keys（人形の一覧）を確かめてください")
+        mot = read_kept(self.art / o["motion"], f"edit.cuts.{cn}.others の motion（人形の関節）を確かめてください")["joints"]
         src = {}
         for nm in set(frames):
             short = nm[len(cn):]
@@ -641,12 +641,12 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{O['name']}_{nm}.png"
-            if made_from(cp, [src], own=True):
-                im = Image.open(cp).convert("RGBA")
-            else:
+            im = load_made(cp, [src])
+            if im is None:
                 fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
                 im = to_rgba(fg, a)
                 save_made(im, cp, [src])
+            im = im.convert("RGBA")
             ys, xs = np.nonzero(np.asarray(im.getchannel("A")) > 0)
             O["cels"][nm] = (im, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
         return O["cels"][nm]
@@ -1132,6 +1132,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     for sp in used:
         sfx.check_list(sp.get("sfx"), "previz.edit の sfx", '{"at": "k05", "file": "builtin:taiko"}')
     sfx.check([s["file"] for sp in used for s in sp.get("sfx") or []], scene, "previz.edit の ")
+    shown = [n for n in dict.fromkeys([*film, *(G["cut"] for G in (E.get("try") or {}).values())]) if not only or n in only]
+    need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
+                                  and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
 
     def editor(name, variant=None):
@@ -1140,7 +1143,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     def follow_iter(name):
         sp = (E.get("cuts") or {}).get(name) or {}
         plan_p = out / "bg" / f"{sp['follow']}_follow.json"
-        plan = json.loads(plan_p.read_text(encoding="utf-8"))
+        again = "先に python -m celkit previz <場面> --bg を動かしてください"
+        plan = read_kept(plan_p, again)
         cdir = ed / f"_{name}_frames"
         cdir.mkdir(exist_ok=True)
         n = len(plan["travel"])
@@ -1149,6 +1153,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             if L["name"] in (sp.get("layer_files") or {}):
                 L["file"] = sp["layer_files"][L["name"]]
         pics = {L["name"]: out / "bg" / L["file"] for L in plan["layers"]}
+        must_have(pics.values(), f"{name} の流す層の絵", again)
         fine = {k: q for k, p in pics.items() if push and (q := p.with_name(p.stem + "@2x.png")).exists()}     # 寄るコマに使う、細かい絵
         now = {"push": push, "plan": print_of([plan_p]), "files": {k: [p.name, _file_sig(p)] for k, p in pics.items()}, "fine": {k: _file_sig(p) for k, p in fine.items()}}
         frame = lambda i: cdir / f"{i:04d}.png"
@@ -1156,7 +1161,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         while have < n and frame(have).exists():
             have += 1
         sig_p = cdir / "_push.json"      # 寄り（push）を変えたら寄りにかかるコマから、層の絵や流し方を変えたら頭から作り直す
-        old = (json.loads(sig_p.read_text(encoding="utf-8")) if sig_p.exists() else None) or {}
+        old = read_kept(sig_p)
         if "plan" in old:
             same = old["plan"] == now["plan"] and old["files"] == now["files"]
         else:                            # 前の版の控え（層の絵は時刻、流し方はコマの時刻で見ていた）

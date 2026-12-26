@@ -49,6 +49,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
+from ..util import read_json
 from . import Box, build, save_json, template
 
 LAG = 3.0          # 髪の遅れ（度）
@@ -180,7 +181,7 @@ def make_scene(B: Box, S: Path, uses: dict, motion: dict | None) -> dict:
     _, log2 = _quiet(lip_mod.run, str(S))
     # 顔の差し替え（目・口・眉・頬・黒目）は、まっすぐのときと同じ絵にそろえる（調べるのは部品の形と動き。表情の絵ではない）
     tsf = S / "build" / "timesheet.json"
-    ts = json.loads(tsf.read_text(encoding="utf-8"))
+    ts = read_json(tsf)
     tr = ts["tracks"][B.who]
     n = ts["frames"]
     rest = {"eyes": "o", "mouth": "X"}

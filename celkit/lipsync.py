@@ -277,9 +277,15 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
     hold = cfg.get("hold", 2) if hold is None else hold
     open_db, half_db = cfg.get("open", -12.0), cfg.get("half", -24.0)
     flap = cfg.get("flap", 0)
-    info = sc.read_build("lines.json")
+    info = sc.made_lines()
     if not info:
         raise SystemExit("先に voice を実行してください")
+    for L in info["lines"]:                            # 声だけが、一覧を書いたあとで入れかわっていないか（voice がとちゅうで止まった、手で直した）
+        w = sc.build / L["wav"]
+        n = sf.info(w).duration if w.is_file() else None
+        if n is None or abs(n - (L["end"] - L["start"])) > 0.003:
+            raise SystemExit(f"台詞 {L['i']} の声（{w}）が" + ("ありません" if n is None else "、時刻を決めたあとで変わっています")
+                             + f"。先に python -m celkit voice {sc.dir} を動かしてください（いまある声は、そのまま使います）")
     frames = int(np.ceil(info["duration"] * fps))
     tracks = {who: {"mouth": ["X"] * frames, "pin": [False] * frames} for who in sc.cast}
     detail = []

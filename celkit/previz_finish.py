@@ -18,7 +18,6 @@ stills/ に出す（色や影を決めるとき）。
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 from pathlib import Path
 
@@ -26,7 +25,8 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 from .previz import cam_u, load_cfg, motion_index
-from .previz_bg import douga_seq, front_path, plate_path
+from .previz_bg import douga_seq, front_path, need_plates, plate_path
+from .util import read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
        "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
@@ -218,9 +218,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     name = (cfg.get("draw") or {}).get("name", "dancer")
-    meta = json.loads((out / "keys" / "keys.json").read_text(encoding="utf-8"))
+    meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
     ox, oy = meta["offset"]
-    mot = json.loads((out / "motion.json").read_text(encoding="utf-8"))
+    mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください")
     sunc = S.get("sun", {"azimuth": 150, "elevation": 16})
     sun = (float(sunc.get("azimuth", 150)), float(sunc.get("elevation", 16)))
     floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
@@ -230,6 +230,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     cuts = [c for c in cfg["cuts"] if not only or c["name"] in only]
     if not all(plate_path(bgd, c["name"], 0) for c in cuts):
         raise SystemExit("背景の写しがありません。先に celkit previz <場面> --bg で背景を作る")
+    need_plates(bgd, cfg, cuts)
     print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
     cache = {}
     with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:

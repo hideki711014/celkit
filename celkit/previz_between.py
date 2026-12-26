@@ -31,8 +31,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .util import Before, write_json
-from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_mask, doll_sigs, load_key_sheets,
+from .util import Before, lacking, must_have, read_kept, write_json
+from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs, load_key_sheets,
                           measure, same_doll, seq_movie, trail_words, view_words)
 
 
@@ -75,7 +75,7 @@ def hires_key(art: Path, out: Path, name: str, key: str) -> np.ndarray | None:
     cut = key.split("k")[0]
     kd = out / "keys"
     for p in [kd / f"{cut}_sheet.json", *sorted(kd.glob(f"{cut}@*_sheet.json"))]:   # 足した紙（c3@2）にあることもある
-        S = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {"cells": []}
+        S = {"cells": [], **read_kept(p)}
         c = next((x for x in S["cells"] if x["name"] == key), None)
         if c:
             break
@@ -251,7 +251,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     for G in gaps:
         want.setdefault(G["cut"], set()).update(G["ib"])
     mp = ib_dir / "keys.json"
-    meta = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {"cuts": {}}
+    must_have([p for G in gaps for p in doll_files(out / "keys", G["cut"], (G["a"]["i"], G["b"]["i"]))], "原画の人形の写し",
+              "先に python -m celkit previz <場面> --keys を動かしてください（足りないカットだけ、写し直します）")
+    meta = {"cuts": {}, **read_kept(mp)}
     sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     full = {}   # 写すときは、そのカットの間の絵を全部写す（--only で一部だけ写すと、次に別の間を描くとき写し直しになる）
     for G in gaps_of(cfg, key_sheets, step):
@@ -261,7 +263,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         return bool((cut.get("camera") or {}).get("tb")) and any(r.get("shift") != "frame" for r in meta["cuts"].get(k, []))
 
     stale = {k: sorted(full[k]) for k, v in want.items()
-             if not v <= {r["i"] for r in meta["cuts"].get(k, [])} or not same_doll(had.get(k), sig[k], ("fbx",)) or meta.get("size") != [W, H]
+             if not v <= {r["i"] for r in meta["cuts"].get(k, [])} or lacking(doll_files(ib_dir, k, v)) or not same_doll(had.get(k), sig[k], ("fbx",)) or meta.get("size") != [W, H]
              or old_shift(k)}
     if stale:
         if dry and not nb3:
@@ -276,7 +278,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         if mp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
             write_json(mp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_inbetween.json")
-        meta = json.loads(mp.read_text(encoding="utf-8"))
+        must_have([p for k, v in stale.items() for p in doll_files(ib_dir, k, v)], "中割りの人形の写し")
+        meta = read_kept(mp, "もう一度動かしてください")
         meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(mp, meta, indent=None)
     things = D.get("trails", "her hair")
@@ -352,8 +355,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     if total:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
-        prev = json.loads((ib_dir / "placed.json").read_text(encoding="utf-8")) if (ib_dir / "placed.json").exists() else {}
-        write_json(ib_dir / "placed.json", {**prev, **report})
+        write_json(ib_dir / "placed.json", {**read_kept(ib_dir / "placed.json"), **report})
         seq = {}
         for G in gaps_of(cfg, key_sheets, step):
             seq.setdefault(G["cut"], set()).update({(G["a"]["i"], G["a"]["name"]), (G["b"]["i"], G["b"]["name"])}

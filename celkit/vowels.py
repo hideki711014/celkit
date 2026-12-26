@@ -19,14 +19,13 @@ live（Gemini Live と話す）では、話す内容の文字が声より 0.1〜
 """
 from __future__ import annotations
 
-import json
 import re
 import time
 from pathlib import Path
 
 import numpy as np
 
-from .util import read_json, write_json
+from .util import read_json, read_kept, write_json
 
 SR = 24000
 P = {"sr": SR, "nfft": 512, "hop": 240, "bands": 24, "lo": 100.0, "hi": 7000.0, "ceps": 12, "pre": 0.97}
@@ -93,7 +92,8 @@ def _read24(path: Path) -> np.ndarray:
 
 
 def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, str, str]]:
-    """(声のファイル, 読み, どこから) の並び。同じ台詞の同じ声は 1 つにする。"""
+    """(声のファイル, 読み, どこから) の並び。同じ台詞の同じ声は 1 つにする。
+    声を作ったあとで台本が変わった台詞は、文と声が合わないので使わない（番号だけで組にすると、別の台詞の文で見本を作ってしまう）"""
     from .scene import spoken_text
     from .voice import bare
     out, seen = [], set()
@@ -103,17 +103,21 @@ def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, st
             continue
         if lf.is_file():
             sc = read_json(f)
-            rows = json.loads(lf.read_text(encoding="utf-8")).get("lines", [])
+            rows = read_kept(lf, f"もう一度 python -m celkit voice {s} を動かしてください").get("lines", [])
         elif '"file"' in f.read_text(encoding="utf-8", errors="replace"):   # celkit voice をまだ動かしていなくても、用意した音（file）の台詞は使える
             sc = read_json(f)
             rows = [{"i": i, "who": L.get("who"), "wav": Path("..") / L["file"]} for i, L in enumerate(sc.get("lines") or []) if L.get("file")]
         else:
             continue
-        cast = sc.get("cast", {})
+        cast, lines, old = sc.get("cast") or {}, sc.get("lines") or [], 0
         for x in rows:
-            if not isinstance(cast.get(x["who"]), dict) or cast[x["who"]].get("voice") != voice:
+            actor = cast.get(x["who"])
+            if not isinstance(actor, dict) or (x.get("voice") or actor.get("voice")) != voice:
                 continue
-            line = sc["lines"][x["i"]]
+            line = lines[x["i"]] if x["i"] < len(lines) else None
+            if line is None or any(k in x and line.get(k) != x[k] for k in ("who", "text")):
+                old += 1
+                continue
             if line.get("inner") or line.get("lipsync") == "level":
                 continue
             wav = s / "build" / x["wav"]
@@ -125,6 +129,8 @@ def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, st
                 continue
             seen.add(key)
             out.append((wav, text, s.name))
+        if old:
+            print(f"  ⚠ {s.name}: 声を作ったあとで台本が変わった台詞が {old} 本あります。文と声が合わないので、見本にしません（python -m celkit voice {s} を動かすと、使えるようになります）")
     rec = live_dir / "rec"
     for wav in sorted(rec.glob("*.wav")) if rec.is_dir() else []:
         t = wav.with_suffix(".txt")

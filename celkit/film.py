@@ -73,7 +73,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import effects as E
-from .util import is_num, made_from, read_json, save_made
+from .util import is_num, load_made, read_json, save_made
 
 NONE = ("-", "なし")
 
@@ -170,10 +170,10 @@ class Pictures:
         self.dir.mkdir(parents=True, exist_ok=True)
         whole = "|".join([name, *(p.relative_to(self.art).as_posix() for p in srcs)])     # 記号を _ に替えると同じ名前になる絵（d/x.png と d_x.png）を分ける
         q = self.dir / (re.sub(r"[^\w.\-]+", "_", name) + f"_{hashlib.md5(whole.encode()).hexdigest()[:6]}.png")
-        if not made_from(q, srcs, own=True):
-            save_made(make(), q, srcs)
-        im = Image.open(q)
-        im.load()
+        im = load_made(q, srcs)
+        if im is None:
+            im = make()
+            save_made(im, q, srcs)
         return im
 
     @staticmethod
@@ -552,6 +552,14 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
                                  if x not in NONE and k not in c.cover), None) for c in made.values() for L in c.layers if "book" not in L):
         if f:
             pics.check_cel(f)                # 層ごとに、はじめの 1 枚
+    for c in made.values():                  # width と at は、絵ごとの幅と真ん中で効く
+        for L in c.layers:
+            fs = [L["file"].replace("{}", x) for x in dict.fromkeys(c.sheets.get(L["name"], [])) if x not in NONE and x not in E.COVER] if "file" in L and "book" not in L else []
+            wh = {f: Image.open(scene / "art" / f).size for f in dict.fromkeys(fs)}
+            odd = [f for f, (w, h) in wh.items() if abs(h / w * wh[fs[0]][0] / wh[fs[0]][1] - 1) > 0.01]
+            if odd:
+                print(f"  ⚠ {c.name} の層 {L['name']}: 縦と横の比がちがう絵が混ざっています（{fs[0]} {'×'.join(map(str, wh[fs[0]]))}、{odd[0]} {'×'.join(map(str, wh[odd[0]]))}）。"
+                      "絵の幅を width に合わせ、真ん中を at に置くので、絵が替わると大きさと足もとが変わります。同じ大きさの台紙に描いた、切り抜く前の絵を使ってください")
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
         sfx.check_list(ls, f"film の {where}", eg)

@@ -103,9 +103,9 @@ def _bumps(B: dict | None, T, ts: list[float], who: str = "") -> list[float]:
 
 def _length(sc: Scene) -> tuple[float, list]:
     """場面の長さ（秒）と、台詞の時刻"""
-    b = sc.read_build("lines.json")
     if sc.lines:
-        if not b or len(b["lines"]) != len(sc.lines):
+        b = sc.made_lines()
+        if not b:
             raise SystemExit("台詞の時刻がまだ決まっていません。先に python -m celkit voice を動かしてください（カメラの時刻を台詞から決めるため）")
         return float(b["duration"]), b["lines"]
     return float(sc.data.get("tail", 2.0)), []
@@ -364,7 +364,7 @@ def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, d
     if not any(full.values()):                       # 人物など、まわりが抜ける絵: 見えるはしがない
         return p, {}
     sc, box = float(L.get("scale") or 1), (0, 0, pw, ph)
-    if sc != 1 and c in (cfg.get("cels") or []):     # scale は、描いてある所の真ん中を基準に広がる（stage.js の mapper）
+    if sc != 1 and c in (cfg.get("cels") or []):     # scale は、scaleAt か、描いてある所の真ん中を基準に広がる（stage.js の mapper）
         with Image.open(p) as im:
             a = np.asarray(im.convert("RGBA")).astype(int)
         on = a[..., 3] > 8 if clear else np.abs(a[..., :3] - ground).max(axis=2) > 60
@@ -373,7 +373,7 @@ def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, d
     W, H = rec["size"]
     S, ox, oy = _fit(cfg, W, H, frame_fit, pw, ph)
     ov, mv = float(L.get("overscan") or 1), L.get("move") or [0, 0]
-    mx, my = (box[0] + box[2]) / 2 * S, (box[1] + box[3]) / 2 * S
+    mx, my = (v * S for v in L.get("scaleAt") or ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
     x, y = (mx + ox - W / 2) * ov + mv[0] - mx * ov * sc, (my + oy - H / 2) * ov + mv[1] - my * ov * sc
     return p, {k: v for k, v in _over([x, y, pw * S * ov * sc, ph * S * ov * sc], rec["win"]).items() if full[k]}
 
@@ -458,7 +458,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         print(f"  ⚠ 数えられる背景の層にない名前: {'・'.join(dict.fromkeys(unknown))}（あるのは {'・'.join(r['id'] for r in recs) or 'なし'}）")
     recs = [r for r in recs if not only or r["id"] in only]
     kept_p = art / "src" / "bg" / "bgguide.json"
-    kept = json.loads(kept_p.read_text(encoding="utf-8")) if kept_p.exists() else {}
+    kept = read_json(kept_p) if kept_p.exists() else {}
     kept = {v.get("file") or k: v for k, v in kept.items()}      # film の控えは、絵の場所で引く（同じ名前の絵が増えると、呼び名は変わる）。前の版は呼び名で控えていた（重なれば、後の方が新しい）
     key = lambda r: r.get("file") or r["id"]
     margin = float(B.get("margin", 0.03))

@@ -15,8 +15,8 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from .scene import check
-from .util import drop, half, read_json, swap_in
+from .scene import check, lines_changed
+from .util import drop, half, read_json, read_kept, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -257,6 +257,20 @@ def warn_rig(scene: Path, data: dict) -> None:
                   "背景まで曲がって動きます。動かす人・動物だけを別の絵・別の層にしてください")
 
 
+def check_lines(scene: Path, data: dict) -> None:
+    """声（lines.json・voice.wav）・口の動き（timesheet.json）・台本が、同じ台詞のものか"""
+    f = {n: scene / "build" / f"{n}.json" for n in ("lines", "timesheet")}
+    if not all(p.is_file() for p in f.values()):
+        return
+    V, T = (read_kept(f[n], f"もう一度 python -m celkit {c} {scene} を動かしてください").get("lines") or [] for n, c in (("lines", "voice"), ("timesheet", "lipsync")))
+    key = lambda rows: [[r.get(k) for k in ("who", "text", "start", "end", "subtitle")] for r in rows]
+    if key(V) != key(T):
+        raise SystemExit(f"声を作り直したあと、口の動きを作り直していません（口と字幕が、声とずれます）。先に python -m celkit lipsync {scene} を動かしてください")
+    diff = lines_changed(data.get("lines") or [], V)
+    if diff:
+        print(f"  ⚠ 台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n    声・口・字幕は、前の台本のまま撮ります。直した台本で撮るなら、先に voice と lipsync を動かしてください")
+
+
 def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
@@ -264,6 +278,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
+    check_lines(scene, data)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     ffmpeg, ff = ffmpeg_exe(), None
@@ -336,6 +351,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
+    check_lines(scene, data)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     srv, port = serve(scene=scene)

@@ -24,7 +24,6 @@ art.json の書き方:
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -34,7 +33,7 @@ from PIL import Image
 from scipy import ndimage
 
 from . import nb3
-from .util import Before, read_json, write_json
+from .util import Before, read_json, read_kept, write_json
 
 CUTOUT_PROMPT = ("Remove the flat green background and isolate everything else on a transparent background. "
                  "Keep the drawing exactly as it is: every line, color, position and size unchanged. "
@@ -324,8 +323,8 @@ def split_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
         prompt = split_prompt(S)
         again = redo and (S["name"] in redo or "all" in redo)
         if rec_f.is_file() and all((out / f"{L['name']}.png").is_file() for L in layers) and not again:
-            rec = json.loads(rec_f.read_text(encoding="utf-8"))
-            why = [w for w, bad in (("元の絵が変わった", rec.get("sha") != sha), ("頼む文が変わった", rec.get("prompt") != prompt)) if bad]
+            rec = read_kept(rec_f)
+            why = [w for w, bad in (("元の絵が変わった", rec.get("sha") != sha), ("頼む文が変わった", rec.get("prompt") != prompt)) if bad] if rec else [f"いつの絵から分けたかの控え（{rec_f}）が読めない"]
             print(f"  {S['name']}: もう分けてある" + (f"（⚠ {'・'.join(why)}。分け直すなら --redo {S['name']}）" if why
                                                    else f"（分け直すなら --redo {S['name']}）"))
             continue

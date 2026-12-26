@@ -33,7 +33,7 @@ import soundfile as sf
 
 from . import mood
 from .scene import Scene
-from .util import Before, half, print_of, swap_in, write_json
+from .util import Before, half, is_num, print_of, read_kept, swap_in, write_json
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -183,17 +183,33 @@ def _tagged(wav: bytes, sig: str) -> bytes:
     return wav[:4] + struct.pack("<I", len(wav) + 12) + wav[8:] + _TAG + sig.encode()
 
 
+def _tag(w: Path) -> str | None:
+    """WAV の中の印（なければ None）"""
+    with w.open("rb") as f:
+        f.seek(max(0, w.stat().st_size - 20))
+        t = f.read()
+    return t[8:].decode("ascii", "replace") if t[:8] == _TAG else None
+
+
+def _sound(w: Path) -> bool:
+    """音として、終わりまで読めるか（空・とちゅうで切れた・音でないファイルは False）"""
+    try:
+        if sf.info(w).frames < 1:
+            return False
+    except RuntimeError:
+        return False
+    with w.open("rb") as f:
+        h = f.read(8)
+    n = struct.unpack("<I", h[4:])[0] + 8              # WAV の頭に書いてある大きさ（流しながら書く道具は、とても大きい数を書く）
+    return h[:4] != b"RIFF" or n <= w.stat().st_size or n > 2 ** 31 - 2 ** 20
+
+
 def made_of(d: Path) -> dict[str, str]:
-    """フォルダ d の声が、どの台詞の声か（ファイル名 → 印）。WAV の中の印で見る。印のない WAV（手で直した声・前の版で作った声）は manifest.json で見る"""
-    man = d / "manifest.json"
-    out = json.loads(man.read_text(encoding="utf-8")) if man.is_file() else {}
-    for w in d.glob("*.wav"):
-        with w.open("rb") as f:
-            f.seek(max(0, w.stat().st_size - 20))
-            t = f.read()
-        if t[:8] == _TAG:
-            out[w.name] = t[8:].decode("ascii", "replace")
-    return {n: s for n, s in out.items() if (d / n).is_file()}
+    """フォルダ d の声が、どの台詞の声か（ファイル名 → 印）。WAV の中の印で見る。印のない WAV（手で直した声・前の版で作った声）は manifest.json で見る。
+    一覧がこわれていても、印のある声はそのまま使える。読めない声は、ないのと同じに扱う"""
+    man = read_kept(d / "manifest.json")
+    out = {w.name: _tag(w) or man.get(w.name) for w in sorted(d.glob("*.wav"))}
+    return {n: s for n, s in out.items() if s and _sound(d / n)}
 
 
 def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Path | None = None) -> None:
@@ -207,8 +223,16 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
     have = {n: s for n, s in made_of(vdir).items() if not n.startswith("_")}      # _ で始まるのは、とちゅうで止まったときの書きかけ（half）
     before, kept = Before(vdir, home or sc.build / "voice_before", "作り直す前の声"), {}
 
+    lost = [w.name for w in sorted(vdir.glob("*.wav")) if not w.name.startswith("_") and not _tag(w)]
+    if lost and man_path.is_file() and not read_kept(man_path) and not force:      # かってに作り直すと、手で直した声が使われず、お金もかかる
+        raise SystemExit(f"声の一覧 {man_path} がこわれていて、印のない声（{'・'.join(lost)}）が、どの台詞の声か分かりません。\n"
+                         "  その声を作り直してよければ、この一覧を消して、もう一度動かしてください（前の声は voice_before/ に写します。印のある声は、作り直しません）")
+
     plan = []
     for i, line in enumerate(sc.lines):
+        for k, good, how in (("at", lambda v: v >= 0, "場面のはじめからの秒を、0 以上の数"), ("gap", lambda v: True, "前の台詞の終わりからの間（秒）を、数"), ("gain", lambda v: v >= 0, "音の大きさ（1 でそのまま）を、0 以上の数")):
+            if k in line and not (is_num(line[k]) and good(line[k])):
+                raise SystemExit(f"台詞 {i} の {k} は、{how}で書いてください（いまは {json.dumps(line[k], ensure_ascii=False)}）")
         who = line["who"]
         actor = sc.cast[who]
         vv = actor.get("engine") == "voicevox"
@@ -267,8 +291,12 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         y, sr = sf.read(wav, dtype="float32")
         dur = len(y) / sr
         start = float(line["at"]) if "at" in line else t + float(line.get("gap", 0.5))
+        if start < 0:
+            raise SystemExit(f"台詞 {i} が、場面のはじめより前から始まります（{start:.2f} 秒）。gap を大きくするか、at で時刻を決めてください")
         L = {"i": i, "who": who, "text": line["text"], "wav": f"voice/{wav.name}",
              "start": round(start, 3), "end": round(start + dur, 3), "gain": float(line.get("gain", 1.0))}
+        if not src and actor.get("voice"):             # だれの声で作ったか（vowels が、同じ声の台詞を集める）
+            L["voice"] = actor["voice"]
         if line.get("inner"):
             L["inner"] = True
         if "subtitle" in line:
@@ -279,16 +307,19 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
         t = start + dur
         last = max(last, t)
 
-    if not man_path.is_file() or json.loads(man_path.read_text(encoding="utf-8")) != have:      # 前にとちゅうで止まって、一覧だけが古いとき
+    if read_kept(man_path) != have:                    # 前にとちゅうで止まって、一覧だけが古い・こわれているとき
         write_json(man_path, have)
     total = last + float(sc.data.get("tail", 2.0))
-    mix = np.zeros(int(total * SR) + 1, dtype=np.float32)
+    put = []
     for L in out_lines:
         y, sr = sf.read(sc.build / L["wav"], dtype="float32")
         if sr != SR:
             raise SystemExit(f"{L['wav']} の速さ {sr} が {SR} ではありません")
-        a = int(L["start"] * SR)
-        mix[a : a + len(y)] += y * L["gain"]
+        put.append((int(L["start"] * SR), y * L["gain"]))
+    # 台詞は、一覧に書いた時刻（1/1000 秒まで）に置く。丸めたぶんだけ終わりがのびることがあるので、長さは、置いた声の終わりまで取る
+    mix = np.zeros(max([int(total * SR) + 1] + [a + len(y) for a, y in put]), dtype=np.float32)
+    for a, y in put:
+        mix[a : a + len(y)] += y
     peak = np.abs(mix).max()
     if peak > 0.98:
         mix *= 0.98 / peak

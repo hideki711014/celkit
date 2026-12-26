@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from .util import is_num, read_json, write_json
+from .util import is_num, read_json, read_kept, write_json
 
 TAG = re.compile(r"<[^>]*>")
 
@@ -50,11 +50,23 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
         for n, L in enumerate([] if unset(ls) else ls, 1):
             need(isinstance(L, dict) and text(L.get("id")), f'layers の {n} つ目は、{{"id": "層の名前", "cel": "絵の名前", "depth": 8}} のような形', L)
             need(pos(L.get("depth")), f"層 {L['id']} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))
+            at = L.get("scaleAt")
+            need(unset(at) or isinstance(at, list) and len(at) == 2 and all(map(is_num, at)), f"層 {L['id']} の scaleAt（scale の中心）は、元の絵の px の [横, 縦]", at)
         need(unset(an) or isinstance(an, list), 'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び', an)
         for n, A in enumerate([] if unset(an) else an, 1):
             many = isinstance(A, dict) and A.get("layers")
             need(isinstance(A, dict) and text(A.get("prop")) and (isinstance(many, list) and all(map(text, many)) if many else text(A.get("layer"))),
                  f'anim の {n} つ目は、{{"layer": "層の名前", "prop": "x", ...}} のような形（いくつかの層なら "layers": ["層 1", "層 2"]。layer か layers と、prop が要ります）', A)
+
+
+def lines_changed(lines: list[dict], made: list[dict]) -> str:
+    """声を作ったあとで、台本（scene.json の lines）の何が変わったか（変わっていなければ空）。made は、声を作ったときの台詞（build/lines.json の lines）。
+    台詞は番号で組にしているので、台本だけを直すと、声と文がちがう台詞の組になる"""
+    say = lambda v: "なし" if v is None else f"「{v if len(str(v)) <= 14 else str(v)[:14] + '…'}」"
+    out = [f"台詞の数（{len(made)} → {len(lines)}）"] if len(lines) != len(made) else []
+    out += [f"台詞 {n} の{name}（{say(M[k])} → {say(L.get(k))}）" for n, (L, M) in enumerate(zip(lines, made))
+            for k, name in (("who", "人"), ("text", "文")) if k in M and L.get(k) != M[k]]
+    return "、".join(out[:2]) + ("、ほか" if len(out) > 2 else "")
 
 
 class Scene:
@@ -77,9 +89,14 @@ class Scene:
     def cast(self) -> dict:
         return self.data.get("cast") or {}
 
-    def read_build(self, name: str):
-        p = self.build / name
-        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    def made_lines(self) -> dict | None:
+        """声の一覧（build/lines.json）。まだなければ None。声を作ったあとで台本が変わっていれば、知らせて止まる"""
+        p, again = self.build / "lines.json", f"python -m celkit voice {self.dir} を動かしてください"
+        info = read_kept(p, f"もう一度 {again}") if p.exists() else None
+        diff = lines_changed(self.lines, info["lines"]) if info else ""
+        if diff:
+            raise SystemExit(f"台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n  先に {again}（同じ台詞の声は、作り直しません）")
+        return info
 
     def write_build(self, name: str, obj) -> Path:
         p = self.build / name

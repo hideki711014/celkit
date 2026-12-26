@@ -49,7 +49,6 @@
 """
 from __future__ import annotations
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -57,8 +56,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import run_blender
-from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig
-from .util import Before, made_from, save_made, unmark, write_json
+from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
+from .util import Before, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -374,7 +373,9 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         sigs[r] = _sig({"room": geo, "set": S, "size": base["size"], "fps": base["fps"], "ver": VER,
                         "cuts": [{k: v for k, v in by[c].items() if k != "hold"} for c in R["cuts"]]})
         sp = bgd / f"{r}_plan_sig.txt"
-        if not (bgd / f"{r}_plan.json").exists() or not sp.exists() or sp.read_text(encoding="utf-8") != sigs[r]:
+        plan = read_kept(bgd / f"{r}_plan.json")
+        lay = [bgd / f"{r}_{n}_layout{e}.png" for n, kind, _ in pictures(plan) for e in ("", "_cut")[: 1 + (kind == "card")]] if plan else []
+        if not plan or lacking(lay) or not sp.exists() or sp.read_text(encoding="utf-8", errors="replace") != sigs[r]:
             stale[r] = R
     if stale:
         print(f"[previz --bg] 回り込む部屋の、絵を描く所を決めて下絵を写す（{'・'.join(stale)}）")
@@ -382,7 +383,8 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             unmark(bgd / f"{r}_plan_sig.txt")
         run_blender({**base, "mode": "room_plan", "only": None, "rooms": stale}, bgd, "job_bg_room_plan.json", TOOL)
         for r, R_ in stale.items():
-            plan = json.loads((bgd / f"{r}_plan.json").read_text(encoding="utf-8"))
+            plan = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください")
+            must_have([bgd / f"{r}_{n}_layout.png" for n, _, _ in pictures(plan)], f"{r} の下絵")
             for n, kind, _ in pictures(plan):
                 soften(bgd / f"{r}_{n}_layout.png")
                 if kind == "card":            # 透明の地の下絵を、1 色の地に
@@ -393,7 +395,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             (bgd / f"{r}_plan_sig.txt").write_text(sigs[r], encoding="utf-8")
     plans = {}
     for r, R in use.items():
-        plans[r] = json.loads((bgd / f"{r}_plan.json").read_text(encoding="utf-8"))
+        plans[r] = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください")
         for k, V in plans[r]["parts"].items():
             V["front"] = bool(R["parts"][k].get("front"))
         write_json(bgd / f"{r}_plan.json", plans[r])
@@ -408,11 +410,13 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
 
     # 3. 貼って、1 コマずつ写す
     sp = bgd / "plates_room.json"
-    old = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
+    old = read_kept(sp)
     was = dict(old)
     dp = bgd / "room_drawn.json"             # 部屋の絵を、どの parts を外した下絵で描いたか
-    drawn = json.loads(dp.read_text(encoding="utf-8")) if dp.exists() else {}
-    pics, want = {}, []
+    drawn = read_kept(dp)
+    if dp.exists() and not drawn:
+        print(f"  ⚠ {dp.name}（部屋の絵を、どの下絵で描いたかの控え）が読めないので、いまの下絵で描いた絵とみて続けます。描いたあとでカメラや parts を変えていたら、動画で合っているかを見てください")
+    pics, want, files = {}, [], {}
     for r, R in use.items():
         pics[r], rough = {}, []
         for n, kind, v in pictures(plans[r]):
@@ -468,7 +472,8 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         for c in R["cuts"]:
             if only and c not in only:
                 continue
-            if not _same_sig(old.get(c), s) or not (bgd / c / "0000.png").exists():
+            files[c] = plate_files(bgd, by[c], base["fps"], any(V["front"] for V in plans[r]["parts"].values()))
+            if not _same_sig(old.get(c), s) or lacking(files[c]):
                 want.append(c)
             old[c] = _sig(s)
     write_json(dp, drawn)
@@ -482,7 +487,8 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             if (bgd / f"{c}_front").exists():
                 unmark(bgd / f"{c}_front")
         run_blender({**base, "mode": "room_plates", "only": want, "rooms": go, "pictures": pics}, bgd, "job_bg_room_plates.json", TOOL)
-        write_json(sp, old)
+        write_json(sp, {k: v for k, v in old.items() if k not in want or not lacking(files[k])})
+        must_have([p for c in want for p in files[c]], "背景の写し", "もう一度動かすと、足りないカットだけを写し直します")
     for r, R in use.items():
         for c in R["cuts"]:
             if c not in want:

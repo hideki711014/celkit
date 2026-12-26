@@ -121,6 +121,17 @@ def cam_u(cut: dict, i: int, fps: int) -> float:
     return min(1.0, i / max(1, fb - fa - 1))
 
 
+def shot_frames(cut: dict, fps: int) -> int:
+    """Blender が写す、カットのコマ数（tools/previz_blender.py・previz_bg_blender.py の cut_frames と同じ数え方）"""
+    return max(1, round(cut["to"] * fps) - round(cut["from"] * fps))
+
+
+def cam_moves(cut: dict) -> bool:
+    """カットの間に、枠が動くか（tools/previz_bg_blender.py の moving と同じ。動かないカットの背景は、1 コマだけ写す）"""
+    c0, c1 = cut["camera"], cut.get("to_camera") or {}
+    return any(c1[k] != c0.get(k) for k in c1) or bool(c0.get("follow")) or bool(c0.get("tb"))
+
+
 def motion_index(cfg: dict, k: int, n: int) -> int:
     """動きの頭から k コマ目を、motion.json の joints（n 個）の番号に。motion_loop なら頭に戻る（最後は最初と同じ姿勢）。"""
     if cfg.get("motion_loop") and n > 1:

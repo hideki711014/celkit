@@ -52,6 +52,9 @@ def is_num(v) -> bool:
 # 4. 何から作ったかは、作った物の中に書く（save_made、声は voice.py）。別のファイルに書くと、とちゅうで止まったときに食いちがう
 # 5. 同じ物かは、中身で見る（print_of）。名前・大きさ・時刻が同じでも、中身のちがうことがある
 # 6. 別のファイルにしか書けない印は、作り始める前に消し（unmark）、作り終えてから書く
+# 7. 前に作った物を使い回すのは、要るファイルが全部そろっているときだけ（lacking）。フォルダや 1 枚目があるだけでは、とちゅうが欠けていても分からない。
+#    つなぐ直前にも確かめる（must_have）。足りないまま、できあがりにしない
+# 8. 道具が書いた一覧がこわれていたら、作り直せる物は、まだ作っていないのと同じに扱い、作り直せない物は、どのファイルかを知らせて止まる（read_kept）
 
 def half(p: Path) -> Path:
     """書いているとちゅうの物の名前。書き終わったら swap_in で p と入れかえる（同じ場面を 2 つ同時に動かしても、ぶつからない）"""
@@ -79,6 +82,47 @@ def write_json(p: Path, obj, indent: int | None = 1) -> None:
     t = half(p)
     t.write_text(json.dumps(obj, ensure_ascii=False, indent=indent), encoding="utf-8")
     swap_in(t, p)
+
+
+def read_kept(p: Path, again: str | None = None, kind: type = dict):
+    """道具が書いた控え・一覧（JSON）を読む。again を書かなければ、ない・こわれているときは空（まだ作っていないのと同じに扱う）。
+    again（作り直し方）を書けば、それを知らせて止まる"""
+    p = Path(p)
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))
+        why = None if isinstance(v, kind) else "読めません（中身の形がちがいます）"
+    except FileNotFoundError:
+        why = "ありません"
+    except ValueError:                                 # 書きかけ・空・文字がちがう
+        why = "読めません（書きかけか、こわれています）"
+    if why is None:
+        return v
+    if again:
+        raise SystemExit(f"{p} が{why}。{again}")
+    return kind()
+
+
+def _whole(p: Path) -> bool:
+    """道具が書いたファイルが、終わりまで書けているか（空や、とちゅうで切れた PNG は False）"""
+    try:
+        with open(p, "rb") as f:
+            n = f.seek(0, 2)
+            f.seek(max(0, n - 64))
+            return n > 0 and (p.suffix.lower() != ".png" or b"IEND" in f.read())
+    except FileNotFoundError:
+        return False
+
+
+def lacking(files) -> list[Path]:
+    """要るファイルのうち、ない物・書きかけの物"""
+    return [p for p in map(Path, files) if not _whole(p)]
+
+
+def must_have(files, what: str, again: str = "もう一度動かしてください") -> None:
+    """要るファイルがそろっているかを確かめる。足りなければ、名前を知らせて止まる"""
+    lost = lacking(files)
+    if lost:
+        raise SystemExit(f"{what}が足りません（{len(lost)} つ: {'・'.join(p.name for p in lost[:3])}{' など' if len(lost) > 3 else ''}。場所は {lost[0].parent}）。{again}")
 
 
 def save_image(im, p: Path, **k) -> None:
@@ -183,17 +227,35 @@ def print_of(srcs, how=None) -> str:
     return h.hexdigest()[:16]
 
 
-def made_from(made: Path, srcs, how=None, own: bool = False) -> bool:
-    """made が、いまの srcs（と how）から作った絵か。絵の中に残した印で見る。
-    印のない絵は、人も開く所の絵なら、人が直した絵かもしれないので、srcs より新しければそのまま使う。own: 道具だけが使う控え（印がなければ作り直す）"""
+def made_from(made: Path, srcs, how=None) -> bool:
+    """人も開く所の絵 made が、いまの srcs（と how）から作った絵か。絵の中に残した印で見る。
+    印のない絵は、人が直した絵かもしれないので、srcs より新しければそのまま使う。こわれていても、かってに作り直さずに知らせる"""
     from PIL import Image
     if not Path(made).exists():
         return False
-    with Image.open(made) as im:
-        tag = im.info.get("celkit-from")
-    if tag or own:
+    try:
+        with Image.open(made) as im:
+            tag = im.info.get("celkit-from")
+            if not _whole(Path(made)):                 # とちゅうで切れていないか（終わりに余分なデータの付いた絵は、読めればよい）
+                im.load()
+    except (OSError, SyntaxError, ValueError):
+        raise SystemExit(f"{made} が、絵として読めません（書きかけか、こわれています）。直した絵なら入れ直し、そうでなければ消して、もう一度動かしてください（元の絵から作り直します）")
+    if tag:
         return tag == print_of(srcs, how)
     return Path(made).stat().st_mtime >= max(Path(s).stat().st_mtime for s in srcs)
+
+
+def load_made(made: Path, srcs, how=None):
+    """道具だけが使う控えの絵を読む。いまの srcs（と how）から作った絵でない・終わりまで読めないときは None（作り直す）"""
+    from PIL import Image
+    try:
+        with Image.open(made) as im:
+            if im.info.get("celkit-from") != print_of(srcs, how):
+                return None
+            im.load()
+            return im
+    except (OSError, SyntaxError, ValueError):
+        return None
 
 
 def save_made(im, made: Path, srcs, before: Before | None = None, how=None) -> None:
