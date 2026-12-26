@@ -289,7 +289,7 @@ python -m celkit bgguide my-scene   # a map of the area to paint and the prompt 
 ```
 
 1. Write the camera move and the layers in `scene.json` (only their depth; the pictures can come later) and run it. The map shows the first view in red and the last view in blue.
-2. Describe the place in English under `"bgs"` in `art.json`, run it again, and hand the prompt to Nano Banana 3 in Google Flow.
+2. Describe the place in English under `"bgs"` in `art.json`, run it again, and hand the prompt (and pictures) to Nano Banana 3 in Google Flow. Set the aspect ratio it prints.
 3. Put the painting in `art/src/bg/` and run it once more. It prints the numbers to write in the layer.
 
 - **Move the camera over one large painting.** If the close, middle and wide views are painted separately, an image model never makes them match, and the town or room changes halfway.

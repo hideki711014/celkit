@@ -219,7 +219,7 @@ python -m celkit stills my-scene --at 0 2 4
 | `python -m celkit bgguide <場面>` | 絵のない層: 描く範囲・縦横比・要る横幅（px）を出し、図 `build/bgguide/<層>_frames.png`（赤 = はじめ、青 = 終わり、灰 = 0.5 秒ごと）と、画像 AI に渡す文と絵 `art/src/draw/nb3/bg_<層>/` を作る。もう絵のある層: カメラが動いてもはしが見えないかを知らせる |
 | （描けた絵を `art/src/bg/<層>.png` か `.jpg` に置いて）もう一度 | art.json に書く行と、層に書く `overscan`・`move` を出す。縦横比の違い・足りない細かさ・はしが見える所も知らせる。`film` の場面では、絵はカットの `bg` に書いた名前で置く（出るのは `width`） |
 | `--only 層`・`--redo 層` | その層だけ・その層を描き直すための文を出す |
-| `--nb3` | Nano Banana 3 の API に 4K で描かせて `art/src/bg/` に置く（お金がかかる。`GEMINI_API_KEY`） |
+| `--nb3` | Nano Banana 3 の API に、要る大きさ（2K か 4K）で描かせて `art/src/bg/` に置く（お金がかかる。`GEMINI_API_KEY`） |
 
 ```jsonc
 // art/art.json。書かなくても、範囲と大きさは出る
@@ -236,7 +236,8 @@ python -m celkit stills my-scene --at 0 2 4
 ```
 
 - 場面の長さは、台詞があれば `build/lines.json`（先に `celkit voice`）、なければ `tail` から取る。
-- `rough` は、図と同じ縦横比で、四角や線だけで描けばよい。はじめの画面と終わりの画面に何を入れるかを決めるために使う。
+- `rough` は、図と同じ縦横比で、四角や線だけで描けばよい。はじめの画面と終わりの画面に何を入れるかを決めるために使う。まだ描いていなくても、先に `"rough"` を書いて動かせば、下に敷く図と縦横比が出る。
+- 奥の層の `say` には、見せたい物の高さも書く（手前の層に隠れないように）。例: 山のてっぺんを、上から 45% の所に。
 - 縦横比は、頼める比のうち、いちばん少なく広げればよいものを選ぶ。描かせる画面に同じ比がないときは、層に `"aspect": "16:9"` のように書いて決める。
 - `ground` のある絵は、地の色を抜いて層にする。緑の物（草・木）は `"magenta"`。`green` は `celkit art` がそのまま抜き、`magenta` は `celkit cutout`（Nano Banana 3、お金がかかる）か、自分で透明な PNG にして置く。
 - 描いたときの範囲は `art/src/bg/bgguide.json` に残る。絵はその範囲で置くので、あとでカメラを変えても絵の置き場所は動かない。足りなくなった側を知らせる。

@@ -35,6 +35,7 @@ Read these before writing a scene or drawing anything. Details: docs/reference.j
    - Write `camera` and the layers' `depth` in `scene.json` (rough pictures are fine), then `PY -m celkit bgguide <scene>` (free):
      for each layer it follows the camera frame by frame and gives the area to paint, the aspect ratio, the pixels needed, a map of
      the first and last view, and the prompt for Nano Banana 3. Say what the place looks like in art.json `"bgs"`.
+     For a far layer, also say how high its subject sits (e.g. mountain tops at 45% from the top), or nearer layers may hide it.
    - Put the painting at `art/src/bg/<layer>.png` and run it again: it prints the `overscan` and `move` to write in the layer, and
      warns when an edge would show. For layers that already have a picture it only checks the edges.
    - Paint **one** large picture and move the camera over it. Wide, middle and close views painted separately never match.

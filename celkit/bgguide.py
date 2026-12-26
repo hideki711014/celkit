@@ -26,6 +26,7 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time
@@ -33,7 +34,6 @@ from .previz_bg import _file_sig
 from .util import read_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
-COMMON = ("16:9", "4:3", "1:1", "3:4", "9:16")   # たいていの画面で選べる縦横比
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
 
 
@@ -177,6 +177,11 @@ def plan(rec: dict, margin: float, centered: bool = False, aspect: str | None = 
             "wide": round((x1 - x0) / W, 2), "tall": round((y1 - y0) / H, 2)}
 
 
+def _size(P: dict) -> str:
+    """描かせる大きさ: 2K（4K の半分の横幅）で足りるなら 2K"""
+    return "2K" if P["need"] <= P["long4k"] / 2 * 0.95 else "4K"
+
+
 def _pct(rect, win) -> str:
     x, y, w, h = rect
     a = [max(0, min(100, round(100 * v))) for v in ((win[0] - x) / w, (win[2] - x) / w, (win[1] - y) / h, (win[3] - y) / h)]
@@ -254,23 +259,46 @@ def _over(rect, win) -> dict:
     return {k: v for k, v in o.items() if v > 0.5}
 
 
-def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, dict] | None:
-    """いま層に使っている絵で足りるか → (絵, はしの見える側と px)。絵のふちまで描いてある側だけを見る。絵がまだなければ None"""
+def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, dict | None] | None:
+    """いま層に使っている絵で足りるか → (絵, はしの見える側と px)。絵のふちまで描いてある側だけを見る（透明な地・抜く色の地の側は見ない）。
+    絵はあるが、つないで流す絵や、元の絵が手元にない（art/cels だけがある）ときは (絵, None)。絵がまだなければ None"""
     L = rec["layer"]
     c = next((c for k in ("copies", "cels") for c in cfg.get(k) or [] if c.get("name") == L.get("cel")), None)
     p = art / c["src"] if c and c.get("src") else None
-    if p is None or not p.exists() or c.get("mirror") or c.get("seamless") or L.get("scale", 1) != 1:
-        return None
+    if p is None or not p.exists():
+        idx = art / "cels" / "index.json"
+        e = (read_json(idx).get("cels") or {}).get(L.get("cel")) if idx.is_file() else None
+        return (art / e["file"], None) if e and e.get("file") and (art / e["file"]).exists() else None
+    if c.get("mirror") or c.get("seamless"):
+        return p, None
     with Image.open(p) as im:
         pw, ph = im.size
-        a = im.convert("RGBA").getchannel("A") if im.mode in ("RGBA", "LA", "PA") else None
         touch = {"左": (0, 0, 1, ph), "右": (pw - 1, 0, pw, ph), "上": (0, 0, pw, 1), "下": (0, ph - 1, pw, ph)}
-        full = {k: a is None or a.crop(b).getextrema()[1] > 8 for k, b in touch.items()}
+        clear = im.mode in ("RGBA", "LA", "PA")
+        edge = {k: np.asarray(im.crop(b).convert("RGBA")).reshape(-1, 4).astype(int) for k, b in touch.items()}
+    ground = None
+    if clear:
+        full = {k: bool((e[:, 3] > 8).any()) for k, e in edge.items()}
+    elif c in (cfg.get("cels") or []):               # 抜く前の絵: 四すみの色を地の色として、それと違う所がふちにあるか
+        ground = np.median(np.concatenate([e[[0, -1], :3] for e in edge.values()]), axis=0)
+        full = {k: float((np.abs(e[:, :3] - ground).max(axis=1) > 60).mean()) > 0.02 for k, e in edge.items()}
+    else:
+        full = dict.fromkeys(edge, True)
+    if not any(full.values()):                       # 人物など、まわりが抜ける絵: 見えるはしがない
+        return p, {}
+    sc, box = float(L.get("scale") or 1), (0, 0, pw, ph)
+    if sc != 1 and c in (cfg.get("cels") or []):     # scale は、描いてある所の真ん中を基準に広がる（stage.js の mapper）
+        with Image.open(p) as im:
+            a = np.asarray(im.convert("RGBA")).astype(int)
+        on = a[..., 3] > 8 if clear else np.abs(a[..., :3] - ground).max(axis=2) > 60
+        xs, ys = np.flatnonzero(on.any(axis=0)), np.flatnonzero(on.any(axis=1))
+        box = (xs[0], ys[0], xs[-1] + 1, ys[-1] + 1) if len(xs) else box
     W, H = rec["size"]
     S, ox, oy = _fit(cfg, W, H, frame_fit, pw, ph)
     ov, mv = float(L.get("overscan") or 1), L.get("move") or [0, 0]
-    x, y = (ox - W / 2) * ov + mv[0], (oy - H / 2) * ov + mv[1]
-    return p, {k: v for k, v in _over([x, y, pw * S * ov, ph * S * ov], rec["win"]).items() if full[k]}
+    mx, my = (box[0] + box[2]) / 2 * S, (box[1] + box[3]) / 2 * S
+    x, y = (mx + ox - W / 2) * ov + mv[0] - mx * ov * sc, (my + oy - H / 2) * ov + mv[1] - my * ov * sc
+    return p, {k: v for k, v in _over([x, y, pw * S * ov * sc, ph * S * ov * sc], rec["win"]).items() if full[k]}
 
 
 def _painted(art: Path, rec: dict) -> Path | None:
@@ -332,7 +360,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
     kept_p = art / "src" / "bg" / "bgguide.json"
     kept = json.loads(kept_p.read_text(encoding="utf-8")) if kept_p.exists() else {}
     margin = float(B.get("margin", 0.03))
-    total, todo = 0.0, []
+    total, todo, wait = 0.0, [], []
     print(f"[bgguide] {scene.name}: カメラに映る所から、背景を描く範囲を決める（まわりの余り {margin:.0%}）")
     for r in recs:
         S = LS.get(r["id"]) or {}
@@ -345,21 +373,23 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             P = {**old, "need": round(old["rect"][2] * P["near"]), "near": P["near"]}
         got = None if film or ours or r["id"] in LS or r["id"] in (redo or []) else now(r, art, cfg, data.get("frameFit"))
         if got:                                       # もう絵のある層: 足りているかだけを見る
-            print(f"  {r['id']}: いまの絵（{got[0].name}）で" + ("足りています" if not got[1] else
+            print(f"  {r['id']}: もう絵があります（{got[0].name}）。足りるかは見ていません。描き直すなら --redo {r['id']}" if got[1] is None else
+                  f"  {r['id']}: いまの絵（{got[0].name}）で" + ("足りています" if not got[1] else
                   f"は、はしが見えます（{'・'.join(f'{k}に {v:.0f} px' for k, v in got[1].items())}）。描き直すなら --redo {r['id']}"))
             continue
         print(f"\n  {r['id']}" + (f"（カット {'・'.join(r['cuts'])}）" if r.get("cuts") else ""))
         if not ours:
             print(f"    映る所: 画面の 横 {P['wide']:g} 倍 × 縦 {P['tall']:g} 倍 → 縦横比 {P['aspect']} で 1 枚。いちばん寄る所は {P['near']:g} 倍")
             enough = P["long4k"] / P["need"]
-            print(f"    要る横幅: 約 {P['need']} px" + (f"（{P['aspect']} の 4K は 約 {P['long4k']} px。足ります）" if enough >= 1 else
+            print(f"    要る横幅: 約 {P['need']} px" + (f"（{P['aspect']} の {_size(P)} は 約 {round(P['long4k'] / (2 if _size(P) == '2K' else 1))} px。足ります）" if enough >= 1 else
                   f"。{P['aspect']} の 4K（約 {P['long4k']} px）では足りず、いちばん寄る所で {1 / enough:.2f} 倍に引きのばします"))
             if enough < 0.77:
                 print("    ⚠ ぼけて見えます。カメラの動きを短くするか、カットを割るか、流す背景なら loop（くり返す絵）を使ってください")
         frames = scene / "build" / "bgguide" / f"{r['id']}_frames.png"
         rough = art / S["rough"] if S.get("rough") else None
-        if rough and not rough.exists():
-            raise SystemExit(f"bgs.layers.{r['id']} の rough の {rough} がありません")
+        no_rough = rough is not None and not rough.exists()
+        if no_rough:                                  # 下絵は、図を見てから描く物。図と範囲を先に出す
+            rough = None
         draw_frames(r, P, img if ours else rough, frames)
         print(f"    図（赤 = はじめ、青 = 終わり）: {frames}")
         if ours:
@@ -388,6 +418,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             print(f"    まだ描き直す前の絵のままです。描けた絵を {img} と入れかえて、もう一度" if kept.get(r["id"], {}).get("old") else
                   f"    もう絵があります（{img}）。この範囲で描き直すなら --redo {r['id']}")
             continue
+        if no_rough:
+            kept[r["id"]] = {k: P[k] for k in ("rect", "aspect", "need", "near")}
+            wait.append(r["id"])
+            print(f"    下絵がまだありません。この図を下に敷いて、縦横比 {P['aspect']} で物の置き場所を描き、{art / S['rough']} に置いて、もう一度")
+            continue
         imgs = [(k, p) for k, p in (("rough", rough), ("style", art / B["style"] if B.get("style") else None)) if p]
         for k, p in imgs:
             if not p.exists():
@@ -406,16 +441,14 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             Image.open(p).convert("RGB").save(kit / f"image{i}.png")
         (kit / "prompt.txt").write_text(text, encoding="utf-8")
         dst = art / r["file"] if film else art / "src" / "bg" / f"{r['id']}.png"
-        print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（縦横比 {P['aspect']}、4K）")
-        if P["aspect"] not in COMMON:
-            print(f'    描かせる画面で {P["aspect"]} を選べないときは、層に "aspect": "16:9" のように書いて、もう一度（切り取って合わせない）')
+        print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（縦横比 {P['aspect']}、{_size(P)}）")
         if not (B.get("say") or S.get("say")):
             print(f'    ⚠ 何の絵かがまだ書かれていません。art.json の "bgs" に "say" と "layers": {{"{r["id"]}": {{"say": "..."}}}} を英語で書いて、もう一度')
         kept[r["id"]] = {k: P[k] for k in ("rect", "aspect", "need", "near")}
         if r["id"] in (redo or []) and _painted(art, r):
             kept[r["id"]]["old"] = _file_sig(_painted(art, r))
         todo.append((r, P, S, text, imgs, dst))
-    if todo:
+    if todo or wait:
         kept_p.parent.mkdir(parents=True, exist_ok=True)
         kept_p.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
     for n in dict.fromkeys(notes):
@@ -431,8 +464,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             if not (B.get("say") or S.get("say")):
                 print(f"  {r['id']}: 何の絵かが書かれていないので、描かせません")
                 continue
-            print(f"  {r['id']}: Nano Banana 3 に描かせています（{P['aspect']}・4K）")
-            ims, u = N.generate(text, [N.png_bytes(Image.open(p).convert("RGB")) for _, p in imgs], size="4K", aspect=P["aspect"], thinking="high")
+            print(f"  {r['id']}: Nano Banana 3 に描かせています（{P['aspect']}・{_size(P)}）")
+            ims, u = N.generate(text, [N.png_bytes(Image.open(p).convert("RGB")) for _, p in imgs], size=_size(P), aspect=P["aspect"], thinking="high")
             dst.parent.mkdir(parents=True, exist_ok=True)
             if dst.exists():
                 dst.replace(dst.with_name(f"{dst.stem}_old{dst.suffix}"))
