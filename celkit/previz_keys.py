@@ -39,11 +39,12 @@ from __future__ import annotations
 import json
 import math
 import shutil
-import subprocess
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from .util import Before, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -356,7 +357,7 @@ def clean_prompt(D: dict, S: dict) -> str:
     ] if x)
 
 
-def clean_sheet(art: Path, D: dict, S: dict, raw: Path, big_out: Path) -> dict:
+def clean_sheet(art: Path, D: dict, S: dict, raw: Path, big_out: Path, before: Before) -> dict:
     """了承した下書き（raw）を CLEAN_LONG にのばして、設定画と一緒に Nano Banana 3 に渡し、4K でなぞらせる"""
     from . import nb3 as NB3
     im = Image.open(raw).convert("RGB")
@@ -368,10 +369,9 @@ def clean_sheet(art: Path, D: dict, S: dict, raw: Path, big_out: Path) -> dict:
     prompt = clean_prompt(D, S)
     ims, usage = NB3.generate(prompt, [NB3.png_bytes(big), (art / D["model"]).read_bytes()], size="4K", aspect=S["aspect"],
                               thinking=NB3_THINKING)
-    ims[0].convert("RGB").save(big_out)
-    big_out.with_suffix(".prompt.txt").write_text(
-        prompt + f"\n\nimages: {sheet_in.relative_to(art)} | {D['model']}\nmodel: {NB3.MODEL}, image_size 4K, aspect {S['aspect']}, "
-        f"thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n", encoding="utf-8")
+    before.image(ims[0].convert("RGB"), big_out,
+                 prompt + f"\n\nimages: {sheet_in.relative_to(art)} | {D['model']}\nmodel: {NB3.MODEL}, image_size 4K, aspect {S['aspect']}, "
+                 f"thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n")
     return usage
 
 
@@ -473,8 +473,9 @@ def measure(doll: np.ndarray, drawn: np.ndarray) -> dict:
             "h": round(float((py.max() - py.min()) / dh), 3)}
 
 
-def place(art: Path, out: Path, S: dict, raw: Path, name: str) -> list[dict]:
+def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> list[dict]:
     """描けた原画の紙を切り分けて、art/src/draw/<name>_<ます目>.png に置き、人形との重なりを測る"""
+    before = before or Before(art)
     dd = art / "src" / "draw"
     dd.mkdir(parents=True, exist_ok=True)
     res = []
@@ -484,7 +485,7 @@ def place(art: Path, out: Path, S: dict, raw: Path, name: str) -> list[dict]:
             continue
         f = dd / f"{name}_{c['name']}.png"
         dx, dy = c.get("fix", [0, 0])   # 下絵の写しのずれ（tb_fix）。人形と比べるのは動かす前（下絵と同じ所）
-        Image.fromarray(shift_canvas(canvas, dx, dy, (0, 255, 0))).save(f)
+        before.image(Image.fromarray(shift_canvas(canvas, dx, dy, (0, 255, 0))), f)
         res.append({"name": c["name"], "ok": True, "file": f.name, **({"fix": [dx, dy]} if dx or dy else {}),
                     **measure(doll_mask(out, S, c), drawn)})
     return res
@@ -531,7 +532,7 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     bg: (カット, コマ) → 背景の絵（Path か None）。あれば、絵の緑を抜いて背景に重ねる。labels・clicks_on で字と音を消せる
     fg: (カット, コマ) → 人物より手前の物の絵（透明度つきの Path か None）。あれば、描いた絵の上に重ねる"""
     from .previz import _beat_times, _clicks
-    from .render import ffmpeg_exe
+    from .render import write_movie
     fps = int(cfg.get("fps", 24))
     meta = json.loads((out / "keys" / "keys.json").read_text(encoding="utf-8"))
     ox, oy = meta["offset"]
@@ -603,11 +604,11 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     wav = tmp / "clicks.wav"
     _clicks(wav, clicks, t0)
     snd = ["-i", str(wav)] if clicks_on else []
-    r = subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(tmp / "%05d.png"), *snd,
-                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", *(["-c:a", "aac", "-shortest"] if clicks_on else []), str(mp4)],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        print("  下見の書き出しに失敗: " + r.stderr[-400:])
+    try:
+        write_movie(["-framerate", fps, "-i", tmp / "%05d.png", *snd, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                     *(["-c:a", "aac", "-shortest"] if clicks_on else [])], mp4)
+    except SystemExit as e:                            # 絵はできているので、下見が書けなくても止めない
+        print(f"  下見の書き出しに失敗: {e}")
         return None
     shutil.rmtree(tmp)
     return mp4
@@ -656,7 +657,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         run_blender(job, out, "job_keys.json")
         meta = json.loads(kp.read_text(encoding="utf-8"))
         meta["sig"] = {**(meta.get("sig") or {}), **{k: sig[k] for k in stale}}
-        kp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        write_json(kp, meta, indent=None)
     beats = json.loads((out / "beats.json").read_text(encoding="utf-8")) if (out / "beats.json").exists() else None
     sheets = build_sheets(out, meta, cfg, beats, only=set(groups))
     if not nb3:
@@ -668,7 +669,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     size = D.get("size", "2K")
     model_png = (art / D["model"]).read_bytes()
     raw_dir = art / "src" / "draw" / "raw"
-    report = {}
+    report, before = {}, Before(art)
     for cname, S in sheets.items():
         guide = out / "keys" / f"{cname}_sheet.png"
         prev = earlier_raw(art, name, S)
@@ -697,18 +698,21 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
             except SystemExit as e:
                 print(f"  Nano Banana 3 が使えない: {e}\n  ほかの道具には替えずに、ここで止めます。")
                 return
-            raw.parent.mkdir(parents=True, exist_ok=True)
-            ims[0].convert("RGB").save(raw)
-            raw.with_suffix(".prompt.txt").write_text(
-                prompt + f"\n\nimages: {D['model']} | {guide.relative_to(art)}\nmodel: {NB3.MODEL}, image_size {size}, aspect {S['aspect']}, "
-                f"thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n", encoding="utf-8")
+            before.image(ims[0].convert("RGB"), raw,
+                         prompt + f"\n\nimages: {D['model']} | {guide.relative_to(art)}\nmodel: {NB3.MODEL}, image_size {size}, aspect {S['aspect']}, "
+                         f"thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n")
+            old_big = raw.with_name(raw.stem + "_4k.png")
+            if old_big.exists():                       # 清書は、前の下書きのもの。残すと、描き直した下書きでなく、前の清書から切り分けてしまう
+                before.away(old_big)
+                before.away(old_big.with_suffix(".prompt.txt"))
+                print(f"  {cname}: {old_big.name} は、前の下書きの清書なので、控えへ移した（この下書きも清書するなら --clean）")
             print(f"  {cname}: 描けた {ims[0].size[0]}×{ims[0].size[1]}（{usage.get('seconds')} 秒、およそ {usage.get('dollars')} ドル）→ {raw}")
         big = raw.with_name(raw.stem + "_4k.png")
         if clean:   # 了承した下書きを 4K でなぞらせる
             if not big.exists() or (redo and cname in redo):
                 from . import nb3 as NB3
                 try:
-                    usage = clean_sheet(art, D, S, raw, big)
+                    usage = clean_sheet(art, D, S, raw, big, before)
                 except SystemExit as e:
                     print(f"  Nano Banana 3 が使えない: {e}\n  ほかの道具には替えずに、ここで止めます。")
                     return
@@ -720,7 +724,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                 if r["iou"] < 0.85 or abs(r.get("dx", 0)) > 0.03 or abs(r.get("dy", 0)) > 0.03:
                     print(f"    注意 {r['name']}: 清書で形が変わった（重なり {r['iou']:.2f}、ずれ 横 {r.get('dx', 0):+.3f} 縦 {r.get('dy', 0):+.3f}）")
         src = big if big.exists() else raw
-        res = place(art, out, S, src, name)
+        res = place(art, out, S, src, name, before)
         report[cname] = res
         bad = [r for r in res if not r["ok"] or r["cover"] < 0.7 or abs(r["dx"]) > 0.08 or abs(r["dy"]) > 0.08]
         print(f"  {cname}: {'清書' if src == big else '下書き'}から置いた {sum(r['ok'] for r in res)} / {len(res)} 枚。人形との重なり "
@@ -732,7 +736,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     if report:
         pj = out / "keys" / "placed.json"   # --only で一部だけ置いたときも、ほかの紙の記録は残す
         prev = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
-        pj.write_text(json.dumps({**prev, **report}, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(pj, {**prev, **report})
         mp4 = genga_movie(art, out, cfg, load_key_sheets(cfg, out), name)
         if mp4:
             print(f"  原画撮（原画だけで動かした下見）→ {mp4}")

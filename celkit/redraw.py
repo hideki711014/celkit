@@ -34,7 +34,7 @@ from PIL import Image
 from scipy import ndimage
 
 from . import nb3
-from .util import read_json
+from .util import Before, read_json, write_json
 
 CUTOUT_PROMPT = ("Remove the flat green background and isolate everything else on a transparent background. "
                  "Keep the drawing exactly as it is: every line, color, position and size unchanged. "
@@ -139,7 +139,7 @@ def cutout_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | 
         for t in todo:
             print(f"    {t['name']}: {t['src']}")
         return
-    (art / "cutout").mkdir(exist_ok=True)
+    before = Before(art)
 
     def one(t):
         src = Image.open(art / t["src"]).convert("RGB")
@@ -148,7 +148,7 @@ def cutout_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | 
                                   background="transparent")
         im = ims[0].convert("RGBA")
         lo = int(np.asarray(im)[..., 3].min())
-        im.save(cutout_path(art, t["src"]))
+        before.image(im, cutout_path(art, t["src"]))
         return t, usage, lo
 
     total = 0.0
@@ -222,7 +222,7 @@ def faces_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
         for F, k, r in todo:
             print(f"    {F['name']}.{k}: {r['prompt'][:70]}…")
         return
-    total = 0.0
+    total, before = 0.0, Before(art)
     for F, k, r in todo:
         cx, cy, cw, ch = F["crop"]
         ex, ey, ew, eh = r.get("editBox") or F.get("editBox") or F["box"]
@@ -244,8 +244,7 @@ def faces_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
         if im.size != base.size:
             im = im.resize(base.size, Image.LANCZOS)
         out = art / face_variant_path(F, k)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        im.save(out)
+        before.image(im, out)
         d = np.abs(np.asarray(im).astype(np.float32) - np.asarray(base).astype(np.float32)).mean(2)
         outside = float(d[np.asarray(mask) < 128].mean())
         total += usage["dollars"]
@@ -362,8 +361,10 @@ def split_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
             if i == 0:
                 a[..., 3] = 255  # いちばん奥は透けない絵にする
             im = Image.fromarray(a, "RGBA")
-            (im.convert("RGB") if i == 0 else im).save(out / f"{L['name']}.png")
             fixed.append(im)
+        before = Before(art)
+        for i, (im, L) in enumerate(zip(fixed, layers)):
+            before.image(im.convert("RGB") if i == 0 else im, out / f"{L['name']}.png")
         stack = Image.new("RGBA", src.size, (0, 0, 0, 255))
         for im in fixed:
             stack.alpha_composite(im)
@@ -371,7 +372,7 @@ def split_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
         _split_sheet(src, fixed, [L["name"] for L in layers], stack, diff).save(out / "_check.png")
         rec = {"src": S["src"], "sha": sha, "layers": [L["name"] for L in layers], "prompt": prompt,
                "seconds": usage["seconds"], "dollars": usage["dollars"]}
-        (out / "_split.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(out / "_split.json", rec)
         rel = out.relative_to(art).as_posix()
         print(f"  {S['name']}: {usage['seconds']:.0f} 秒、約 {usage['dollars']:.2f} ドル → {rel}/（一覧は _check.png）")
         print(f"    重ね直しと元の絵の差: 平均 {diff.mean():.1f}、差 24 超 {100 * (diff > 24).mean():.1f}%"

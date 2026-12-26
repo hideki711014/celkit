@@ -49,6 +49,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -56,7 +57,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .util import is_num, read_json
+from .util import Before, half, is_num, read_json, save_image, swap_in, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -91,7 +92,12 @@ def chart(n: int, ease: str = "both") -> tuple[list[float], list[float]]:
 
 
 def _tag(f: float) -> str:
-    return f"@{round(f * 1000):03d}"
+    """中割りの位置の名前（まん中なら @500）。はしにごく近くて @000 や @1000 になる位置は、けたを足す（"start" で 11 枚から先など）"""
+    for k in range(3, 16):
+        n, far = round(f * 10 ** k), 1 if k == 3 else 10
+        if far <= n <= 10 ** k - far:
+            return f"@{n:0{k}d}"
+    return f"@{f}"
 
 
 def _between_specs(D: dict) -> list[dict]:
@@ -158,10 +164,83 @@ def check_draw(P: dict) -> None:
     for w, n in links:
         if n and n not in have:
             raise SystemExit(f"art.json の poses の {P.get('name')}: {w}に書いた「{n}」という絵がありません（あるのは {'・'.join(x for x in have if '~' not in x)}）。cels に入れるか、draw.keys で描かせる原画にしてください")
+    B, whose = _between_specs(D), {}                   # 同じ名前の絵が 2 つあると、あとの絵が前の絵を消してしまう
+    for w, S in [("draw.keys", {"names": list(D.get("keys") or {})}), *((f"draw.between の {i} つ目", b) for i, b in enumerate(B, 1)),
+                 *((f"draw.cycles の {c['name']}", c) for c in _cycle_specs(D)), *((f"draw.moves の {m['name']}", m) for m in _move_specs(D))]:
+        for i, n in enumerate(S["names"]):
+            if whose.setdefault(n, w) != w:
+                raise SystemExit(f"art.json の poses の {P.get('name')}: 「{n}」という名前の絵が、{whose[n]} と {w} の両方にあります。" + ("同じ組の中割りは、1 つにまとめてください" if "at" in S else "片方の名前を変えてください"))
+            if n in S["names"][:i]:
+                near = f"（中割りの位置 {S['at'][S['names'].index(n)]:g} と {S['at'][i]:g} が近すぎます。0.001 より離してください）" if "at" in S else "。1 枚ずつ、ちがう名前にしてください"
+                raise SystemExit(f"art.json の poses の {P.get('name')}: {w}に、「{n}」という名前の絵が 2 枚あります{near}")
 
 
 def _drawn_names(D: dict) -> list[str]:
     return [*(D.get("keys") or {}), *(n for S in (_between_specs(D), _cycle_specs(D), _move_specs(D)) for s in S for n in s["names"])]
+
+
+def _needs(P: dict) -> dict[str, set]:
+    """draw で描く絵ごとの、先にないと描けない絵（見本と、両はしの原画）"""
+    D, base = P.get("draw") or {}, P["base"]
+    out = {n: {K.get("from") or base} for n, K in (D.get("keys") or {}).items()}
+    for B in _between_specs(D):
+        out.update({n: {B["a"], B["b"]} for n in B["names"]})
+    for M in _move_specs(D):
+        out.update({n: {M["ref"] or base, *(M["ends"] or [])} for n in M["names"]})
+    for C in _cycle_specs(D):
+        if not C.get("puppet"):                        # puppet の絵は、celkit puppet が描く
+            out.update({n: {C.get("from") or base} for n in C["names"]})
+    return out
+
+
+def _can(P: dict, have: set, only: set | None = None) -> set:
+    """いまある絵 have から、描き進めていくと、そろう絵"""
+    need, have = _needs(P), set(have)
+    while new := {n for n, s in need.items() if n not in have and s <= have and (only is None or n in only)}:
+        have |= new
+    return have
+
+
+def _why_not(P: dict, names: list[str], can: set) -> str:
+    """描けない絵と、足りない見本"""
+    need = _needs(P)
+    return "、".join(f"{P['name']}_{n}（見本の {'・'.join(sorted(need[n] - can)) or '絵'} がない）" for n in names if n in need)
+
+
+def _wanted(P: dict, only: set | None) -> set | None:
+    """--only に書いた名前（ポーズか、紙・繰り返しの名前）→ 描くポーズ。1 枚の紙に描く絵は、紙ごと"""
+    if only is None:
+        return None
+    D = P.get("draw") or {}
+    out = {n for n in _drawn_names(D) if n in only}
+    for M in _move_specs(D):
+        out |= set(M["names"]) if M["name"] in only or set(M["names"]) & only else set()
+    for C in _cycle_specs(D):
+        for si in range(len(C["sheets"])):
+            mine = {n for n, k in zip(C["names"], C["sheet_of"]) if k == si}
+            out |= mine if C["name"] in only or mine & only else set()
+        out |= set(C["names"]) if C["name"] in only else set()
+    return out
+
+
+def _redo_poses(P: dict, pose: str) -> tuple[list[str], str]:
+    """--redo に書いた名前（人の名前を外したもの）→ (描き直すポーズ, その絵を描く紙の名前。1 枚ずつ描く絵なら "")。この人の絵でなければ ([], "")"""
+    D = P["draw"]
+    for M in _move_specs(D):
+        if pose == f"{M['name']}_sheet":
+            return list(M["names"]), ""
+        if pose in M["names"]:
+            return [pose], f"{M['name']}_sheet"
+    for C in _cycle_specs(D):
+        for si in range(len(C["sheets"])):
+            mine = [n for n, k in zip(C["names"], C["sheet_of"]) if k == si]
+            if pose == f"{C['name']}_s{si + 1}":
+                return mine, ""
+            if pose in mine:
+                return [pose], f"{C['name']}_s{si + 1}"
+        if pose in C["names"] and C.get("puppet"):
+            raise SystemExit(f"{P['name']}_{pose} は、部品を動かして描く絵です。描き直すなら python -m celkit puppet を使ってください")
+    return ([pose], "") if pose in _drawn_names(D) else ([], "")
 
 
 def drawn_poses(P: dict) -> tuple[list[str], dict, set]:
@@ -318,10 +397,21 @@ def _crop_box(art: Path, P: dict) -> tuple[list[int], float]:
     return [int(x), int(y), int(w), int(h)], s
 
 
+_PREPPED, _PREPPING = {}, threading.Lock()
+
+
 def _prep(art: Path, src: Path, box: list[int], s: float, out: Path) -> Path:
-    """元の絵（台紙の大きさ）から crop の所を切り出し、s 倍にして、描かせる見本にする。"""
-    if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
-        return out
+    """元の絵（台紙の大きさ）から crop の所を切り出し、s 倍にして、描かせる見本にする。
+    前の回に作った見本は使わない（crop を変えたときや、前の絵に戻したときに、古い見本を渡してしまうため）。"""
+    with _PREPPING:                                    # 同じ見本を使う絵を、何枚か並べて描かせる
+        now = (src.stat().st_mtime_ns, tuple(box), s)
+        if _PREPPED.get(out) != now or not out.exists():
+            _prep_now(src, box, s, out)
+            _PREPPED[out] = now
+    return out
+
+
+def _prep_now(src: Path, box: list[int], s: float, out: Path) -> None:
     x, y, w, h = box
     im = Image.open(src)
     from .art import bare_alpha
@@ -332,8 +422,7 @@ def _prep(art: Path, src: Path, box: list[int], s: float, out: Path) -> Path:
     canvas.paste(im.crop((max(0, x), max(0, y), min(im.width, x + w), min(im.height, y + h))), (max(0, -x), max(0, -y)))
     canvas = canvas.resize((round(w * s), round(h * s)), Image.LANCZOS)
     out.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out)
-    return out
+    save_image(canvas, out)
 
 
 # ---------- 重ねる（SIFT の対応点で、新しい絵 → 見本） ----------
@@ -770,7 +859,7 @@ def _figures(img: np.ndarray, k: int) -> list | str:
 
 
 def place_sheet(art: Path, P: dict, C: dict, raw: Path, names: list[str]) -> dict:
-    """描かせた紙を切り分け、1 枚ずつ台紙の大きさの絵にして src/draw/ に置く。基準のポーズの絵と、
+    """描かせた紙を切り分け、1 枚ずつ台紙の大きさの絵にする（"ims"。src/draw/ に置くのは run）。基準のポーズの絵と、
     頭の横の位置と、足の裏（いちばん下）の高さをそろえる（上下のゆれは絵のまま残る）。紙の中でいちばん背の高い絵を、
     基準のポーズの背の高さ × height にそろえる（同じ紙の絵は同じ倍率）。"""
     import cv2
@@ -824,12 +913,7 @@ def place_sheet(art: Path, P: dict, C: dict, raw: Path, names: list[str]) -> dic
         if not C.get("head") or abs(tallest / target - 1) < 0.002:
             break
         s *= target / tallest
-    out = []
-    for name, canvas, fh, color, head in placed:
-        f = drawn_file(art, P, name)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imencode(".png", canvas)[1].tofile(str(f))
-        out.append({"name": name, "h": round(fh / B["h"], 3), "color": color, "head": head})
+    out = [{"name": name, "h": round(fh / B["h"], 3), "color": color, "head": head} for name, _, fh, color, head in placed]
     if C.get("guide"):  # 下絵と比べる: 背の高さ（頭の上下のゆれ）。紙の中でいちばん高い絵を 1 として
         from .guide import walk_height
         first = C["names"].index(names[0])
@@ -838,7 +922,7 @@ def place_sheet(art: Path, P: dict, C: dict, raw: Path, names: list[str]) -> dic
         for f, gh in zip(out, hs):
             f["want"] = round(gh / max(hs), 3)
             f["h_rel"] = round(f["h"] / top, 3)
-    return {"ok": True, "scale": round(s, 3), "figs": out}
+    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": [p[:2] for p in placed]}
 
 
 # ---------- 動きの紙（draw.moves） ----------
@@ -906,6 +990,8 @@ def _grid_figures(img: np.ndarray, cols: int, rows: int, n: int) -> list | str:
         if j < n:
             masks[j] |= lab == i
     hs = [np.ptp(np.nonzero(mm.any(1))[0]) if mm.any() else 0 for mm in masks]
+    if not max(hs):
+        return "人物が見つからない（緑の地だけの絵）"
     if min(hs) < 0.5 * max(hs):
         return f"{n} 枚のうち {sum(1 for h in hs if h < 0.5 * max(hs))} 枚が見つからない（下絵のます目からはみ出したかもしれない）"
     return masks
@@ -1074,7 +1160,7 @@ def _generate_nb3(out: Path, prompt: str, ins: list[Path], keys: list[np.ndarray
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".part.png")
     ims[0].convert("RGB").save(tmp)
-    tmp.replace(out)
+    swap_in(tmp, out)
     out.with_suffix(".prompt.txt").write_text(
         prompt + "\n\nimages: " + " | ".join(str(p) for p in ins) + "".join(f" | 原画 {i + 1}（細かい絵）" for i in range(len(keys)))
         + f"\nmodel: {nb3.MODEL}, image_size {NB3_SIZE}, aspect {aspect}, thinking {NB3_THINKING}\n"
@@ -1112,7 +1198,7 @@ def _clean_nb3(art: Path, P: dict, M: dict, raw: Path, out: Path) -> dict:
                                   aspect=nb3.nearest_aspect(*size), thinking=NB3_THINKING)
     except SystemExit as e:
         raise RuntimeError(f"Nano Banana 3 が使えない: {e}")
-    ims[0].convert("RGB").save(out)
+    save_image(ims[0].convert("RGB"), out)
     out.with_suffix(".prompt.txt").write_text(
         prompt + f"\n\nimages: {sheet_in.relative_to(art)}" + "".join(f" | 原画 {i + 1}（細かい絵）" for i in range(len(refs)))
         + f"\nmodel: {nb3.MODEL}, image_size {NB3_SIZE}, aspect {nb3.nearest_aspect(*size)}, thinking {NB3_THINKING}\n"
@@ -1120,11 +1206,12 @@ def _clean_nb3(art: Path, P: dict, M: dict, raw: Path, out: Path) -> dict:
     return usage
 
 
-def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb3: bool = False) -> list[tuple]:
+def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb3: bool = False, skip=()) -> list[tuple]:
     """--clean: 描けた動きの紙（raw/<人>_<動き>_sheet.png）を 4K に清書して raw/<人>_<動き>_sheet_4k.png に置く。
     清書があれば、切り分けはそちらから行う。お金がかかるので、--clean のときだけ。
     --nb3 なし: fal の gpt-image-2（1 枚 約 0.5 ドル）。中割りの紙（ends のある紙）は、gpt-image で清書しない。
-    --nb3 あり: Nano Banana 3 になぞらせる（1 枚 約 0.2 ドル）。もう 4K の紙（Nano Banana 3 で描いた紙）は清書しない。"""
+    --nb3 あり: Nano Banana 3 になぞらせる（1 枚 約 0.2 ドル）。もう 4K の紙（Nano Banana 3 で描いた紙）は清書しない。
+    skip: これから描き直す紙（前の紙を清書しても、むだになる）。"""
     from concurrent.futures import ThreadPoolExecutor
     from PIL import Image
     from . import fal
@@ -1134,7 +1221,7 @@ def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb
         for M in _move_specs(D):
             raw = art / "src" / "draw" / "raw" / f"{P['name']}_{M['name']}_sheet.png"
             out = raw.with_name(raw.stem + "_4k.png")
-            if not M["clean"] or not raw.exists() or out.exists() or (only and M["name"] not in only):
+            if not M["clean"] or not raw.exists() or out.exists() or raw in skip or (only and M["name"] not in only):
                 continue
             if M.get("ends") and not nb3:
                 print(f"  {out.name}: 中割りの紙は gpt-image で清書しない。--clean --nb3 で Nano Banana 3 になぞらせる")
@@ -1203,7 +1290,7 @@ def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb
 
 
 def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> dict:
-    """動きの紙を切り分け、1 枚ずつ台紙の大きさの絵（緑の背景）にして src/draw/ に置く。"""
+    """動きの紙を切り分け、1 枚ずつ台紙の大きさの絵（緑の背景）にする（"ims"。src/draw/ に置くのは run）。"""
     import cv2
     img = _imread(raw)
     cols, rows = M["grid"]
@@ -1295,12 +1382,9 @@ def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> 
             hf = drawn_file(art, P, M["head"])
             if hf.exists() and M["head"] != name:
                 hd = _lock_head(canvas, _imread(hf), True)
-        f = drawn_file(art, P, name)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        cv2.imencode(".png", canvas)[1].tofile(str(f))
         F = _figure(_not_green(canvas) > 0)
         out.append({"name": name, "h": round(F["h"] / RF["h"], 3), "color": color, **({"head": hd} if hd else {})})
-    return {"ok": True, "scale": round(s, 3), "figs": out, **({"ends": checks} if E else {}), **({"lock": regs} if regs else {})}
+    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": canv, **({"ends": checks} if E else {}), **({"lock": regs} if regs else {})}
 
 
 def _with_edge(m: np.ndarray) -> np.ndarray:
@@ -1603,7 +1687,7 @@ def _generate(out: Path, prompt: str, refs: list[Path]) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         return False, "時間切れ（20 分）"
     if r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-        tmp.replace(out)
+        swap_in(tmp, out)
         return True, ""
     tmp.unlink(missing_ok=True)
     tail = " ".join((r.stderr or "").strip().splitlines()[-3:])
@@ -1624,7 +1708,7 @@ def _ready_jobs(art: Path, P: dict, have: set, only: set | None) -> list[Job]:
     for pose, K in (D.get("keys") or {}).items():
         if pose in have or (only and pose not in only):
             continue
-        src = K.get("from", P["base"])
+        src = K.get("from") or P["base"]
         if src in have:
             jobs.append(Job(P, pose, "原画", [src], key_prompt(P, pose)))
     for B in _between_specs(D):
@@ -1707,48 +1791,35 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         return
     for P in people:
         check_draw(P)
-    gone = set()  # --dry のときは消さずに、ないものとして扱う
-    for name in redo or []:  # 描き直す（"neko_look" のように 人_ポーズ）
-        for P in people:
-            if name.startswith(P["name"] + "_"):
-                pose = name[len(P["name"]) + 1 :]
-                f = drawn_file(art, P, pose)
-                poses, raws = [pose], [f.parent / "raw" / f.name]
-                for C in _cycle_specs(P.get("draw") or {}):  # 紙ごと描き直す（例 hikari_walk_s1）: その紙の絵を全部消す
-                    for si in range(len(C["sheets"])):
-                        if pose == f"{C['name']}_s{si + 1}":
-                            poses = [n for n, k in zip(C["names"], C["sheet_of"]) if k == si]
-                for M in _move_specs(P.get("draw") or {}):  # 動きの紙（例 woman_stand_sheet）
-                    if pose == f"{M['name']}_sheet":
-                        poses = list(M["names"])
-                for q in poses:
-                    if dry:
-                        gone.add((P["name"], q))
-                    else:
-                        for g in [drawn_file(art, P, q)] + raws:
-                            g.unlink(missing_ok=True)
-                print(f"  {name}: 描き直す")
-    if place and not dry:  # 描き直さずに、描けた絵（raw）から置き直す（lock や色の直しを変えたとき）
-        for P in people:
-            for C in _cycle_specs(P.get("draw") or {}):  # 繰り返しの紙: 描けた紙があれば、その絵を消して切り分け直す
-                for si in range(len(C["sheets"])):
-                    if (art / "src" / "draw" / "raw" / f"{P['name']}_{C['name']}_s{si + 1}.png").exists():
-                        for n, k in zip(C["names"], C["sheet_of"]):
-                            if k == si and (not only or n in only or C["name"] in only):
-                                drawn_file(art, P, n).unlink(missing_ok=True)
-            for M in _move_specs(P.get("draw") or {}):
-                if (art / "src" / "draw" / "raw" / f"{P['name']}_{M['name']}_sheet.png").exists() and (not only or M["name"] in only):
-                    for n in M["names"]:
-                        drawn_file(art, P, n).unlink(missing_ok=True)
-            for pose in drawn_poses(P)[0]:
-                f = drawn_file(art, P, pose)
-                if (f.parent / "raw" / f.name).exists() and (not only or pose in only):
-                    f.unlink(missing_ok=True)
-    if clean:   # 4K の清書（お金がかかる）。清書した紙の絵は消して、清書から切り分け直す
-        for P, M in clean_moves(art, people, set(only) if only else None, dry, nb3):
-            for n in M["names"]:
-                drawn_file(art, P, n).unlink(missing_ok=True)
+    # 描き直す・置き直す絵は、先に消さない。gone（人, ポーズ）は、新しい絵ができるまで「まだない絵」として扱うだけで、前の絵は残しておく。
+    # 入れかえるときは、前の絵を src/before/ に写す。again は、描き直す元の絵（raw）
+    gone, again, asked, before = set(), set(), {}, Before(art)
     want = set(only) if only else None
+    for name in redo or []:  # 描き直す（"neko_look" のように 人_ポーズ。紙は woman_stand_sheet・hikari_walk_s1）
+        hit = False
+        for P in people:
+            pose = name[len(P["name"]) + 1 :] if name.startswith(P["name"] + "_") else ""
+            poses, sheet = _redo_poses(P, pose)
+            if not poses:
+                continue
+            hit = True
+            asked.setdefault(name, set()).update(f"{P['name']}_{q}" for q in poses)
+            if pose in P["cels"]:
+                raise SystemExit(f"{name} は、cels に手で用意した絵（{P['cels'][pose]}）があるので、描き直しません。描かせるなら、cels から外してください")
+            gone |= {(P["name"], q) for q in poses}
+            if want is not None:
+                want |= set(poses)
+            raw = art / "src" / "draw" / "raw" / f"{name}.png"
+            if sheet and (raw.with_name(f"{P['name']}_{sheet}.png")).exists():
+                print(f"  {name}: 紙 {P['name']}_{sheet} から切り分け直す（描き直すなら --redo {P['name']}_{sheet}）")
+            elif not place:                            # --place は描かない: いまある元の絵（raw）から置き直す
+                again.add(raw)
+                print(f"  {name}: 描き直す")
+        if not hit:
+            raise SystemExit(f"--redo に書いた「{name}」という絵がありません（人の名前から書きます。あるのは "
+                             + "・".join([f"{P['name']}_{n}" for P in people for D in (P["draw"],) for n in
+                                         [*(f"{M['name']}_sheet" for M in _move_specs(D)), *(f"{C['name']}_s{i + 1}" for C in _cycle_specs(D) for i in range(len(C["sheets"]))),
+                                          *(D.get("keys") or {}), *(x for B in _between_specs(D) for x in B["names"])]][:40]) + "）")
 
     def file_of(P, pose):
         return art / P["cels"][pose] if pose in P["cels"] else drawn_file(art, P, pose)
@@ -1757,8 +1828,74 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         return {p for p in P["cels"]} | {p for p in drawn_poses(P)[0]
                                          if drawn_file(art, P, p).exists() and (P["name"], p) not in gone}
 
+    if gone and not place:                             # 描き直すと決めた絵が、残りの絵から描けるか（何も描かないうちに）
+        for P in people:
+            can = _can(P, have_of(P), _wanted(P, want))
+            stuck = sorted(q for n, q in gone if n == P["name"] and q not in can)
+            if stuck:
+                raise SystemExit(f"描き直せません: {_why_not(P, stuck, can)}。おたがいを見本にしていたり、見本もいっしょに描き直す絵だったりすると、描く順が決まりません。\n"
+                                 "    前の絵は、そのまま残しています。art.json の draw の from（見本）を、cels の絵か、先に描ける絵に直してください"
+                                 + ("（--only に入れていない絵は描かないので、見本に使えません）" if want is not None else ""))
+    if place and not dry:  # 描き直さずに、描けた絵（raw）から置き直す（lock や色の直しを変えたとき）
+        for P in people:
+            for C in _cycle_specs(P.get("draw") or {}):  # 繰り返しの紙: 描けた紙があれば、切り分け直す
+                for si in range(len(C["sheets"])):
+                    if (art / "src" / "draw" / "raw" / f"{P['name']}_{C['name']}_s{si + 1}.png").exists():
+                        gone |= {(P["name"], n) for n, k in zip(C["names"], C["sheet_of"]) if k == si and (not only or n in only or C["name"] in only)}
+            for M in _move_specs(P.get("draw") or {}):
+                if (art / "src" / "draw" / "raw" / f"{P['name']}_{M['name']}_sheet.png").exists() and (not only or M["name"] in only):
+                    gone |= {(P["name"], n) for n in M["names"]}
+            for pose in drawn_poses(P)[0]:
+                f = drawn_file(art, P, pose)
+                if (f.parent / "raw" / f.name).exists() and (not only or pose in only):
+                    gone.add((P["name"], pose))
+    if clean:   # 4K の清書（お金がかかる）。清書した紙の絵は、清書から切り分け直す
+        gone |= {(P["name"], n) for P, M in clean_moves(art, people, set(only) if only else None, dry, nb3, again) for n in M["names"]}
+
     def raw_of(job: Job) -> Path:
         return art / "src" / "draw" / "raw" / f"{job.P['name']}_{job.pose}.png"
+
+    def to_draw(job: Job) -> bool:
+        """描かせる絵か（元の絵 raw がないか、描き直すと決めた絵）"""
+        return not raw_of(job).exists() or raw_of(job) in again
+
+    def settle(new: Path, dst: Path, keep: bool = True) -> None:
+        """描けた絵 new（と、頼んだ文）を dst と入れかえる。前の絵は控えへ写す（keep=False: 同じ回の描き直しなので、写さない）"""
+        put = before.put if keep else swap_in
+        put(new, dst)
+        a, b = new.with_suffix(".prompt.txt"), dst.with_suffix(".prompt.txt")
+        if a.exists():
+            put(a, b)
+        elif b.exists() and keep:                      # 前の絵の頼んだ文を、新しい絵の横に残さない
+            before.away(b)
+
+    def draw_raw(job: Job, prompt: str, ins: list[Path], keys: list[np.ndarray] = ()) -> tuple[bool, str]:
+        """1 枚描かせて raw に置く。前の raw は、描けてから入れかえる"""
+        raw = raw_of(job)
+        new = raw.with_name(raw.stem + ".new.png")
+        ok, err = generate(job, new, prompt, ins, keys)
+        if ok:
+            settle(new, raw)
+            again.discard(raw)
+            big = raw.with_name(raw.stem + "_4k.png")
+            if job.kind == "動きの紙" and big.exists():   # 4K の清書は、前の紙のもの。残すと、描き直した紙でなく、前の清書から切り分けてしまう
+                before.away(big)
+                before.away(big.with_suffix(".prompt.txt"))
+                print(f"      {big.name} は、前の紙の清書なので、控えへ移した（この紙も清書するなら --clean）")
+        return ok, err
+
+    def put_poses(P: dict, ims, keep: bool = True) -> None:
+        """切り分けた絵を、みな書き終えてから、前の絵と入れかえる"""
+        import cv2
+        new = []
+        for n, im in ims:
+            f = drawn_file(art, P, n)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imencode(".png", im)[1].tofile(str(half(f)))
+            new.append((n, f))
+        for n, f in new:
+            (before.put if keep else swap_in)(half(f), f)
+            gone.discard((P["name"], n))
 
     nb3_down = {"why": ""}   # Nano Banana 3 が使えなかったら、この回はもう頼まない（gpt-image にも替えない）
 
@@ -1799,12 +1936,13 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         P, C, raw = job.P, job.cycle, raw_of(job)
         ins = sheet_inputs(job)
         t0 = time.time()
-        job.fresh = not raw.exists()
+        job.fresh = to_draw(job)
         if job.fresh:
-            ok, err = generate(job, raw, job.prompt, ins)
+            ok, err = draw_raw(job, job.prompt, ins)
             if not ok:
                 return job, None, err
         R = place_sheet(art, P, C, raw, job.names)
+        put_poses(P, R.pop("ims", ()))
 
         def worst(R):  # 下絵と背の高さ（上下のゆれ）がいちばん違う絵のずれ
             return max((abs(f["h_rel"] - f["want"]) for f in R.get("figs", []) if "want" in f), default=0.0) if R.get("ok") else 9.0
@@ -1825,21 +1963,20 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                     notes.append(f"In drawing {i} the character is too tall: bend the knees a little more.")
             if not R.get("ok"):
                 notes.append(f"Last time the drawings touched or overlapped: keep wide empty space between them.")
-            keep = raw.with_name(raw.stem + ".try0.png")
-            raw.replace(keep)
-            ok, err = generate(job, raw, job.prompt + " " + " ".join(notes), ins)
+            new = raw.with_name(raw.stem + ".new.png")   # よかったときだけ入れかえる
+            ok, err = generate(job, new, job.prompt + " " + " ".join(notes), ins)
             if not ok:
-                keep.replace(raw)
                 break
-            R2 = place_sheet(art, P, C, raw, job.names)
-            R2["first"] = round(worst(R), 3)
+            R2 = place_sheet(art, P, C, new, job.names)
+            R2["first"], ims = round(worst(R), 3), R2.pop("ims", ())
             if worst(R2) <= worst(R):
-                keep.unlink(missing_ok=True)
+                settle(new, raw, keep=False)
+                put_poses(P, ims, keep=False)
                 R = R2
                 R["redrawn"] = True
             else:
-                keep.replace(raw)
-                R = place_sheet(art, P, C, raw, job.names)
+                new.unlink()
+                new.with_suffix(".prompt.txt").unlink(missing_ok=True)
                 R["first"] = R2["first"]
         R["sec"] = round(time.time() - t0)
         return job, R, ""
@@ -1857,7 +1994,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             g = art / M["guide"]
             if not g.exists():
                 return None, f"下絵がない: {g}"
-            if M.get("ends") and (dry or not (art / "src" / "draw" / "raw" / f"{P['name']}_{job.pose}.png").exists()):
+            if M.get("ends") and (dry or to_draw(job)):
                 if g.with_suffix(".json").exists():
                     g = _ends_guide(art, P, M)   # はしのます目に、了承した原画を貼った下絵
                 else:   # .json のない下絵（顔の向きの、原画をゆがめた下書きなど）は、はしの原画をもう貼ってあるものとして、そのまま渡す
@@ -1882,7 +2019,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             return job, None, err
         raw = raw_of(job)
         t0 = time.time()
-        job.fresh = not raw.exists()
+        job.fresh = to_draw(job)
         if job.fresh:
             keys = []
             if nb3:
@@ -1892,13 +2029,16 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 job.prompt = nb3_move_prompt(P, M, len(ins) + 1)
             elif M.get("ends"):   # 中割りの紙は gpt-image（Codex）で描かない
                 return job, None, NO_GPT_INBETWEEN
-            ok, err = generate(job, raw, job.prompt, ins, keys)
+            ok, err = draw_raw(job, job.prompt, ins, keys)
             if not ok:
                 return job, None, err
         big = raw.with_name(raw.stem + "_4k.png")   # 4K の清書（--clean）があれば、そちらから切り分ける
         R = place_moves(art, P, M, big if (M["clean"] and big.exists()) else raw, _imread(file_of(P, job.refs[0])))
+        put_poses(P, R.pop("ims", ()))
         R["sec"] = round(time.time() - t0)
         R["src"] = (big if (M["clean"] and big.exists()) else raw).name
+        if not R["ok"] and R["src"] == big.name:
+            R["why"] += f"。切り分けたのは 4K の清書 {big.name} です。清書がくずれているなら、消してから --place で、清書の前の紙から切り分けます"
         return job, R, ""
 
     def one_inputs(job: Job) -> tuple[list[Path], list[Path]]:
@@ -1930,57 +2070,55 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         if job.kind == "腕の振り":
             head, head_from = job.cycle.get("head"), job.refs[0]
         t0 = time.time()
-        job.fresh = not raw.exists()
+        job.fresh = to_draw(job)
         if job.fresh:
-            ok, err = generate(job, raw, job.prompt, ins + extra)
+            ok, err = draw_raw(job, job.prompt, ins + extra)
             if not ok:
                 return job, None, err
         out = drawn_file(art, P, job.pose)
 
-        def place_best():
-            # 中割りは、前後の見本のうち、よく合うほうに重ねる
+        def place_best(src: Path):
+            """描けた絵 src を重ねる（中割りは、前後の見本のうち、よく合うほうに）→ (合い方, 重ねた絵)。前の絵は、まだそのまま"""
             tries = []
             for i, ref_in in enumerate(ins):
                 tmp = out.with_name(f"{out.stem}.try{i}.png")
-                tries.append((_place(art, P, raw, ref_in, tmp, head, head_from), tmp))
+                tries.append((_place(art, P, src, ref_in, tmp, head, head_from), tmp))
             good = [i for i, t in enumerate(tries) if t[0].get("ok")]
             bi = max(good, key=lambda i: tries[i][0]["inliers"]) if good else None
             for i, (_, tmp) in enumerate(tries):
-                if i == bi:
-                    tmp.replace(out)
-                else:
+                if i != bi:
                     tmp.unlink(missing_ok=True)
             if bi is None:
-                return None
-            R = dict(tries[bi][0])
+                return None, None
+            R, tmp = dict(tries[bi][0]), tries[bi][1]
             R["on"] = job.refs[bi]
             if job.kind == "中割り":  # 割りの点検
-                sp = split_of(_imread(file_of(P, job.refs[0])), _imread(out), _imread(file_of(P, job.refs[1])), box)
+                sp = split_of(_imread(file_of(P, job.refs[0])), _imread(tmp), _imread(file_of(P, job.refs[1])), box)
                 if sp is not None:
                     R["split"], R["want"] = round(sp, 3), round(job.rel, 3)
-            return R
+            return R, tmp
 
-        R = place_best()
+        R, tmp = place_best(raw)
         if R is None:
             return job, {"ok": False}, ""
+        before.put(tmp, out)
+        gone.discard((P["name"], job.pose))
         n = 0
         while job.fresh and n < retry and "split" in R and abs(R["split"] - R["want"]) > SPLIT_TOL:
             # ねらった位置からずれていたら、どちらにずれたかを書き足して描き直し、近いほうを残す
             n += 1
-            keep = [(f, f.with_name(f"{f.stem}.prev.png")) for f in (raw, out)]
-            for f, k in keep:
-                f.replace(k)
+            new = raw.with_name(raw.stem + ".new.png")
             prompt = job.prompt + " " + fix_note(R["split"], R["want"])
-            ok, err = generate(job, raw, prompt, ins)
-            R2 = place_best() if ok else None
+            ok, err = generate(job, new, prompt, ins)
+            R2, tmp = place_best(new) if ok else (None, None)
             if R2 is not None and abs(R2.get("split", 9) - R2.get("want", 0)) < abs(R["split"] - R["want"]):
-                for _, k in keep:
-                    k.unlink(missing_ok=True)
+                settle(new, raw, keep=False)
+                swap_in(tmp, out)
                 R2["first"] = R["split"]
                 R, job.prompt = R2, prompt
             else:
-                for f, k in keep:
-                    k.replace(f)
+                for f in (new, new.with_suffix(".prompt.txt"), *([tmp] if tmp else [])):
+                    f.unlink(missing_ok=True)
                 R["retry"] = "描き直しても近づかなかった" if ok else f"描き直せなかった {err}"
                 break
         R["redrawn"] = n
@@ -2039,7 +2177,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
             return
         print(f"  {len(batch)} 枚を{'置き直す' if place else '描く'}: " + "、".join(f"{j.P['name']}_{j.pose}（{j.kind}）" for j in batch)
               + ("。Nano Banana 3 で描く（お金がかかる。4K の絵 1 枚 約 0.2 ドル。描き直しも同じだけかかる。--retry 0 で描き直さない）"
-                 if nb3 and any(not raw_of(j).exists() for j in batch) else ""))
+                 if nb3 and any(to_draw(j) for j in batch) else ""))
         fails = 0
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
             for job, R, err in ex.map(do, batch):
@@ -2070,7 +2208,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                     log[key] = {"kind": job.kind, "refs": job.refs, "prompt": old.get("prompt", job.prompt),
                                 **R, **tool, "at": time.strftime("%Y-%m-%d %H:%M")}
                     logp.parent.mkdir(parents=True, exist_ok=True)
-                    logp.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
+                    write_json(logp, log)
                     continue
                 if job.kind == "繰り返し":
                     if R.get("ok"):
@@ -2095,7 +2233,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                     log[key] = {"kind": job.kind, "refs": job.refs, "prompt": old.get("prompt", job.prompt),
                                 **R, **tool, "at": time.strftime("%Y-%m-%d %H:%M")}
                     logp.parent.mkdir(parents=True, exist_ok=True)
-                    logp.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
+                    write_json(logp, log)
                     continue
                 w = _warn(R)
                 if R.get("ok"):
@@ -2116,7 +2254,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                             **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in R.items() if k != "M"},
                             **tool, "warn": w, "at": time.strftime("%Y-%m-%d %H:%M")}
                 logp.parent.mkdir(parents=True, exist_ok=True)
-                logp.write_text(json.dumps(log, ensure_ascii=False, indent=1), encoding="utf-8")
+                write_json(logp, log)
         if fails == len(batch):
             if place:
                 print("  この回は 1 枚も置けなかったので止めます（上のわけを直してから、もう一度 --place）。")
@@ -2124,7 +2262,17 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 print("  この回は 1 枚も描けなかったので止めます（画像の枠が尽きたときなど）。同じコマンドで続きから描けます。")
             break
     left = [f"{P['name']}_{p}" for P in people for p in pose_cels(art, P)[3]]
-    print(f"  {'置いた' if place else '描いた'}絵 {total_new} 枚。" + (f"まだない絵: {'、'.join(left)}" if left else "全部そろいました。次は python -m celkit art（film で撮るなら、src/draw/ の絵をそのまま film の層に書けます）"))
+    stay = [f"{P['name']}_{p}" for P in people for p in drawn_poses(P)[0] if (P["name"], p) in gone and drawn_file(art, P, p).exists()]
+    print(f"  {'置いた' if place else '描いた'}絵 {total_new} 枚。" + (f"まだない絵: {'、'.join(left)}" if left else "" if stay else "全部そろいました。次は python -m celkit art（film で撮るなら、src/draw/ の絵をそのまま film の層に書けます）"))
+    for P in people:                                   # 待っていても、描く順が来ない絵
+        can = _can(P, have_of(P) | {q for n, q in gone if n == P["name"]})
+        no = [n for n in pose_cels(art, P)[3] if n not in can]
+        if _why_not(P, no, can):
+            print(f"  ⚠ 見本がそろわないので、このままでは描けません: {_why_not(P, no, can)}。art.json の draw の from（見本）を、cels の絵か、先に描ける絵に直してください")
+    if stay:
+        more = [] if place else [n for n, q in asked.items() if q & set(stay)]
+        print(f"  ⚠ {'描き直せ' if more else '置き直せ'}なかった絵 {len(stay)} 枚は、前の絵のまま残しています: {'、'.join(stay)}"
+              + (f"\n    もう一度描かせるなら --redo {' '.join(more)}" if more else ""))
 
 
 def check(scene_dir: str) -> None:
@@ -2196,7 +2344,8 @@ def check(scene_dir: str) -> None:
             if all(i is not None for i in ims):
                 j = jumps(ims, box)
                 if j:
-                    want = np.diff([0.0] + [float(s.rsplit("@", 1)[1]) / 1000 for s in B["shown"]] + [1.0])
+                    pos = dict(zip(B["names"], B["at"]))
+                    want = np.diff([0.0] + [pos[s] for s in B["shown"]] + [1.0])
                     print("    跳び   " + " ".join(f"{v * 100:3.0f}%" for v in j))
                     print("    ねらい " + " ".join(f"{v * 100:3.0f}%" for v in want))
     if not said:

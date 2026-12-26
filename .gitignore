@@ -6,6 +6,8 @@ __pycache__/
 # 場面で作られるもの（書き出し・声・切り抜いたセル）
 build/
 **/art/cels/
+# 描き直す前の絵の写し
+**/art/src/before/
 # 作例の話し手（examples/narration）は、元の絵を入れずに、作ったセルを入れる
 !examples/narration/*/art/cels/
 # 見本の絵はコードで描く（python examples/hello/make_art.py）

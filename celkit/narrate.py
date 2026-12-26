@@ -31,7 +31,7 @@ import subprocess
 from pathlib import Path
 
 from .scene import NUM
-from .util import is_num, read_json, swap_in
+from .util import drop, half, is_num, read_json, swap_in, write_json
 
 OUT_W, OUT_H = 1920, 1080
 NAR = 500                                  # 人の四方の大きさ（画面の px）
@@ -50,7 +50,8 @@ def load(p):
 
 
 def save(p, o):
-    Path(p).write_text(json.dumps(o, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    half(p).write_text(json.dumps(o, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    swap_in(half(p), Path(p))
 
 
 class Project:
@@ -139,26 +140,48 @@ def prepare(P: Project) -> None:
 
 
 def take_new(P: Project) -> None:
-    """全員を撮り終えたら、作った場面（build/_new_<人>）を、前の場面（build/<人>）と入れかえる"""
-    P.redo, done = False, []
+    """全員を撮り終えたら、作った場面（build/_new_<人>）を、前の場面（build/<人>）と入れかえる。
+    全員の分がそろうまで前の場面（_old_<人>）を残し、1 人でも入れかえられなければ、全員を前の場面に戻す。
+    build/_swap.json があるあいだは、入れかえのとちゅう（落ちたら、次に動かしたときに put_back が戻す）"""
+    P.redo = False
+    put_back(P)
+    mark, old = P.build / "_swap.json", [w for w in P.who if P.scene(w).exists()]
+    write_json(mark, {"who": P.who, "old": old})
     try:
-        for w in P.who:                        # 前の場面を、みな脇へ寄せられてから
-            if P.scene(w).exists():
-                gone(P.build / f"_old_{w}")
-                swap_in(P.scene(w), P.build / f"_old_{w}")
-                done.append(w)
-    except SystemExit:
-        for k in done:                         # 脇へ寄せた分は、元へ戻す
-            swap_in(P.build / f"_old_{k}", P.scene(k))
-        raise SystemExit(f"{P.scene(w)} の中の物が、ほかのアプリ（動画の再生など）で開かれているので、撮り直した人と入れかえられません。閉じて、もう一度動かしてください（声は作り直しません）")
+        for w in old:
+            swap_in(P.scene(w), P.build / f"_old_{w}")
+        for w in P.who:
+            swap_in(P.build / f"_new_{w}", P.scene(w))
+    except BaseException as e:
+        put_back(P)
+        if isinstance(e, SystemExit):
+            raise SystemExit(f"{P.build} の中の物（人の動画など）が、ほかのアプリ（動画の再生など）で開かれているので、撮り直した人と入れかえられません。"
+                             "前の人に戻しました。閉じて、もう一度動かしてください（声は作り直しません）")
+        raise
+    drop(mark)                                 # ここで、入れかえが済んだことになる
+    if not mark.exists():
+        for w in old:
+            drop(P.build / f"_old_{w}")
+
+
+def put_back(P: Project) -> None:
+    """入れかえのとちゅうで止まっていたら（_swap.json が残っている）、全員を前の場面に戻す。済んだあとの残り（_old_<人>）は片づける"""
+    at = lambda w, k="": P.build / f"{k}{w}"
+    mark = P.build / "_swap.json"
+    if mark.is_file():
+        m = load(mark)
+        for w in m["who"]:
+            if w in m["old"] and not at(w, "_old_").exists():
+                continue                       # まだ、前の場面のまま
+            if at(w).exists():                 # もう入れた新しい場面
+                swap_in(at(w), at(w, "_new_"))
+            if w in m["old"]:
+                swap_in(at(w, "_old_"), at(w))
+        drop(mark)
+        print("  入れかえのとちゅうで止まっていたので、前に撮った人に戻しました")
     for w in P.who:
-        swap_in(P.build / f"_new_{w}", P.scene(w))
-        gone(P.build / f"_old_{w}")
-
-
-def gone(d: Path) -> None:
-    if d.exists():
-        shutil.rmtree(d)
+        if at(w, "_old_").exists():
+            drop(at(w, "_old_")) if at(w).exists() else swap_in(at(w, "_old_"), at(w))
 
 
 def base_scene(P: Project, who: str) -> dict:
@@ -605,7 +628,7 @@ def compose(P: Project, page, ffmpeg: str) -> Path:
         fc.append(f"[0:a]volume={float(content.get('volume', 1.0))}[va];[{n0}:a][va]amix=inputs=2:duration=first:normalize=0[a]")
         amap = "[a]"
     out = P.build / f"{P.dir.name}.mp4"
-    tmp = out.with_name(f"_{os.getpid()}_{out.name}")          # 書き終わってから、前の動画と入れかえる
+    tmp = half(out)                                            # 書き終わってから、前の動画と入れかえる
     cmd = [ffmpeg, "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fc), "-map", "[v]", "-map", amap,
            "-t", f"{total:.3f}", "-c:v", "libx264", "-crf", "20", "-preset", "medium", "-c:a", "aac", "-b:a", "192k",
            "-movflags", "+faststart", str(tmp)]
@@ -623,14 +646,12 @@ def shoot(P: Project, force: bool) -> None:
     """人ごとに、声 → 口 → 背景を抜いた .mov。全員できるまで、前に撮った物は残しておく"""
     from . import lipsync, render, voice
     from .render import ffmpeg_exe
-    for w in P.who:                        # 入れかえのとちゅうで止まっていたら、前の場面を戻しておく
-        if (P.build / f"_old_{w}").exists() and not P.scene(w).exists():
-            swap_in(P.build / f"_old_{w}", P.scene(w))
     P.redo = True
     prepare(P)
     write_scenes(P, None)                  # 1 回目: 音の並びの時刻（~）はまだ分からないので外す
     print("[voice]")
-    voice.run(str(P.scene(P.who[0])), force=force, spare=P.build / P.who[0] / "build" / "voice")   # 台本を前に戻したときは、前の声を使う
+    kept = P.build / "voice_before"        # 作り直す前の声の控え（場面のフォルダは入れかわるので、外に置く）
+    voice.run(str(P.scene(P.who[0])), force=force, spare=P.build / P.who[0] / "build" / "voice", home=kept)   # 台本を前に戻したときは、前の声を使う
     vpath = video_path(P)
     if vpath:   # 動画が台詞より長いなら、最後の間をのばして、人が動画の終わりまで動き続けるようにする
         vdur = probe(ffmpeg_exe(), vpath)[0]
@@ -639,7 +660,7 @@ def shoot(P: Project, force: bool) -> None:
             P.extra = math.ceil((vdur - dur) * 1000) / 1000
             print(f"[voice] 動画（{vdur:.2f} 秒）に合わせて、最後の間を {P.extra:.2f} 秒のばす")
             write_scenes(P, None)
-            voice.run(str(P.scene(P.who[0])))   # 声は控えから（作り直さない）。並べ直すだけ
+            voice.run(str(P.scene(P.who[0])), home=kept)   # 声は控えから（作り直さない）。並べ直すだけ
     copy_voice(P)
     for w in P.who[1:]:                    # 台詞の時刻（lines.json）と混ぜた音を作る。声は写した控えを使う（作り直さない）
         print(f"[voice] {w}（{P.who[0]} の声の控えから）")
@@ -661,6 +682,7 @@ def run(folder: str, only_compose: bool = False, force: bool = False) -> Path:
     from .render import ffmpeg_exe
     P = Project(folder)
     check_content(P)
+    put_back(P)
     if only_compose:
         lost = [f for w in P.who for f in (P.scene(w) / "build" / f"{w}.mov",) if not f.is_file()]
         lost += [f for f in (P.scene(P.who[0]) / "build" / n for n in ("lines.json", "timesheet.json")) if not f.is_file()]

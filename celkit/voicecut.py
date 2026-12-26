@@ -19,6 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .util import Before, half
+
 HOP = 0.01        # 秒
 
 
@@ -117,7 +119,9 @@ def run(src: Path, split: bool = False, gap: float = 0.1) -> Path:
     rows = [{"at": 0, "name": f"L{k + 1}", "file": use.name, "start": round(a, 3), "dur": round(b - a, 3), "fade_in": 0.008, "fade_out": 0.03,
              "align": "voice", "level": -20} for k, (a, b) in enumerate(segs)]
     out = src.with_name(src.stem + "_lines.json")
-    out.write_text("[\n" + ",\n".join("  " + json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n", encoding="utf-8")
+    t = half(out)
+    t.write_text("[\n" + ",\n".join("  " + json.dumps(r, ensure_ascii=False) for r in rows) + "\n]\n", encoding="utf-8")
+    Before(src.parent, src.parent / "before", "前の台詞の一覧").put(t, out)      # 名前や秒を手で直してあるかもしれない
     for r in rows:
         print(f"  {r['name']:>4}  {r['start']:7.2f} 〜 {r['start'] + r['dur']:7.2f} 秒（{r['dur']:.2f} 秒）")
     print(f"  → {out}\n"

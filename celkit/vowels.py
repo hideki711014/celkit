@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import read_json
+from .util import read_json, write_json
 
 SR = 24000
 P = {"sr": SR, "nfft": 512, "hop": 240, "bands": 24, "lo": 100.0, "hi": 7000.0, "ceps": 12, "pre": 0.97}
@@ -170,5 +170,5 @@ def run(live_dir: str, srcs: list[str] | None = None) -> None:
     out = {"voice": voice, **P, "labels": LABELS, "smooth": 0.02, "bias": [1.0, 0.0, 0.0, 0.0, 0.0], "mean": mean, "var": var, "counts": cnt,
            "lines": len(items), "seconds": round(sec, 1), "made": time.strftime("%Y-%m-%d"),
            "note": "celkit/vowels.py で作った、声の響きから母音を見分ける見本（MFCC c1〜c12 の、母音ごとの平均と散らばり）"}
-    (d / "vowels.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(d / "vowels.json", out)
     print(f"  台詞 {len(items)} 本・{sec:.0f} 秒・母音 {cnt} → {d / 'vowels.json'}")

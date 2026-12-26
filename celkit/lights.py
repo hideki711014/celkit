@@ -46,7 +46,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, read_json
+from .util import is_num, read_json, write_json
 
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
@@ -544,7 +544,8 @@ def run_set(art: Path, name: str, spec: dict) -> None:
     if spec.get("props"):
         P, meta["props"] = make_props(art, P, layers, ground, spec["props"], size, out)
         P8 = to8(lin_to_srgb(P))
-    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1, allow_nan=False), "utf-8")
+    json.dumps(meta, allow_nan=False)                  # 数でない値（NaN）が入っていたら、ここで止まる
+    write_json(out / "meta.json", meta)
 
     # 確かめ用の一覧: 元の絵・全部消した絵・光の層（4 倍）
     alloff = np.maximum(P - sum(layers.values()), 0)

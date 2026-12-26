@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig
-from .util import is_num, read_json
+from .util import Before, is_num, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -483,9 +483,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         img, fresh = _painted(art, r, old_sigs)
         W, H = r["size"]
         guess = None if not was or was.get("size") else _old_size(was, P, W, H)       # 前の版の控えには size がない
-        if guess:
-            was["size"], add = guess, True
-            if guess != [W, H]:
+        if guess:                                      # guessed: 割り出した大きさ。あとからも、わけと直し方を見られるように残す
+            was["size"], was["guessed"], add = guess, guess, True
+        if was.get("guessed"):
+            guess = was["guessed"]
+            if was["size"] == guess != [W, H]:         # size を手で直したら、もう出さない
                 print(f"  {r['id']}: 前の版の控えに画面の大きさがないので、範囲の比から {guess[0]}×{guess[1]} で描いた絵とみました。ちがうときは、{kept_p} の \"{key(r)}\" の size を直して、もう一度")
         w0, h0 = was.get("size") or (W, H)            # 範囲（rect）は、決めたときの画面の px。size だけを替えたら、いまの px に直す
         again = r["id"] in (redo or []) or (bool(was.get("wait")) and not (img and fresh))            # wait: 描き直しの途中で、下絵を待っている
@@ -593,7 +595,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         todo.append((r, P, S, text, imgs, dst))
     if todo or wait or add:
         kept_p.parent.mkdir(parents=True, exist_ok=True)
-        kept_p.write_text(json.dumps(kept, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(kept_p, kept)
     if small:
         print("\n  overscan は、描いた絵の元の大きさから何倍にするかの数です。1 より小さくても、絵は画面より広く置かれます")
     if notes:
@@ -605,16 +607,14 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             print(f"      {r['id']} → {dst}（JPG のままなら .jpg で）" if not film else f"      {r['id']} → {dst}")
     if todo and nb3:
         from . import nb3 as N
+        before = Before(art)
         for r, P, S, text, imgs, dst in todo:
             if not (B.get("say") or S.get("say")):
                 print(f"  {r['id']}: 何の絵かが書かれていないので、描かせません")
                 continue
             print(f"  {r['id']}: Nano Banana 3 に描かせています（{P['aspect']}・{_size(P)}）")
             ims, u = N.generate(text, [N.png_bytes(Image.open(p).convert("RGB")) for _, p in imgs], size=_size(P), aspect=P["aspect"], thinking="high")
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if dst.exists():
-                dst.replace(dst.with_name(f"{dst.stem}_old{dst.suffix}"))
-            ims[-1].convert("RGB").save(dst)
+            before.image(ims[-1].convert("RGB"), dst)
             total += u.get("dollars") or 0.0
             print(f"    → {dst}（{u.get('seconds')} 秒、約 {u.get('dollars')} ドル）")
         print(f"  この回でかかったお金 およそ {total:.2f} ドル。もう一度 bgguide を動かすと、層に書く数字が出ます")

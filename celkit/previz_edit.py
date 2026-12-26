@@ -76,8 +76,6 @@ import json
 import math
 import os
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -86,6 +84,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from . import effects as EF
 from .previz import cam_u, load_cfg, motion_index
 from .previz_bg import douga_seq, follow_frames, front_path, plate_path, push_start
+from .render import Frames
+from .util import drop, mark_made, save_image, still_good, write_json
 from .previz_finish import cam_pose, cam_tb
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -534,7 +534,7 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{nm}{'_mix' if mix else ''}.png"
-            if cp.exists() and cp.stat().st_mtime >= src.stat().st_mtime:
+            if still_good(cp, [src]):
                 self.cache[nm] = Image.open(cp).convert("RGBA")
                 return self.cache[nm]
             rgb = np.asarray(Image.open(src).convert("RGB"))
@@ -543,7 +543,8 @@ class CutEditor:
             else:
                 fg, a, _ = key_green(rgb)
             self.cache[nm] = to_rgba(fg, a)          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
-            self.cache[nm].save(cp)
+            save_image(self.cache[nm], cp)
+            mark_made(cp, [src])
         return self.cache[nm]
 
     def joints(self, j: int) -> np.ndarray:
@@ -641,12 +642,13 @@ class CutEditor:
             cd = self.out / "edit" / "_cels"
             cd.mkdir(parents=True, exist_ok=True)
             cp = cd / f"{O['name']}_{nm}.png"
-            if cp.exists() and cp.stat().st_mtime >= src.stat().st_mtime:
+            if still_good(cp, [src]):
                 im = Image.open(cp).convert("RGBA")
             else:
                 fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
                 im = to_rgba(fg, a)
-                im.save(cp)
+                save_image(im, cp)
+                mark_made(cp, [src])
             ys, xs = np.nonzero(np.asarray(im.getchannel("A")) > 0)
             O["cels"][nm] = (im, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
         return O["cels"][nm]
@@ -923,13 +925,6 @@ class CutEditor:
 
 # ---------------------------------------------------------------- 書き出し
 
-def _writer(mp4: Path, W: int, H: int, fps: int):
-    from .render import ffmpeg_exe
-    return subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                             "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(mp4)],
-                            stdin=subprocess.PIPE)
-
-
 SR_OUT = 48000   # 編集の音は 48 kHz のステレオ（声の場面は 24 kHz の 1 ch）
 
 
@@ -1020,10 +1015,10 @@ def onset(y: np.ndarray, sr: int = SR_OUT) -> int:
 
 
 def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) -> Path:
-    """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。
+    """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。video は途中の動画で、済んだら消す。
     align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）"""
     import soundfile as sf
-    from .render import ffmpeg_exe
+    from .render import write_movie
     y = np.zeros((int(dur * SR_OUT) + SR_OUT, 2), np.float64)
     for k, e in enumerate(events):
         s = _sfx_clip(e, scene, k)
@@ -1046,11 +1041,12 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) ->
         print(f"  音: いちばん大きい所が {20 * np.log10(pk):+.1f} dB → 全体を {20 * np.log10(0.98 / pk):.1f} dB 下げた")
         y *= 0.98 / pk
     wav = out.with_name(f"_{out.stem}_{os.getpid()}.wav")      # 途中の音。同じ名前の音のファイルを消さないように
-    sf.write(wav, y.astype(np.float32), SR_OUT, subtype="PCM_24")
-    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-i", str(video), "-i", str(wav), "-c:v", "copy", "-c:a", "aac",
-                    "-b:a", "256k", "-shortest", str(out)], check=True)
-    wav.unlink()
-    return out
+    try:
+        sf.write(wav, y.astype(np.float32), SR_OUT, subtype="PCM_24")
+        return write_movie(["-i", video, "-i", wav, "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest"], out)
+    finally:
+        drop(wav)
+        drop(video)
 
 
 def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
@@ -1177,7 +1173,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     im = im.resize((W, H), Image.LANCZOS)
                 im.save(cdir / f"_{i:04d}.png")
                 (cdir / f"_{i:04d}.png").replace(cdir / f"{i:04d}.png")   # 書きかけのコマを残さない
-        sig_p.write_text(json.dumps({"push": push, "files": files}, ensure_ascii=False), encoding="utf-8")
+        write_json(sig_p, {"push": push, "files": files}, indent=None)
         for i in range(n):
             yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
 
@@ -1204,33 +1200,28 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         for lab, e in eds:
             sl = re.sub(r"[\\/:*?\"<>| ]+", "_", lab)
             tmp = ed / f"_try_{safe}_{sl}.mp4"
-            pr = _writer(tmp, W, H, fps)
             small[lab] = []
-            for i in range(e.n):
-                px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
-                pr.stdin.write(px.tobytes())
-                small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
-            pr.stdin.close()
-            pr.wait()
+            with Frames(tmp, W, H, fps) as pr:
+                for i in range(e.n):
+                    px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
+                    pr.add(px)
+                    small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
             _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4")
-            tmp.unlink()
         # 並べた 1 画面（左上・右上・左下 = 案、右下 = 露出の表）。音なし。最後のコマで止めて 0.5 秒
-        pr = _writer(ed / f"try_{safe}.mp4", W, H, fps)
         f_lab = _font(30)
         hold = fps // 2
-        for i in range(n + hold):
-            ii = min(i, n - 1)
-            canvas = Image.new("RGB", (W, H), (12, 12, 14))
-            for pi, (lab, e) in enumerate(eds[:3]):
-                fr = small[lab][min(ii, e.n - 1)].copy()
-                dd = ImageDraw.Draw(fr)
-                dd.rectangle([0, 0, 16 + 17 * len(lab) + 60, 44], fill=(0, 0, 0))
-                dd.text((10, 4), f"{lab}  {min(ii, e.n - 1):02d}", fill=(255, 255, 255), font=f_lab)
-                canvas.paste(fr, ((pi % 2) * (W // 2), (pi // 2) * (H // 2)))
-            canvas.paste(sheet_chart(rows, cn, W // 2, H // 2, playhead=ii, marks=marks), (W // 2, H // 2))
-            pr.stdin.write(np.asarray(canvas).tobytes())
-        pr.stdin.close()
-        pr.wait()
+        with Frames(ed / f"try_{safe}.mp4", W, H, fps) as pr:
+            for i in range(n + hold):
+                ii = min(i, n - 1)
+                canvas = Image.new("RGB", (W, H), (12, 12, 14))
+                for pi, (lab, e) in enumerate(eds[:3]):
+                    fr = small[lab][min(ii, e.n - 1)].copy()
+                    dd = ImageDraw.Draw(fr)
+                    dd.rectangle([0, 0, 16 + 17 * len(lab) + 60, 44], fill=(0, 0, 0))
+                    dd.text((10, 4), f"{lab}  {min(ii, e.n - 1):02d}", fill=(255, 255, 255), font=f_lab)
+                    canvas.paste(fr, ((pi % 2) * (W // 2), (pi // 2) * (H // 2)))
+                canvas.paste(sheet_chart(rows, cn, W // 2, H // 2, playhead=ii, marks=marks), (W // 2, H // 2))
+                pr.add(np.asarray(canvas))
         print(f"    → {ed / f'try_{safe}.mp4'}（並べた画面）と try_{safe}_<案>.mp4（等倍・音つき）")
 
     # ---- つないだ 1 本
@@ -1246,34 +1237,31 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         print(f"  決めるためのコマ → {ed}")
         return
     tmp = ed / "_edit.mp4"
-    pr = _writer(tmp, W, H, fps)
     t0, events, total, lum = 0.0, [], 0, []
-    for nm in names:
-        sp = (E.get("cuts") or {}).get(nm) or {}
-        if sp.get("follow"):
-            k = 0
-            for fr in follow_iter(nm):
-                lum.append(EF.luma(fr))
-                pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
-                k += 1
-            for s in sp.get("sfx", []):
-                events.append({**s, "t": t0 + float(s.get("at", 0)) / fps, "cut_end": t0 + k / fps, "label": f"{nm}+{s.get('at', 0)}"})
-            print(f"  {nm}: {k} コマ（層を流す）")
-        else:
-            e = editor(nm)
-            for i in range(e.n):
-                fr = e.frame(i)
-                lum.append(EF.luma(fr))
-                pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
-            events += e.sfx_events(t0)
-            sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
-            k = e.n
-            print(f"  {nm}: {k} コマ")
-        t0 += k / fps
-        total += k
-    pr.stdin.close()
-    pr.wait()
+    with Frames(tmp, W, H, fps) as pr:
+        for nm in names:
+            sp = (E.get("cuts") or {}).get(nm) or {}
+            if sp.get("follow"):
+                k = 0
+                for fr in follow_iter(nm):
+                    lum.append(EF.luma(fr))
+                    pr.add((fr * 255 + 0.5).astype(np.uint8))
+                    k += 1
+                for s in sp.get("sfx", []):
+                    events.append({**s, "t": t0 + float(s.get("at", 0)) / fps, "cut_end": t0 + k / fps, "label": f"{nm}+{s.get('at', 0)}"})
+                print(f"  {nm}: {k} コマ（層を流す）")
+            else:
+                e = editor(nm)
+                for i in range(e.n):
+                    fr = e.frame(i)
+                    lum.append(EF.luma(fr))
+                    pr.add((fr * 255 + 0.5).astype(np.uint8))
+                events += e.sfx_events(t0)
+                sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
+                k = e.n
+                print(f"  {nm}: {k} コマ")
+            t0 += k / fps
+            total += k
     EF.print_flashes(lum, fps)
     final = _mux(tmp, events, total / fps, scene, ed / "edit.mp4")
-    tmp.unlink()
     print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

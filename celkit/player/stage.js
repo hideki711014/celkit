@@ -153,6 +153,7 @@ async function main() {
   // 部品を調べるときの骨の値と見せる絵（window.stage.check.pose で決める。null ならタイムシートどおり）
   let checkPose = null;
   for (const k of ["views", "times", "cast"]) need(unset(scene[k]) || isMap(scene[k]), `${k} は、名前を付けた { } の形`, scene[k]);
+  for (const [n, v] of Object.entries(scene.views || {})) need(unset(v) || isMap(v), `views の ${n} は、{ } の形`, v);
   const view = Object.assign({}, scene, (scene.views || {})[Q.get("view") || ""] || {});
   // alpha: 背景を抜いて撮る（解説動画のナレーション役など、ほかの映像に重ねる人物）。
   //   周辺の暗さ（vignette）と粒子（grain）は付けない（抜いた所に色が乗るので。重ねた先で付ける）。celkit render は透明つきの .mov に書く

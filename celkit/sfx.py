@@ -8,6 +8,7 @@ scene.json での書き方:
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -31,15 +32,25 @@ def sound_list() -> str:
 
 def check(files, scene_dir: Path, where: str = "") -> None:
     """使う音がみなあるかを、時間のかかる書き出しの前に見る（名前のまちがい・場所のまちがいを、まとめて知らせて止まる）。"""
-    bad = []
-    for f in dict.fromkeys(f for f in files if f):
-        if f.startswith("builtin:"):
+    bad, seen = [], []
+    for f in files:
+        if f in seen:
+            continue
+        seen.append(f)
+        if not isinstance(f, str) or not f.strip():
+            bad.append(f"  {'(file がない音)' if f is None else json.dumps(f, ensure_ascii=False)}: file に、音の場所が書かれていません")
+        elif f.startswith("builtin:"):
             if f.split(":", 1)[1] not in SOUNDS:
                 bad.append(f"  {f}: 知らない効果音です")
         elif not (Path(scene_dir) / f).is_file():
             bad.append(f"  {f}: ありません（探した所: {(Path(scene_dir) / f).resolve()}）")
+        else:
+            try:
+                sf.info(str(Path(scene_dir) / f))
+            except Exception:                          # 音でないファイル・こわれたファイル（知らせの形は、部品の版で変わる）
+                bad.append(f"  {f}: 音として読めません（wav・flac・ogg・mp3 で用意してください）")
     if bad:
-        raise SystemExit(f"{where}音が見つかりません:\n" + "\n".join(bad) + "\n  file は、場面のフォルダからの場所（例 sound/voice.wav）か、コードで作る音で書きます: "
+        raise SystemExit(f"{where}音が使えません:\n" + "\n".join(bad) + "\n  file は、場面のフォルダからの場所（例 sound/voice.wav）か、コードで作る音で書きます: "
                          + "、".join(f"builtin:{k}" for k in SOUNDS))
 
 

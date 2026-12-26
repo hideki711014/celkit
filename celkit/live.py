@@ -58,7 +58,7 @@ import types as _t
 import webbrowser
 from pathlib import Path
 
-from .util import read_json
+from .util import Before, half, read_json, write_json
 
 PLAYER = Path(__file__).resolve().parent / "player"
 
@@ -113,8 +113,10 @@ def memory_add(f: Path, text: str) -> bool:
     if not text or any(n.get("text") == text for n in notes):
         return False
     notes = (notes + [{"at": time.strftime("%Y-%m-%d %H:%M"), "text": text}])[-MEMORY_MAX:]
-    f.write_text(json.dumps({"note": "celkit live の、覚えていること（Gemini が remember で残した文）。手で直しても消してもよい",
-                             "notes": notes}, ensure_ascii=False, indent=1), encoding="utf-8")
+    try:
+        write_json(f, {"note": "celkit live の、覚えていること（Gemini が remember で残した文）。手で直しても消してもよい", "notes": notes})
+    except SystemExit as e:                            # 書けなくても、お話ごと止めない
+        raise OSError(str(e))
     return True
 
 
@@ -862,7 +864,8 @@ def run(folder: str, port: int = 8766, fake: bool = False, open_browser: bool = 
             return web.Response(status=400, text="名前は 英数字と ._- で、.webm か .json")
         (d / "rec").mkdir(exist_ok=True)
         p = d / "rec" / name
-        p.write_bytes(await request.read())
+        half(p).write_bytes(await request.read())
+        Before(d / "rec", d / "rec" / "before", "同じ名前の前の録画").put(half(p), p)
         print(f"  録画を残した: {p}（{p.stat().st_size / 1e6:.1f} MB）", flush=True)
         return web.Response(text=str(p))
 

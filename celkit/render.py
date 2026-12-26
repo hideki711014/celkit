@@ -16,7 +16,7 @@ import urllib.parse
 from pathlib import Path
 
 from .scene import check
-from .util import read_json, swap_in
+from .util import drop, half, read_json, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -126,6 +126,51 @@ def ffmpeg_exe() -> str:
         raise SystemExit(f"ffmpeg が見つかりません（{e}）。ffmpeg を入れるか、pip install imageio-ffmpeg を入れてください")
 
 
+def write_movie(args: list, out: Path) -> Path:
+    """ffmpeg で動画 out を書く（args は、入れる物と形の指定）。書き終えてから、前の動画と入れかえる"""
+    try:
+        if subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", *map(str, args), str(half(out))]).returncode:
+            raise SystemExit(f"ffmpeg で {out} を書き出せませんでした（わけは、上の英語の知らせ）")
+    except BaseException:
+        drop(half(out))
+        raise
+    swap_in(half(out), out)
+    return out
+
+
+class Frames:
+    """コマ（RGB、0〜255）を 1 枚ずつ渡して、音のない mp4 を書く。書き終えてから、前の動画と入れかえる。
+    with Frames(mp4, W, H, fps) as fr: fr.add(コマ)"""
+
+    def __init__(self, mp4: Path, W: int, H: int, fps: int):
+        self.out = Path(mp4)
+        self.ff = subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                                    "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(half(self.out))],
+                                   stdin=subprocess.PIPE)
+
+    def add(self, px) -> None:
+        self.ff.stdin.write(px.tobytes())
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        bad = True
+        try:
+            if kind is None:
+                self.ff.stdin.close()
+                bad = self.ff.wait() != 0
+        finally:
+            if bad:
+                self.ff.kill()
+                self.ff.wait()
+                drop(half(self.out))
+        if bad and kind in (None, BrokenPipeError, OSError):
+            raise SystemExit(f"ffmpeg で {self.out} を書き出せませんでした（わけは、上の英語の知らせ）")
+        if not bad:
+            swap_in(half(self.out), self.out)
+
+
 def extend_audio(audio: Path, info: dict, scene: Path | None = None) -> Path:
     """説明のパート（views の after）の音: 本編の長さで切り、そのあとに、パートごとに流す本編の区間の音を小さくして足す。
     パートに soundFile があれば、本編の音の代わりに、場面のフォルダのその音を使う。"""
@@ -228,7 +273,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     # 一部だけ（--from・--to）のときは名前を分ける。同じ名前だと、書き出してあった本編を、短い動画で上書きしてしまう
     part = "" if t0 is None and t1 is None else f"_{t0 or 0:g}-{'end' if t1 is None else format(t1, 'g')}"
     outp = Path(out) if out else scene / "build" / f"{scene.name}{'_' + view if view else ''}{part}{'.mov' if alpha else '.mp4'}"
-    tmp = outp.with_name(f"_{os.getpid()}_{outp.name}")      # 書き終わってから、前の動画と入れかえる（とちゅうで止まっても、前の動画は残る）
+    tmp = half(outp)                                         # 書き終わってから、前の動画と入れかえる（とちゅうで止まっても、前の動画は残る）
 
     srv, port = serve(scene=scene)
     url = page_url(port, view)
@@ -238,7 +283,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             info = page.evaluate("({fps: stage.fps, frames: stage.frames, duration: stage.duration, baseDur: stage.baseDur, events: stage.events, after: stage.after})")
             fps = info["fps"]
             from . import sfx
-            sfx.check([e["file"] for e in info["events"]], scene, "scene.json の ")
+            sfx.check([e.get("file") for e in info["events"]], scene, "scene.json の ")
             audio = sfx.mix(scene, info["events"], scene / "build" / f"mix{'_' + view if view else ''}.wav")
             if info["events"]:
                 print(f"  効果音 {len(info['events'])} 個を混ぜた → {audio.name}")
@@ -273,7 +318,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
         if ff:
             ff.kill()
             ff.wait()
-            tmp.unlink(missing_ok=True)
+            drop(tmp)
         raise
     finally:
         srv.shutdown()

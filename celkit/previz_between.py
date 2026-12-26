@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from .util import Before, write_json
 from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_mask, load_key_sheets,
                           measure, seq_movie, trail_words, view_words)
 
@@ -194,9 +195,10 @@ def ib_prompt(D: dict, S: dict) -> str:
     return " ".join(x for x in parts if x)
 
 
-def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str) -> dict:
+def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> dict:
     """描けた紙を切り分けて、間の絵だけを置く（はしの原画は置かない）。はしの原画の描き直しと、了承した原画の差で色を直す"""
     from .draw import _apply_fix, _color_fix, _not_green
+    before = before or Before(art)
     dd = art / "src" / "draw"
     got = cut_cells(S, raw)
     ends, keys, checks = [], [], []
@@ -217,7 +219,7 @@ def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str) -> dict:
             continue
         color = _apply_fix(canvas, fix) if fix else []
         f = dd / f"{name}_{c['name']}.png"
-        Image.fromarray(canvas).save(f)
+        before.image(Image.fromarray(canvas), f)
         figs.append({"name": c["name"], "ok": True, "file": f.name, "color": color, **measure(doll_mask(out, S, c), drawn)})
     return {"ends": checks, "figs": figs}
 
@@ -275,7 +277,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         run_blender(job, out, "job_inbetween.json")
         meta = json.loads(mp.read_text(encoding="utf-8"))
         meta["sig"] = {**(meta.get("sig") or {}), **{k: sig[k] for k in stale}}
-        mp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        write_json(mp, meta, indent=None)
     things = D.get("trails", "her hair")
     sheets = {G["name"]: build_sheet(art, out, cfg, meta, G, name, things) for G in gaps}
     for G in gaps:
@@ -301,7 +303,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         return
 
     from . import nb3 as NB3
-    down = {"why": ""}
+    down, before = {"why": ""}, Before(art)
 
     def draw(G):
         S = sheets[G["name"]]
@@ -318,12 +320,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         except SystemExit as e:
             down["why"] = f"Nano Banana 3 が使えない: {e}"
             return G, None, None, down["why"]
-        raw.parent.mkdir(parents=True, exist_ok=True)
-        ims[0].convert("RGB").save(raw)
-        raw.with_suffix(".prompt.txt").write_text(
-            prompt + f"\n\nimages: {D['model']} | {(ib_dir / (G['name'] + '_sheet.png')).relative_to(art)} | 原画 2 枚（4K の清書から）\n"
-            f"model: {NB3.MODEL}, image_size 4K, aspect {S['aspect']}, thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n",
-            encoding="utf-8")
+        before.image(ims[0].convert("RGB"), raw,
+                     prompt + f"\n\nimages: {D['model']} | {(ib_dir / (G['name'] + '_sheet.png')).relative_to(art)} | 原画 2 枚（4K の清書から）\n"
+                     f"model: {NB3.MODEL}, image_size 4K, aspect {S['aspect']}, thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n")
         return G, raw, usage, ""
 
     total, report = 0.0, {}
@@ -336,7 +335,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
                 total += usage.get("dollars", 0)
                 print(f"  {G['name']}: 描けた（{usage.get('seconds')} 秒、およそ {usage.get('dollars')} ドル）")
             S = sheets[G["name"]]
-            R = place_ib(art, out, S, raw, name)
+            R = place_ib(art, out, S, raw, name, before)
             report[G["name"]] = R
             bad = [f for f in R["figs"] if not f["ok"] or f["cover"] < 0.7 or abs(f["dx"]) > 0.08 or abs(f["dy"]) > 0.08]
             print(f"    はしの原画の描き直しと了承した原画の重なり " + " ".join(f"{e['name']} {e['iou']:.2f}" for e in R["ends"])
@@ -353,7 +352,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
         prev = json.loads((ib_dir / "placed.json").read_text(encoding="utf-8")) if (ib_dir / "placed.json").exists() else {}
-        (ib_dir / "placed.json").write_text(json.dumps({**prev, **report}, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(ib_dir / "placed.json", {**prev, **report})
         seq = {}
         for G in gaps_of(cfg, key_sheets, step):
             seq.setdefault(G["cut"], set()).update({(G["a"]["i"], G["a"]["name"]), (G["b"]["i"], G["b"]["name"])}

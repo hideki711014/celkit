@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from .util import is_num, read_json
+from .util import is_num, read_json, write_json
 
 TAG = re.compile(r"<[^>]*>")
 
@@ -28,6 +28,8 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
     need(isinstance(D, dict), "scene.json は、全体を { } の形", D)
     for k in ("views", "times", "cast"):
         need(unset(D.get(k)) or isinstance(D[k], dict), f"{k} は、名前を付けた {{ }} の形", D.get(k))
+    for n, V in (D.get("views") or {}).items():
+        need(unset(V) or isinstance(V, dict), f"views の {n} は、{{ }} の形", V)
     need(unset(D.get("lines")) or isinstance(D["lines"], list) and all(isinstance(L, dict) for L in D["lines"]), 'lines は、[{"who": "人の名前", "text": "台詞"}, ...] の並び', D.get("lines"))
     size, fps, tail = D.get("size", [1920, 1080]), D.get("fps", 24), D.get("tail", 2.0)
     need(isinstance(size, list) and len(size) == 2 and all(type(v) is int and v > 0 for v in size), "size（画面の大きさ）は、[1920, 1080] のような 0 より大きい整数 2 つ", size)
@@ -81,7 +83,7 @@ class Scene:
 
     def write_build(self, name: str, obj) -> Path:
         p = self.build / name
-        p.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(p, obj)
         return p
 
 

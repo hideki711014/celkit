@@ -17,9 +17,9 @@ stills/ に出す（色や影を決めるとき）。
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -205,7 +205,7 @@ def sun_side(pos, fw, rt, sun) -> int:
 
 
 def run(scene: Path, only=None, dry: bool = False) -> None:
-    from .render import ffmpeg_exe
+    from .render import Frames
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
@@ -231,60 +231,50 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     if not all(plate_path(bgd, c["name"], 0) for c in cuts):
         raise SystemExit("背景の写しがありません。先に celkit previz <場面> --bg で背景を作る")
     print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
-    proc = None
-    if not dry:
-        mp4 = fin / "finish.mp4"
-        proc = subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                                 "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(mp4)],
-                                stdin=subprocess.PIPE)
     cache = {}
-    for cut in cuts:
-        cn = cut["name"]
-        n = max(1, round((cut["to"] - cut["from"]) * fps))
-        nf = round(cut["to"] * fps) - round(cut["from"] * fps)
-        hold = int(round(float(cut.get("hold", 0)) * fps))
-        have = [(i, nm) for i, nm in seq.get(cn, []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
-        pick = {0, n // 2, n - 1} if dry else None
-        for i in range(n + hold):
-            ii = min(i, n - 1)
-            if pick is not None and (i >= n or ii not in pick):
-                continue
-            if cut["camera"].get("tb"):
-                raise SystemExit(f"{cn}: tb（撮影台の T.B.）のカットは、この仕上げではまだ写せません（影の位置がずれる）。--edit を使う")
-            pos, fw, rt, up, lens = cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps))
-            bg = np.asarray(Image.open(plate_path(bgd, cn, ii)).convert("RGB").resize((W, H)), np.float32) / 255
-            ks = [x for x in have if x[0] <= ii]
-            if ks:
-                j, nm = ks[-1]
-                if nm not in cache:
-                    cache.clear()
-                    rgb, a = _cel(art / "src" / "draw" / f"{name}_{nm}.png", ox, oy, W, H)
-                    cache[nm] = (tint(rgb, a, light, shad, float(Fz["tint"].get("amount", 0.7))), a)
-                rgb, a = cache[nm]
-                rgb = rim(rgb, a, sun_side(pos, fw, rt, sun), Fz["rim"])
-                mf = motion_index(cfg, round(cut["from"] * fps) + j, len(mot["joints"]))
-                J = mot["joints"][mf]
-                sm = shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors)
-                if Fz["shadow"].get("soft", 0) > 0:
-                    sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(
-                        ImageFilter.GaussianBlur(float(Fz["shadow"]["soft"]))), np.float32) / 255
-                bg = bg * (1 - (sm * lit_factor(bg))[..., None] * (1 - scol))
-                fr = bg * (1 - a[..., None]) + rgb * a[..., None]
-            else:
-                fr = bg
-            fp = front_path(bgd, cn, ii)
-            if fp is not None:   # 人物より手前の物（previz.bg.fg の "front"。太鼓など）を上に重ねる
-                f4 = np.asarray(Image.open(fp).convert("RGBA").resize((W, H)), np.float32) / 255
-                fr = fr * (1 - f4[..., 3:]) + f4[..., :3] * f4[..., 3:]
-            px = (np.clip(fr, 0, 1) * 255 + 0.5).astype(np.uint8)
-            if dry:
-                Image.fromarray(px).save(fin / "stills" / f"{cn}_{ii:04d}.png")
-            else:
-                proc.stdin.write(px.tobytes())
-        print(f"  {cn}: {'決めるためのコマ' if dry else str(n + hold) + ' コマ'}")
-    if proc:
-        proc.stdin.close()
-        proc.wait()
-        print(f"  仕上げ → {fin / 'finish.mp4'}")
-    else:
-        print(f"  決めるためのコマ → {fin / 'stills'}")
+    with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:
+        for cut in cuts:
+            cn = cut["name"]
+            n = max(1, round((cut["to"] - cut["from"]) * fps))
+            nf = round(cut["to"] * fps) - round(cut["from"] * fps)
+            hold = int(round(float(cut.get("hold", 0)) * fps))
+            have = [(i, nm) for i, nm in seq.get(cn, []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
+            pick = {0, n // 2, n - 1} if dry else None
+            for i in range(n + hold):
+                ii = min(i, n - 1)
+                if pick is not None and (i >= n or ii not in pick):
+                    continue
+                if cut["camera"].get("tb"):
+                    raise SystemExit(f"{cn}: tb（撮影台の T.B.）のカットは、この仕上げではまだ写せません（影の位置がずれる）。--edit を使う")
+                pos, fw, rt, up, lens = cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps))
+                bg = np.asarray(Image.open(plate_path(bgd, cn, ii)).convert("RGB").resize((W, H)), np.float32) / 255
+                ks = [x for x in have if x[0] <= ii]
+                if ks:
+                    j, nm = ks[-1]
+                    if nm not in cache:
+                        cache.clear()
+                        rgb, a = _cel(art / "src" / "draw" / f"{name}_{nm}.png", ox, oy, W, H)
+                        cache[nm] = (tint(rgb, a, light, shad, float(Fz["tint"].get("amount", 0.7))), a)
+                    rgb, a = cache[nm]
+                    rgb = rim(rgb, a, sun_side(pos, fw, rt, sun), Fz["rim"])
+                    mf = motion_index(cfg, round(cut["from"] * fps) + j, len(mot["joints"]))
+                    J = mot["joints"][mf]
+                    sm = shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors)
+                    if Fz["shadow"].get("soft", 0) > 0:
+                        sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(
+                            ImageFilter.GaussianBlur(float(Fz["shadow"]["soft"]))), np.float32) / 255
+                    bg = bg * (1 - (sm * lit_factor(bg))[..., None] * (1 - scol))
+                    fr = bg * (1 - a[..., None]) + rgb * a[..., None]
+                else:
+                    fr = bg
+                fp = front_path(bgd, cn, ii)
+                if fp is not None:   # 人物より手前の物（previz.bg.fg の "front"。太鼓など）を上に重ねる
+                    f4 = np.asarray(Image.open(fp).convert("RGBA").resize((W, H)), np.float32) / 255
+                    fr = fr * (1 - f4[..., 3:]) + f4[..., :3] * f4[..., 3:]
+                px = (np.clip(fr, 0, 1) * 255 + 0.5).astype(np.uint8)
+                if dry:
+                    Image.fromarray(px).save(fin / "stills" / f"{cn}_{ii:04d}.png")
+                else:
+                    proc.add(px)
+            print(f"  {cn}: {'決めるためのコマ' if dry else str(n + hold) + ' コマ'}")
+    print(f"  決めるためのコマ → {fin / 'stills'}" if dry else f"  仕上げ → {fin / 'finish.mp4'}")

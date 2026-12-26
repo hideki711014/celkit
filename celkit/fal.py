@@ -12,6 +12,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from .util import half, swap_in
+
 QUEUE = "https://queue.fal.run/"
 
 
@@ -63,4 +65,5 @@ def run(endpoint: str, args: dict, wait: int = 900, log=print) -> dict:
 def download(url: str, out: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with urllib.request.urlopen(url, timeout=300) as f:
-        out.write_bytes(f.read())
+        half(out).write_bytes(f.read())
+    swap_in(half(out), out)

@@ -50,8 +50,6 @@
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -60,6 +58,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig
+from .util import Before, drop, made_from, save_made, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -148,11 +147,12 @@ def find(bg_dir: Path, stem: str) -> Path | None:
             g = bg_dir / f"{stem}_{ground}{ext}"
             if g.exists():
                 out = bg_dir / f"{stem}.png"
-                if not out.exists() or out.stat().st_mtime < g.stat().st_mtime:
+                if not made_from(out, [g]):
                     from .greenkey import key_green, to_rgba
                     x = np.asarray(Image.open(g).convert("RGB"))
                     fg, a, _ = key_green(x if ground == "green" else 255 - x)      # 色を反対にすると、マゼンタは緑になる
-                    to_rgba(fg if ground == "green" else 255 - fg, a, None).save(out)
+                    before = Before(bg_dir.parents[1])
+                    save_made(to_rgba(fg if ground == "green" else 255 - fg, a, None), out, [g], before)
                     print(f"  {stem}: 地の色（{ground}）を抜いた → {out.name}")
                 return out
     for ext in (".png", ".jpg", ".jpeg"):
@@ -279,13 +279,11 @@ def check_sheet(bgd: Path, plan: dict, cut: str, n: int = 6) -> None:
 
 def movie(bgd: Path, cut: str, fps: int) -> Path | None:
     """背景だけの動画（手前の物も、もう重なっている）"""
-    from .render import ffmpeg_exe
+    from .render import write_movie
     if not (bgd / cut / "0001.png").exists():
         return None
-    out = bgd / f"{cut}.mp4"
-    subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(bgd / cut / "%04d.png"),
-                    "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", str(out)], check=True)
-    return out
+    return write_movie(["-framerate", fps, "-i", bgd / cut / "%04d.png", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"], bgd / f"{cut}.mp4")
 
 
 def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, dry: bool, jobs: int) -> None:
@@ -299,7 +297,7 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
     if not todo:
         print(f"  {name}: 描いた絵はもうある（描き直すときは --redo {name}_<絵>）")
         return
-    down, total = {"why": None}, []
+    down, total, before = {"why": None}, [], Before(art)
 
     def tail(n, kind):
         return "_" + R["parts"][n].get("ground", "green") if kind == "card" else ""
@@ -334,7 +332,7 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
             down["why"] = str(e)
             return
         out = bg_dir / f"{name}_{n}{tail(n, kind)}.png"
-        got[-1].convert("RGB").save(out)
+        before.image(got[-1].convert("RGB"), out)
         total.append(usage["dollars"])
         print(f"  {name}: {n} {got[-1].width}×{got[-1].height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル → {out}")
     if dry or todo[0][0] != "room":
@@ -380,6 +378,8 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             stale[r] = R
     if stale:
         print(f"[previz --bg] 回り込む部屋の、絵を描く所を決めて下絵を写す（{'・'.join(stale)}）")
+        for r in stale:                                # 写しているとちゅうで止まったら、次に写し直す
+            drop(bgd / f"{r}_plan_sig.txt")
         run_blender({**base, "mode": "room_plan", "only": None, "rooms": stale}, bgd, "job_bg_room_plan.json", TOOL)
         for r, R_ in stale.items():
             plan = json.loads((bgd / f"{r}_plan.json").read_text(encoding="utf-8"))
@@ -396,7 +396,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         plans[r] = json.loads((bgd / f"{r}_plan.json").read_text(encoding="utf-8"))
         for k, V in plans[r]["parts"].items():
             V["front"] = bool(R["parts"][k].get("front"))
-        (bgd / f"{r}_plan.json").write_text(json.dumps(plans[r], ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(bgd / f"{r}_plan.json", plans[r])
         report(r, plans[r], R)
 
     # 2. 描かせる
@@ -471,17 +471,18 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             if not _same_sig(old.get(c), s) or not (bgd / c / "0000.png").exists():
                 want.append(c)
             old[c] = _sig(s)
-    dp.write_text(json.dumps(drawn, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(dp, drawn)
     if not want and old != was:
-        sp.write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(sp, old)
     if want:
         print(f"[previz --bg] 絵を部屋の形に貼って、コマごとに写す（{'・'.join(want)}）")
         go = {r: R for r, R in use.items() if set(R["cuts"]) & set(want)}
+        write_json(sp, {k: v for k, v in was.items() if k not in want})   # とちゅうで止まったら、写しかけたカットは次に写し直す
         for c in want:
             if (bgd / f"{c}_front").exists():
-                shutil.rmtree(bgd / f"{c}_front")
+                drop(bgd / f"{c}_front")
         run_blender({**base, "mode": "room_plates", "only": want, "rooms": go, "pictures": pics}, bgd, "job_bg_room_plates.json", TOOL)
-        sp.write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(sp, old)
     for r, R in use.items():
         for c in R["cuts"]:
             if c not in want:

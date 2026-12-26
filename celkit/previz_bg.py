@@ -66,7 +66,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -74,6 +73,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import load_cfg, run_blender
+from .util import Before, drop, made_from, save_image, save_made, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -153,7 +153,7 @@ def frames_overlay(lay: Path, P: dict, dst: Path) -> None:
     im.save(dst)
 
 
-def compose_near(orig: Path, layer: Path, dst: Path) -> None:
+def compose_near(orig: Path, layer: Path) -> Image.Image:
     """手前の層: 透けない所（透明度 255）は元の 4K の絵の色、ふちと透ける所は層の色。透明度は層のもの"""
     o = Image.open(orig).convert("RGB")
     L = Image.open(layer).convert("RGBA")
@@ -162,7 +162,7 @@ def compose_near(orig: Path, layer: Path, dst: Path) -> None:
     a = np.asarray(L).copy()
     full = a[..., 3] >= 250
     a[..., :3][full] = np.asarray(o)[full]
-    Image.fromarray(a, "RGBA").save(dst)
+    return Image.fromarray(a, "RGBA")
 
 
 def compose_far(far: Path, dst: Path, sh: dict) -> None:
@@ -177,7 +177,7 @@ def compose_far(far: Path, dst: Path, sh: dict) -> None:
     out = (a * (1 - w) + shifted * w).round().astype(np.uint8)
     if dst.exists() and np.array_equal(np.asarray(Image.open(dst).convert("RGB")), out):
         return   # 同じ中身なら書き直さない（書き直すと時刻が変わって、背景を毎回写し直してしまう）
-    Image.fromarray(out).save(dst)
+    save_image(Image.fromarray(out), dst)
 
 
 def douga_seq(cfg: dict, out: Path) -> dict:
@@ -202,10 +202,12 @@ def fg_image(bg_dir: Path, name: str) -> Path | None:
     out = bg_dir / f"{name}_fg.png"
     for ext in (".png", ".jpg"):
         src = bg_dir / f"{name}_fg_green{ext}"
-        if src.exists() and (not out.exists() or out.stat().st_mtime < src.stat().st_mtime):
-            from .greenkey import key_file
-            k = key_file(src, out)
-            print(f"  {name}: 緑を抜いた（残した所 {k * 100:.1f}%）→ {out.name}")
+        if src.exists() and not made_from(out, [src]):
+            from .greenkey import key_green, to_rgba
+            fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
+            before = Before(bg_dir.parents[1])
+            save_made(to_rgba(fg, a), out, [src], before)
+            print(f"  {name}: 緑を抜いた（残した所 {a.mean() * 100:.1f}%）→ {out.name}")
     return out if out.exists() else None
 
 
@@ -294,7 +296,7 @@ def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
         if P.get("kind") == "follow":
             run_follow(name, P, cfg, base["set"].get("items", []), bgd, base)
     pans = {k: v for k, v in pans.items() if v.get("kind") != "follow"}
-    todo = {}
+    todo, done = {}, {}
     for name, P in pans.items():
         f = float(P.get("lens", 35)) / 36.0 * W            # 1 rad あたりの画面の px
         d = float(P.get("density", 1.0))
@@ -315,19 +317,21 @@ def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
                  "y": round((h1 - math.tan(math.radians(e))) / (h1 - h0) * size[1], 2)} for t, y, e in zip(ts, yaws, els)]
         sp = [math.hypot(b["x"] - a["x"], b["y"] - a["y"]) / d for a, b in zip(path, path[1:])]
         info["speed_px_per_frame_max"] = round(max(sp), 1) if sp else 0
-        (bgd / f"{name}_pano.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
-        (bgd / f"{name}_path.json").write_text(json.dumps({"frame": [W * d, H * d], "book_speed": (P.get("book") or {}).get("speed", 1.0),
-                                                           "path": path}, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(bgd / f"{name}_pano.json", info)
+        write_json(bgd / f"{name}_path.json", {"frame": [W * d, H * d], "book_speed": (P.get("book") or {}).get("speed", 1.0), "path": path})
         sig = _sig({"set": base["set"], "pan": P, "info": info})
         old = (bgd / f"{name}_pano_sig.txt").read_text(encoding="utf-8") if (bgd / f"{name}_pano_sig.txt").exists() else ""
         if old != sig or not (bgd / f"{name}_layout.png").exists():
             todo[name] = P
-            (bgd / f"{name}_pano_sig.txt").write_text(sig, encoding="utf-8")
+            drop(bgd / f"{name}_pano_sig.txt")         # 写しているとちゅうで止まったら、次に写し直す
+            done[name] = sig
         print(f"  {name}（パン用の大判）: {size[0]}×{size[1]} px（画面の 1 px に絵 {d:g} px）。横 {l1 - l0:.1f}°・見上げ "
               f"{min(els):.1f}〜{max(els):.1f}°。いちばん速い所 {info['speed_px_per_frame_max']} px/コマ（画面で）")
     if todo:
         print(f"[previz --bg] パン用の大判を写す（{', '.join(todo)}、Cycles）")
         run_blender({**base, "mode": "pano", "out": str(bgd), "only": None, "pans": todo}, bgd, "job_bg_pano.json", TOOL)
+        for name, sig in done.items():
+            (bgd / f"{name}_pano_sig.txt").write_text(sig, encoding="utf-8")
     for name in pans:
         lay = bgd / f"{name}_layout.png"
         if not lay.exists():
@@ -483,10 +487,11 @@ def run_follow(name: str, P: dict, cfg: dict, items: list, bgd: Path, base: dict
     old = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
     todo = [L_ for L_ in layers if old.get(L_["name"]) != sigs[L_["name"]] or not (bgd / f"{name}_{L_['name']}").exists()]
     if todo:
+        write_json(sp, {k: v for k, v in old.items() if k not in {L_["name"] for L_ in todo}})   # とちゅうで止まったら、写しかけた層は次に写し直す
         print(f"[previz --bg] 横に動くカメラの層を写す（{name}、{len(todo)} / {len(layers)} 層: {'・'.join(L_['name'] for L_ in todo)}）")
         run_blender({**base, "mode": "follow", "out": str(bgd), "only": None, "follows": {name: {**job, "layers": todo}}},
                     bgd, "job_bg_follow.json", TOOL)
-        sp.write_text(json.dumps(sigs, indent=1), encoding="utf-8")
+        write_json(sp, sigs)
     # 層の絵をつなぐ
     plan = {"frame": [W * dens, H * dens], "fps": fps, "x0": x0, "h": [h0, h1], "fd": fd,
             "travel": trav, "elev": els, "layers": []}
@@ -515,19 +520,19 @@ def run_follow(name: str, P: dict, cfg: dict, items: list, bgd: Path, base: dict
                         tmp.paste(card, (round(xx), 0))
                         im = Image.alpha_composite(im, tmp)
         out = bgd / f"{name}_layer_{L['name']}.png"
-        im.save(out)
+        save_image(im, out)
         sp_ = max(abs(b - a) for a, b in zip(trav, trav[1:])) * fd / L["ref"] / dens if len(trav) > 1 else 0
         plan["layers"].append({"name": L["name"], "file": out.name, "ref": round(L["ref"], 2), "length": L["length"],
                                "loop": L["loop"], "until": L.get("until"), "speed_px_per_frame_max": round(sp_, 1), "mode": L["mode"]})
         print(f"  {name}: 層 {L['name']:8s} 奥行き {L['ref']:6.1f} m  絵 {L['length']}×{ht}{'（くり返し）' if L['loop'] else ''}  "
               f"いちばん速い所 {sp_:.0f} px/コマ")
-    (bgd / f"{name}_follow.json").write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(bgd / f"{name}_follow.json", plan)
     follow_preview(name, bgd, plan)
 
 
 def follow_preview(name: str, bgd: Path, plan: dict, scale: float = 0.5, shutter: float = 0.5, sub: int = 5) -> None:
     """層を流した下見（ブレつき）→ bg/<カット>_follow.mp4"""
-    import subprocess
+    from .render import write_movie
     fr_dir = bgd / f"{name}_follow_frames"
     fr_dir.mkdir(exist_ok=True)
     for q in fr_dir.glob("*.png"):
@@ -535,8 +540,7 @@ def follow_preview(name: str, bgd: Path, plan: dict, scale: float = 0.5, shutter
     for i, acc in enumerate(follow_frames(bgd, plan, scale, shutter, sub)):
         Image.fromarray((np.clip(acc, 0, 1) * 255).astype(np.uint8)).save(fr_dir / f"{i:04d}.png")
     mp4 = bgd / f"{name}_follow.mp4"
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(plan["fps"]), "-i", str(fr_dir / "%04d.png"),
-                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "20", str(mp4)], check=True)
+    write_movie(["-framerate", plan["fps"], "-i", fr_dir / "%04d.png", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "20"], mp4)
     print(f"  {name}: 層を流した下見 → {mp4}")
 
 
@@ -668,7 +672,7 @@ PLATES_VER = 13   # 手前の層の映し方を変えたら上げる（12: コ�
 def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2) -> None:
     scene = Path(scene)
     art = scene / "art"
-    cfg = load_cfg(scene)
+    cfg = load_cfg(scene, bg=True)
     S = cfg.get("set")
     if not S:
         raise SystemExit("art.json の previz に \"set\"（場所の形）がありません（書き方は celkit/tools/previz_bg_blender.py の先頭）")
@@ -679,7 +683,12 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     lsize = B.get("layout_size", [2720, round(2720 * H / W)])
-    cuts = cfg["cuts"]
+    pans = B.get("pans") or {}
+    same = [c["name"] for c in cfg.get("cuts") or [] if c["name"] in pans]
+    if same:                                           # 同じ名前だと、下絵 <名前>_layout.png を互いに上書きする
+        print(f"  {'・'.join(same)}: pans に同じ名前の大判があるので、背景は大判のほうで作る（このカットの下絵は写さない）")
+    cuts = [c for c in cfg.get("cuts") or [] if c["name"] not in pans]
+    cfg = {**cfg, "cuts": cuts}
     names = [c["name"] for c in cuts if not only or c["name"] in only]
     base = {"fps": fps, "size": [W, H], "cuts": cuts, "set": S, "motion": str(out / "motion.json"),
             "motion_loop": bool(cfg.get("motion_loop")), "margins": B.get("margins", {}), "nest": B.get("nest", {}),
@@ -694,6 +703,9 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         cfg = {**cfg, "cuts": cuts}
         base = {**base, "cuts": cuts}
 
+    if not cuts:                                       # パン用の大判だけの場面
+        return run_pans(scene, cfg, B, bgd, base)
+
     # 1. 下絵（形か カメラが変わったら、全部のカットを写し直す）
     cards = [i for i in S.get("items", []) if i.get("type") == "card"]   # 板は下絵に写らないので、下絵の印に入れない
     shape = {"set": {**S, "items": [i for i in S.get("items", []) if i.get("type") != "card"]}, "size": [W, H], "layout_size": lsize}
@@ -705,10 +717,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else {}
     if meta.get("sig") != lsig or any(not (bgd / f"{c['name']}_layout.png").exists() for c in cuts):
         print(f"[previz --bg] 場所の形を Blender に組んで、カットごとの下絵を写す（{len(cuts)} カット）")
+        drop(meta_p)                                   # 写しているとちゅうで止まったら、次に写し直す
         run_blender({**base, "mode": "layout", "out": str(bgd), "only": None, "layout_size": lsize}, bgd, "job_bg_layout.json", TOOL)
         keys = [c["name"] for c in cuts] + [f"{c['name']}_n{k}" for c in cuts for k in range(len(B.get("nest", {}).get(c["name"], [])))]
         meta = {"sig": lsig, "cuts": {n: json.loads((bgd / f"{n}_paint.json").read_text(encoding="utf-8")) for n in keys}}
-        meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(meta_p, meta)
         for n in keys:
             frames_overlay(bgd / f"{n}_layout.png", meta["cuts"][n], bgd / f"{n}_layout_frames.png")
         print(f"  下絵 → {bgd}\\<カット>_layout.png（枠つき: _layout_frames.png、赤 = はじめ、青 = 終わり）")
@@ -732,7 +745,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         todo = [n for n in names if redo and n in redo or not (raw_dir / f"bg_{n}_4k.png").exists()]
         if not todo:
             print("  描いた背景はもうある（描き直すときは --redo カット）")
-        total, down = 0.0, {"why": None}
+        total, down, before = 0.0, {"why": None}, Before(art)
 
         def paint(n):
             if down["why"]:
@@ -761,13 +774,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
                 return
             im = got[-1].convert("RGB")
             raw = raw_dir / f"bg_{n}_4k.png"
-            im.save(raw)
-            raw.with_suffix(".prompt.txt").write_text(prompt, encoding="utf-8")
-            shutil.copyfile(raw, bg_dir / f"{n}.png")
+            before.image(im, raw, prompt)
+            before.image(im, bg_dir / f"{n}.png")
             dx, dy = shift(ims[0], im)
-            (bgd / f"{n}_paint_check.json").write_text(json.dumps({"usage": usage, "shift_px": [round(dx, 1), round(dy, 1)],
-                                                                    "layout_sig": lsig, "set_sig": ssig,
-                                                                    "paint_cam": paint_cam(meta["cuts"][n])}, indent=1), encoding="utf-8")
+            write_json(bgd / f"{n}_paint_check.json", {"usage": usage, "shift_px": [round(dx, 1), round(dy, 1)], "layout_sig": lsig, "set_sig": ssig,
+                                                       "paint_cam": paint_cam(meta["cuts"][n])})
             print(f"  {n}: {im.width}×{im.height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル。"
                   f"下絵とのずれ 横 {dx:+.1f} 縦 {dy:+.1f} px（下絵 {ims[0].width} px 幅で）")
             if max(abs(dx), abs(dy)) > ims[0].width * 0.006:
@@ -813,8 +824,9 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
             if not far.exists() or not near.exists():
                 raise SystemExit(f"{n} の層がありません（{far} / {near}）。先に celkit split <場面> --only <名前> で分ける")
             nf = bg_dir / f"{n}_near.png"
-            if not nf.exists() or nf.stat().st_mtime < max(near.stat().st_mtime, (bg_dir / f"{n}.png").stat().st_mtime):
-                compose_near(bg_dir / f"{n}.png", near, nf)
+            if not made_from(nf, [near, bg_dir / f"{n}.png"]):
+                before = Before(art)
+                save_made(compose_near(bg_dir / f"{n}.png", near), nf, [near, bg_dir / f"{n}.png"], before)
             if Ly.get("far_shift"):   # 奥の層の山・町を、元の絵の高さまで上げる
                 ff = bg_dir / f"{n}_far.png"
                 compose_far(far, ff, Ly["far_shift"])
@@ -844,18 +856,19 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
             stale.append(n)
         pl[n] = _sig(s)   # 前の版の形（秒まで）の控えも、ここで今の形に書き替える
         if not want_front and (bgd / f"{n}_front").exists():   # front をやめたら、前の写しを消す
-            shutil.rmtree(bgd / f"{n}_front")
+            drop(bgd / f"{n}_front")
     if not stale and pl != was:
-        pl_p.write_text(json.dumps(pl, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(pl_p, pl)
     if stale:
         print(f"[previz --bg] 描いた背景を形に映して、コマごとに写す（{', '.join(stale)}）")
+        write_json(pl_p, {k: v for k, v in was.items() if k not in stale})   # とちゅうで止まったら、写しかけたカットは次に写し直す
         run_blender({**base, "mode": "plates", "out": str(bgd), "only": stale, "paints": paints}, bgd, "job_bg_plates.json", TOOL)
         for n in stale:   # カメラが止まったカットの手前の層を、描いた切り抜きのまま写す（"shape": "drawn"）
             F = (B.get("fg") or {}).get(n) or {}
             if F.get("front") and F.get("shape") == "drawn" and paints[n].get("fg"):
                 drawn_front(Path(paints[n]["fg"]["image"]), meta["cuts"][n], next(c for c in cuts if c["name"] == n),
                             W, H, bgd / n / "0000.png", bgd / f"{n}_front" / "0000.png")
-        pl_p.write_text(json.dumps(pl, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json(pl_p, pl)
 
     # 4. 描いた絵を重ねた下見（原画がまだなければ、背景の写しだけで終わる）
     if not (out / "keys" / "keys.json").exists():

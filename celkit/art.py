@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import read_json
+from .util import is_num, read_json, write_json
 
 
 _warned: set = set()   # 1 回だけ知らせる
@@ -352,7 +352,7 @@ def face_parts(art: Path, F: dict) -> tuple[dict, dict]:
     cx, cy, cw, ch = F["crop"]
     bx, by, bw, bh = F["box"]
     if not (cx <= bx and cy <= by and bx + bw <= cx + cw and by + bh <= cy + ch):
-        raise ValueError(f"{F['name']}: box {F['box']} が crop {F['crop']} からはみ出しています")
+        raise SystemExit(f"art.json の faces の {F['name']}: box {F['box']} が crop {F['crop']} からはみ出しています")
     crop = base.crop((cx, cy, cx + cw, cy + ch))
     g0 = np.asarray(crop.convert("L")).astype(np.float32)
     box = lambda im: np.asarray(im)[by - cy : by - cy + bh, bx - cx : bx - cx + bw]
@@ -1352,10 +1352,76 @@ def _whole_strand(Wim: np.ndarray, im: np.ndarray, cut: np.ndarray, fill: dict, 
     return np.clip(ndimage.gaussian_filter(m.astype(np.float32), 0.7) * 1.5, 0, 1)
 
 
+def check_art(art: Path, spec: dict, faces_only: bool = False) -> None:
+    """art.json の書きまちがいと、絵の置き忘れを、セルを書き出す前に知らせる（draw・film・previz の中身は、それぞれの命令で見る）"""
+    text = lambda v: isinstance(v, str) and v != ""
+    lost = []
+
+    def need(ok, what, eg, v):
+        if not ok:
+            raise SystemExit(f"art.json の {what}は、{eg} のように書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+
+    def pic(what, v, must=True):
+        if v is None and not must:
+            return
+        need(text(v), f"{what}（絵の場所。art フォルダから）", '"src/bg.png"', v)
+        if not (art / v).is_file():
+            lost.append(f"  {what}: {art / v}")
+
+    def rect(what, v):
+        need(isinstance(v, list) and len(v) == 4 and all(map(is_num, v)) and v[2] > 0 and v[3] > 0, f"{what}（元の絵の中の範囲）", "[横, 縦, 幅, 高さ]", v)
+
+    def each(k):
+        ls = spec.get(k) or []
+        need(isinstance(ls, list) and all(isinstance(x, dict) for x in ls), f"{k} ", '[{"name": "名前", ...}, ...]', spec.get(k))
+        for n, x in enumerate(ls, 1):
+            need(text(x.get("name")), f"{k} の {n} つ目の name ", '"名前"', x.get("name"))
+            yield x["name"], x
+
+    need(isinstance(spec, dict), "全体", '{"frame": [1920, 1080], "cels": [...]}', spec)
+    for n, F in each("faces"):
+        rect(f"faces の {n} の crop", F.get("crop"))
+        pic(f"faces の {n} の base", F.get("base"))
+        if not faces_only:
+            rect(f"faces の {n} の box", F.get("box"))
+    if not faces_only:
+        for k in ("copies", "cels", "sheets"):
+            for n, c in each(k):
+                pic(f"{k} の {n} の src", c.get("src"))
+                need(k != "sheets" or isinstance(c.get("parts"), list) and c["parts"] and all(map(text, c["parts"])), f"sheets の {n} の parts（絵の並びの名前）", '["A", "I", "O"]', c.get("parts"))
+        for n, P in each("poses"):
+            cels = P.get("cels")
+            need(isinstance(cels, dict) and cels, f"poses の {n} の cels ", '{"stand": "stand.png"}', cels)
+            need(text(P.get("base")) and P["base"] in cels, f"poses の {n} の base（基準のポーズ。cels に書いた名前）", json.dumps(next(iter(cels)), ensure_ascii=False), P.get("base"))
+            for p, f in cels.items():
+                pic(f"poses の {n} の cels の {p}", f)
+            if P.get("faceBox"):
+                rect(f"poses の {n} の faceBox", P["faceBox"])
+            G = P.get("grade")
+            need(not G or (all(k in GRADES["night"] and is_num(v) for k, v in G.items()) if isinstance(G, dict) else text(G) and G in GRADES),
+                 f"poses の {n} の grade（色の仕上げ）", "・".join(f'"{k}"' for k in GRADES) + f" か {json.dumps(GRADES['night'])}", G)
+        for n, C in each("cutouts"):
+            need(text(C.get("cel")), f"cutouts の {n} の cel（切り出すセルの名前）", '"hikari_sit"', C.get("cel"))
+            pic(f"cutouts の {n} の mask", C.get("mask"))
+            for k in ("plate", "from", "patch"):
+                pic(f"cutouts の {n} の {k}", C.get(k), must=False)
+        for n, M in each("mouths"):
+            pic(f"mouths の {n} の base", M.get("base"))
+            rect(f"mouths の {n} の box", M.get("box"))
+    if lost:
+        mk = art.parent / "make_art.py"
+        raise SystemExit("絵がありません（セルは、まだ何も書き出していません）:\n" + "\n".join(lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
+                         + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.is_file() else "\n  art.json に書いた場所（art フォルダから）を確かめてください"))
+
+
 def face_crops(scene_dir: str) -> None:
     """faces の基準の顔を、描き直しの元として src/faces/<name>_base.png に書き出す（3 倍に拡大）。"""
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
+    check_art(art, spec, faces_only=True)
+    if not spec.get("faces"):
+        print("  art.json に faces（顔の差し替え）がないので、書き出す顔はありません")
+        return
     (art / "src" / "faces").mkdir(parents=True, exist_ok=True)
     done = set()
     for F in spec.get("faces", []):
@@ -1439,6 +1505,7 @@ def run(scene_dir: str) -> None:
     spec = read_json(art / "art.json")
     if not spec.get("frame"):
         raise SystemExit(f'{art / "art.json"} に "frame": [横, 縦] がありません。元の絵の大きさ（置き場所の基準の px）を書いてください。例: "frame": [1920, 1080]')
+    check_art(art, spec)
     outdir = art / "cels"
     outdir.mkdir(exist_ok=True)
     index = {"frame": spec["frame"], "cels": {}, "parts": {}}
@@ -1691,4 +1758,4 @@ def run(scene_dir: str) -> None:
         index["parts"][s["name"]] = {"files": files, "size": [pieces[0].width, pieces[0].height]}
         print(f"  {s['name']}: {len(pieces)} 枚 {pieces[0].width}x{pieces[0].height}" + (f"、何も出さない {'・'.join(blank)}" if blank else ""))
 
-    (art / "cels" / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(art / "cels" / "index.json", index)

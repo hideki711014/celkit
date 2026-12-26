@@ -23,7 +23,6 @@ import base64
 import hashlib
 import json
 import os
-import shutil
 import urllib.request
 from pathlib import Path
 
@@ -32,6 +31,7 @@ import soundfile as sf
 
 from . import mood
 from .scene import Scene
+from .util import Before, half, write_json
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -157,8 +157,18 @@ def file_sig(name: str, path: Path) -> str:
     return hashlib.sha1(json.dumps(["file", name, st.st_size, st.st_mtime_ns], ensure_ascii=False).encode()).hexdigest()[:12]
 
 
-def run(scene_dir: str, force: bool = False, spare: Path | None = None) -> None:
-    """spare: ほかの声の控え（manifest.json のあるフォルダ）。同じ台詞・声・口調の声があれば、作らずに写す"""
+def _voices(folders) -> dict[str, Path]:
+    """フォルダにある声（manifest.json の印 → 音のファイル）。同じ印の声がいくつもあれば、あとのフォルダの声"""
+    out = {}
+    for d in folders:
+        if d and (d / "manifest.json").is_file():
+            out.update({s: d / n for n, s in json.loads((d / "manifest.json").read_text(encoding="utf-8")).items() if (d / n).is_file()})
+    return out
+
+
+def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Path | None = None) -> None:
+    """spare: ほかの声の控え（manifest.json のあるフォルダ）。 home: 作り直す前の声を写しておく所（既定は build/voice_before）。
+    同じ台詞・声・口調の声が、いまの声か控えにあれば、作らずに使い回す（台詞を足して番号がずれたとき、文を前に戻したとき）"""
     sc = Scene(scene_dir)
     model = sc.data.get("ttsModel", DEFAULT_MODEL)
     vdir = sc.build / "voice"
@@ -166,12 +176,9 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None) -> None:
     man_path = vdir / "manifest.json"
     manifest = json.loads(man_path.read_text(encoding="utf-8")) if man_path.exists() else {}
 
-    more = spare / "manifest.json" if spare and not force else None
-    more = json.loads(more.read_text(encoding="utf-8")) if more and more.is_file() else {}
+    before, kept = Before(vdir, home or sc.build / "voice_before", "作り直す前の声"), {}
 
-    out_lines = []
-    t = 0.0      # 直前の台詞の終わり（"at" のない台詞は、ここから gap あけて置く）
-    last = 0.0   # いちばん遅く終わる台詞の終わり（全体の長さはここから決める）
+    plan = []
     for i, line in enumerate(sc.lines):
         who = line["who"]
         actor = sc.cast[who]
@@ -188,26 +195,39 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None) -> None:
             sig_src = [model, actor["voice"], style, line["text"]]
         sig = file_sig(line["file"], src) if src else hashlib.sha1(json.dumps(sig_src, ensure_ascii=False).encode()).hexdigest()[:12]
         wav = vdir / f"{i:02d}_{who}.wav"
-        if manifest.get(wav.name) != sig and more.get(wav.name) == sig and (spare / wav.name).is_file():
-            shutil.copy2(spare / wav.name, wav)
-            manifest[wav.name] = sig
-            man_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
-        if force or manifest.get(wav.name) != sig or not wav.exists():
-            print(f"  {'音を読む' if src else '声を作る'} {wav.name}: {line['text']}" + (f"（{line['file']}）" if src else ""))
-            if src:
-                y, sr = load_file(src)
+        plan.append((i, line, actor, src, None if src else style, sig, wav, force or manifest.get(wav.name) != sig or not wav.exists()))
+    pool = {} if force else {s: p.read_bytes() for s, p in _voices([*sorted(before.home.glob("*")), spare, vdir]).items()
+                             if any(s == sig and make for *_, sig, _, make in plan)}
+
+    out_lines = []
+    t = 0.0      # 直前の台詞の終わり（"at" のない台詞は、ここから gap あけて置く）
+    last = 0.0   # いちばん遅く終わる台詞の終わり（全体の長さはここから決める）
+    for i, line, actor, src, style, sig, wav, make in plan:
+        who = line["who"]
+        if make:
+            how = "前の声を使う" if sig in pool else "音を読む" if src else "声を作る"
+            print(f"  {how} {wav.name}: {line['text']}" + (f"（{line['file']}）" if src else ""))
+            if sig in pool:
+                half(wav).write_bytes(pool[sig])
             else:
-                y, sr = voicevox(line["text"], actor, line) if vv else tts(line["text"], actor["voice"], style, model)
-            y = trim(y, sr)
-            if src:  # 用意した音は切り口でぷつっと鳴らないよう、前後を 8 ms でなめらかに
-                f = min(len(y) // 2, int(sr * 0.008))
-                if f > 0:
-                    ramp = np.linspace(0, 1, f, dtype=np.float32)
-                    y[:f] *= ramp
-                    y[-f:] *= ramp[::-1]
-            sf.write(wav, y, sr, subtype="PCM_16")
+                if src:
+                    y, sr = load_file(src)
+                else:
+                    y, sr = voicevox(line["text"], actor, line) if actor.get("engine") == "voicevox" else tts(line["text"], actor["voice"], style, model)
+                y = trim(y, sr)
+                if src:  # 用意した音は切り口でぷつっと鳴らないよう、前後を 8 ms でなめらかに
+                    f = min(len(y) // 2, int(sr * 0.008))
+                    if f > 0:
+                        ramp = np.linspace(0, 1, f, dtype=np.float32)
+                        y[:f] *= ramp
+                        y[-f:] *= ramp[::-1]
+                sf.write(half(wav), y, sr, subtype="PCM_16")
+            before.put(half(wav), wav)
+            if before.names and before.names[-1].name == wav.name and wav.name in manifest:
+                kept[wav.name] = manifest[wav.name]
+                write_json(before.dir / "manifest.json", kept)
             manifest[wav.name] = sig
-            man_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+            write_json(man_path, manifest)
         y, sr = sf.read(wav, dtype="float32")
         dur = len(y) / sr
         start = float(line["at"]) if "at" in line else t + float(line.get("gap", 0.5))

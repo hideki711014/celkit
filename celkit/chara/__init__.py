@@ -22,7 +22,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from ..util import read_json, strip_comments
+from ..util import half, read_json, strip_comments, swap_in
 
 HERE = Path(__file__).resolve().parent
 EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -33,7 +33,8 @@ def load_json(p) -> dict:
 
 
 def save_json(p, obj) -> None:
-    Path(p).write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    half(p).write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    swap_in(half(p), Path(p))
 
 
 def template() -> dict:

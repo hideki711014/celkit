@@ -382,7 +382,8 @@ Google の画像 AI「Nano Banana 3」を、声と同じ鍵（`GEMINI_API_KEY`�
   確かめ用の一覧（`_check.png`。層を 1 枚ずつと、重ね直した絵・元の絵との差）ができます。カメラで奥行きをつけるときの層に使います。
 - **中割りの紙**: `python -m celkit draw <場面> --nb3`。原画と原画の間の紙（`ends`）を 4K で描かせます（中割りは gpt-image では描きません）。
   `--clean --nb3` で描けた紙を 4K になぞらせ、`--dry --nb3` で渡す絵と文を出します（Google Flow の画面で描かせるときにも使えます）。
-- どれも、もう描いた絵は描き直しません（`--redo 名前`、`--dry` で何を描くかだけ出す）。くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「Nano Banana 3」。
+- どれも、もう描いた絵は描き直しません（`--redo 名前`、`--dry` で何を描くかだけ出す）。
+  描き直すときも、前の絵は `art/src/before/<日時>/` に写してから入れかえるので、気に入らなければ戻せます。くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「Nano Banana 3」。
 
 ## 仕組み
 

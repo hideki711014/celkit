@@ -50,7 +50,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .util import read_json
+from .util import read_json, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_blender.py"
 
@@ -196,15 +196,16 @@ def run_blender(job: dict, out: Path, name: str = "job.json", tool: Path = TOOL)
         raise SystemExit("Blender が途中で止まりました。最後の出力:\n  " + "\n  ".join(tail))
 
 
-def load_cfg(scene: Path) -> dict:
+def load_cfg(scene: Path, bg: bool = False) -> dict:
+    """bg: 背景の下絵（--bg）のとき。パン用の大判だけの場面は、cuts がなくてよい"""
     cfg_path = Path(scene) / "art" / "art.json"
     if not cfg_path.is_file():
         raise SystemExit(f"{cfg_path} がありません")
     cfg = read_json(cfg_path).get("previz")
     if not cfg:
         raise SystemExit("art.json に \"previz\" がありません（書き方は celkit/previz.py の先頭か docs/reference.ja.md「Mixamo のプリビズ」）")
-    if not cfg.get("cuts"):
-        raise SystemExit("previz の cuts がありません")
+    if not cfg.get("cuts") and not (bg and (cfg.get("bg") or {}).get("pans")):
+        raise SystemExit("previz の cuts がありません" + ("（パン用の大判だけなら、bg の pans だけでも動きます）" if bg else ""))
     return cfg
 
 
@@ -248,11 +249,11 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
         else:
             print("  拍: 腰が上下しないので測れない（art.json の previz に \"beats\": {\"bpm\": …, \"offset\": …} を書く）")
     bt = _beat_times(beats, max([dur] + [c["to"] for c in cuts]) if cfg.get("motion_loop") else dur)
-    (out / "beats.json").write_text(json.dumps({**beats, "times": bt}, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_json(out / "beats.json", {**beats, "times": bt})
 
     # つないだ下見（ラベルと拍の点、拍のクリック）と、0.5 秒ごとの紙
     from PIL import Image, ImageDraw
-    from .render import ffmpeg_exe
+    from .render import write_movie
     tmp = out / "_frames"
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -294,10 +295,8 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     wav = out / "_clicks.wav"
     _clicks(wav, clicks, t0)
     mp4 = out / "previz.mp4"
-    r = subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(tmp / "%05d.png"),
-                        "-i", str(wav), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", "-shortest", str(mp4)])
-    if r.returncode != 0:
-        raise SystemExit("ffmpeg で下見の mp4 を作れませんでした")
+    write_movie(["-framerate", fps, "-i", tmp / "%05d.png", "-i", wav, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
+                 "-c:a", "aac", "-shortest"], mp4)
     shutil.rmtree(tmp)
     wav.unlink(missing_ok=True)
     print(f"  ✓ {mp4}（{t0:.2f} 秒）と、カットごとの紙 <カット>_sheet.png")

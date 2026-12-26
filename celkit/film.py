@@ -72,7 +72,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import effects as E
-from .util import is_num, read_json
+from .util import is_num, mark_made, read_json, save_image, still_good
 
 NONE = ("-", "なし")
 
@@ -168,8 +168,9 @@ class Pictures:
     def _cached(self, name: str, srcs: list[Path], make) -> Image.Image:
         self.dir.mkdir(parents=True, exist_ok=True)
         q = self.dir / (re.sub(r"[^\w.\-]+", "_", name) + ".png")
-        if not q.exists() or q.stat().st_mtime < max(s.stat().st_mtime for s in srcs):
-            make().save(q)
+        if not still_good(q, srcs):
+            save_image(make(), q)
+            mark_made(q, srcs)
         im = Image.open(q)
         im.load()
         return im
@@ -523,7 +524,8 @@ class Cut:
 
 def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None) -> Path | None:
     from . import sfx
-    from .previz_edit import _mux, _writer, sheet_chart
+    from .previz_edit import _mux, sheet_chart
+    from .render import Frames
     scene = Path(scene).resolve()
     cfg = load_cfg(scene)
     fps = int(cfg.get("fps", 24))
@@ -551,6 +553,8 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             pics.check_cel(f)                # 層ごとに、はじめの 1 枚
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
+        if ls is not None and not isinstance(ls, list):
+            raise SystemExit(f"film の {where} は、[{eg}, ...] のように [ ] の並びで書いてください（いまは {json.dumps(ls, ensure_ascii=False)}）")
         for i, s in enumerate(ls or [], 1):
             if not isinstance(s, dict) or not isinstance(s.get("file"), str) or not isinstance(s.get("at"), (int, float, str)) or s["at"] == "":
                 raise SystemExit(f"film の {where} の {i} つ目は、{eg} のように書いてください（いまは {json.dumps(s, ensure_ascii=False)}）")
@@ -594,22 +598,18 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
         print(f"  確かめるためのコマと露出の表 → {work}")
         return None
     tmp = work / f"_film_{os.getpid()}.mp4"           # 同じ場面を 2 つ同時に書き出しても、ぶつからない
-    pr = _writer(tmp, W, H, fps)
     lum = []
-    for c, k in zip(cuts, start):
-        for i in range(c.n):
-            fr = c.frame(i)
-            lum.append(E.luma(fr))
-            pr.stdin.write((fr * 255 + 0.5).astype(np.uint8).tobytes())
-        print(f"  {c.name}: {c.n} コマ（{k / fps:.2f} 秒から）", flush=True)
-        c.placed.clear()
-        c.last = (None, None)
-    pr.stdin.close()
-    if pr.wait():
-        raise SystemExit("ffmpeg で書き出せませんでした")
+    with Frames(tmp, W, H, fps) as pr:
+        for c, k in zip(cuts, start):
+            for i in range(c.n):
+                fr = c.frame(i)
+                lum.append(E.luma(fr))
+                pr.add((fr * 255 + 0.5).astype(np.uint8))
+            print(f"  {c.name}: {c.n} コマ（{k / fps:.2f} 秒から）", flush=True)
+            c.placed.clear()
+            c.last = (None, None)
     E.print_flashes(lum, fps)
     final = Path(out) if out else scene / "build" / (scene.name + ("" if not only else "_" + "_".join(made)) + ".mp4")
     final = _mux(tmp, events, total / fps, scene, final)
-    tmp.unlink()
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")
     return final
