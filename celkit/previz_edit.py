@@ -91,9 +91,11 @@ from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import Steps, alpha_of, drop, hex_rgb, is_num, load_made, must_have, must_know, open_image, print_of, read_kept, save_made, unmark, write_json
+from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_num, load_made, must_have, must_know, once, open_image, print_of, read_kept,
+                   save_made, unmark, write_json)
 from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, tell_floor
 from .previz_keys import tell_sheets
+from .previz_room import baked_ropes, rope_parts
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
 
@@ -252,9 +254,14 @@ class Occluders:
         return False
 
 
+def set_items(cfg: dict) -> list[dict]:
+    """場所の形（previz.set の items）。背景の絵だけで、形を書いていない場面では空"""
+    return list((cfg.get("set") or {}).get("items") or [])
+
+
 def lanterns_of(cfg: dict, cut: str, extra_names: list[str]) -> list[dict]:
     """場所の綱の玉と、extra の名前の円柱（提灯）→ [{"c": 真ん中, "r": 半径, "h": 長さ}]"""
-    items = list(cfg["set"]["items"]) + list(((cfg.get("bg") or {}).get("fg") or {}).get(cut, {}).get("extra", []))
+    items = set_items(cfg) + list(((cfg.get("bg") or {}).get("fg") or {}).get(cut, {}).get("extra", []))
     out = []
     for it in items:
         if it.get("type") == "rope" and it.get("beads"):
@@ -395,7 +402,55 @@ def mix_key(rgb: np.ndarray, color: str):
     return np.clip(fg, 0, 255), a
 
 
+def check_fx(e: dict, cn: str) -> None:
+    """撮影の効果 1 つの、数と場所の書きまちがいを、写す前に知らせる"""
+    kind = next((k for k in checks.EDIT_FX if k in e), "")
+    wrong = lambda k, v, how: SystemExit(f"{cn}: fx の {kind} の {k} は、{how}（いまは {json.dumps(v, ensure_ascii=False)}）")
+    inside = e["lanterns"] if isinstance(e.get("lanterns"), dict) else {}
+    for d in (e, inside):
+        for k in ("amp", "frames", "seed", "keep", "count", "gap", "gain", "width", "n", "spread", "flash_px", "speed", "rest_after", "glow", "glow_px"):
+            if k in d and not is_num(d[k]):
+                raise wrong(k, d[k], "数で書いてください")
+    if kind != "ring":
+        return
+    R = e["ring"]
+    if not isinstance(R, dict) or "center" not in R:
+        raise SystemExit(f'{cn}: fx の ring は、{{"ring": {{"center": [0, 0, 0.9], "normal": [0, 1, 0], "r": [0.27, 1.4]}}, "at": "k05"}} のように、'
+                         f"輪の真ん中 center（m）を書いてください（いまは {json.dumps(R, ensure_ascii=False)}）")
+    for d, k, eg, what in ((R, "center", [0, 0, 0.9], "輪の真ん中の場所（m）"), (R, "normal", [0, 1, 0], "輪の面の向き"), (R, "r", [0.27, 1.4], "はじめと終わりの半径（m）"),
+                           (e, "size", [1, 2.6], "粒の、小さい方と大きい方の px"), (e, "flash_at", [960, 540], "真ん中の光を置く、画面の px")):
+        v = d.get(k, eg)
+        if not (isinstance(v, list) and len(v) == len(eg) and all(map(is_num, v))):
+            raise wrong(k, v, f"{what}です。{json.dumps(eg)} のように、数を {len(eg)} つ並べて書いてください")
+    if not any(R.get("normal", [1])):
+        raise wrong("normal", R["normal"], "輪の面の向きです。[0, 0, 0] では向きが決まりません（床の上の輪は [0, 0, 1]、こちらを向いた輪は [0, 1, 0]）")
+
+
 # ---------------------------------------------------------------- 1 カット
+
+def cel_job(ed, nm: str, who: str | None = None) -> tuple:
+    """カット ed（CutEditor）の絵 nm を cut_cel に渡す物: (元の絵, 抜いた絵の控え, mix_key の色か None)。who: 2 人目からの人の名前"""
+    mix = None if who else (ed.spec.get("mix_key") or {}).get(nm[len(ed.cut["name"]):]) or None
+    made = f"{who}_{nm}" if who else f"{nm}{'_mix' if mix else ''}"
+    return ed.art / "src" / "draw" / f"{who or ed.person}_{nm}.png", ed.out / "edit" / "_cels" / f"{made}.png", mix
+
+
+def cut_cel(src: Path, made: Path, mix: str | None = None) -> Image.Image:
+    """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は made に残し、元の絵の中身（と mix_key の色）が変わるまで使い回す。
+    台紙の多くは緑だけなので、人物のまわりだけを抜く（見える所は、全体を抜いたときと同じ）"""
+    im = load_made(made, [src], mix)
+    if im is None:
+        from .greenkey import cut_green, key_green, to_rgba
+        pic = open_image(src).convert("RGB")
+        im = None if mix else cut_green(pic)
+        if im is None:                                   # 半分すけた物の抜き方（mix_key）か、緑の地のない絵
+            rgb = np.asarray(pic)
+            fg, a = mix_key(rgb, mix) if mix else key_green(rgb)[:2]
+            im = to_rgba(fg, a)                          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
+        made.parent.mkdir(parents=True, exist_ok=True)
+        save_made(im, made, [src], how=mix)
+    return im.convert("RGBA")
+
 
 def look_of(cfg: dict, sp: dict, at: str) -> Look | None:
     """カット（sp）に入れる、人物の色・ふちの光・床の影（入れないなら None）。at: sp の "finish" の場所（知らせに使う）"""
@@ -414,6 +469,8 @@ def look_of(cfg: dict, sp: dict, at: str) -> Look | None:
 
 
 class CutEditor:
+    """1 カットぶんの撮影。frame(i) は、いくつかのコマを同時に作れる（作った物を取っておく所は、どれも once を通す）"""
+
     def __init__(self, scene: Path, cfg: dict, cut: dict, spec: dict, seq: dict, keyed_cache: dict):
         self.scene, self.cfg, self.cut, self.spec = scene, cfg, cut, spec
         self.art = scene / "art"
@@ -450,7 +507,7 @@ class CutEditor:
                 raise SystemExit(f"絵がありません: art/src/draw/{self.person}_{nm}.png")
         self.cache = keyed_cache
         self.look = look_of(cfg, spec, f"previz の edit.cuts.{cn}.finish")      # 人物の色・ふちの光・床の影
-        self._tints, self._casts, self._lit = {}, {}, ("", None)
+        self._tints, self._casts, self._lit = {}, {}, {}
         self.fx = spec.get("fx", [])
         self._prep_fx()
         self.others = [self._other(o) for o in spec.get("others", [])]   # 2 人目からの人
@@ -483,6 +540,7 @@ class CutEditor:
         self.sinks, self.rings, self.lifts, self.lant = [], [], [], None
         self.lift_raise = []
         for e in self.fx:
+            check_fx(e, cn)
             if "shake" in e:
                 a = resolve_at(e["at"], self.frames, cn)
                 for k, d in enumerate(shake_offsets(e["shake"], float(e.get("amp", 28)), int(e.get("frames", 12)), int(e.get("seed", 7)))):
@@ -507,17 +565,15 @@ class CutEditor:
                 self.sinks.append((resolve_at(e["at"], self.frames, cn), resolve_at(e.get("to", e["at"]), self.frames, cn),
                                    sink_target(self.W, self.H, e["sink"], e.get("low")), float(e.get("keep", 0.0))))
             elif "ring" in e:
-                if not isinstance(e["ring"], dict) or "center" not in e["ring"]:
-                    raise SystemExit(f'{cn}: fx の ring は、{{"ring": {{"center": [0, 0, 0.9], "normal": [0, 1, 0], "r": [0.27, 1.4]}}, "at": "k05"}} のように、'
-                                     f"輪の真ん中 center（m）を書いてください（いまは {json.dumps(e['ring'], ensure_ascii=False)}）")
                 if e.get("style") == "dust":
-                    e = {**e, "_parts": [dust_parts(int(e.get("n", 220)) if q == 0 else int(int(e.get("n", 220)) * 0.6), int(e.get("seed", 11)) + q,
+                    names = set(e.get("occluders", ["drum", "drum_stand"]))
+                    e = {**e, "_occ": Occluders([it for it in set_items(self.cfg) if it.get("name") in names], set()), "_parts": [dust_parts(int(e.get("n", 220)) if q == 0 else int(int(e.get("n", 220)) * 0.6), int(e.get("seed", 11)) + q,
                                                     tuple(e.get("size", (1.0, 2.6))), float(e.get("spread", 0.06)))
                                          for q in range(int(e.get("count", 2)))]}
                 self.rings.append((resolve_at(e["at"], self.frames, cn), e))
             elif "lift" in e:
                 names = set(e["lift"])
-                self.lifts += [it for it in self.cfg["set"]["items"] if it.get("name") in names and it.get("type") == "wall"]
+                self.lifts += [it for it in set_items(self.cfg) if it.get("name") in names and it.get("type") == "wall"]
                 if e.get("raise"):
                     self.lift_raise = [(resolve_at(a, self.frames, cn), float(dz)) for a, dz in e["raise"]]
             elif "lanterns" in e:
@@ -549,34 +605,23 @@ class CutEditor:
                     q["on"] = on
                     if L.get("from_start"):  # はじめから光らせる（打つたびにともさない）
                         q["on"] = -1e9
-                self.lant = (lan, Occluders(self.cfg["set"]["items"] + list(((self.cfg.get("bg") or {}).get("fg") or {}).get(cn, {}).get("extra", [])),
+                self.lant = (lan, Occluders(set_items(self.cfg) + list(((self.cfg.get("bg") or {}).get("fg") or {}).get(cn, {}).get("extra", [])),
                                             skip=set(ex)), L)
 
     # ------------------------------------------------ 絵
     def cel(self, nm: str):
-        """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は edit/_cels/ に残し、元の絵の中身（と mix_key の色）が変わるまで使い回す"""
-        if nm not in self.cache:
-            from .greenkey import key_green, to_rgba
-            if len(self.cache) > 24:
-                self.cache.pop(next(iter(self.cache)))
-            src = self.art / "src" / "draw" / f"{self.person}_{nm}.png"
-            short = nm[len(self.cut["name"]):]
-            mix = (self.spec.get("mix_key") or {}).get(short)
-            cd = self.out / "edit" / "_cels"
-            cd.mkdir(parents=True, exist_ok=True)
-            cp = cd / f"{nm}{'_mix' if mix else ''}.png"
-            im = load_made(cp, [src], mix or None)
-            if im is not None:
-                self.cache[nm] = im.convert("RGBA")
-                return self.cache[nm]
-            rgb = np.asarray(open_image(src).convert("RGB"))
-            if mix:
-                fg, a = mix_key(rgb, mix)
-            else:
-                fg, a, _ = key_green(rgb)
-            self.cache[nm] = to_rgba(fg, a)          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
-            save_made(self.cache[nm], cp, [src], how=mix or None)
-        return self.cache[nm]
+        """緑を抜いた、主の人の絵（RGBA、台紙の大きさ）"""
+        return once(self.cache, nm, lambda: cut_cel(*cel_job(self, nm)), 24)
+
+    def uncut(self, frames) -> dict:
+        """コマ frames に出る絵のうち、まだ緑を抜いていない物: {抜いた絵の控え: cut_cel に渡す物}"""
+        pics = [(None, self.frames)] + [(O["name"], O["frames"]) for O in self.others]
+        jobs = {j[1]: j for who, fr in pics for i in frames if self.frames[i] not in COVER for j in [cel_job(self, fr[i], who)]}
+        return {made: j for made, j in jobs.items() if not has_made(made, [j[0]], j[2])}
+
+    def stills(self) -> list[int]:
+        """決めるためのコマ（--dry）: はじめ・真ん中・終わりと、画面動のコマ"""
+        return sorted({0, self.n // 2, self.n - 1} | set(self.shake))
 
     def pose(self, mot: list, j: int) -> dict:
         """元のコマ j の、人形の関節 {名前: [x, y, z]}"""
@@ -591,14 +636,14 @@ class CutEditor:
         """緑を抜いた絵に、人物の色を掛ける（絵ごとに 1 回）"""
         if not self.look or self.look.amount <= 0 or not (box := im.getchannel("A").getbbox()):
             return im
-        if key not in self._tints:
-            if len(self._tints) >= 12:
-                self._tints.pop(next(iter(self._tints)))
+
+        def make():
             px = np.asarray(im.crop(box), np.float32) / 255
             px = np.concatenate([self.look.color(px[..., :3], px[..., 3]), px[..., 3:]], -1)
-            self._tints[key] = im.copy()
-            self._tints[key].paste(Image.fromarray((px * 255 + 0.5).astype(np.uint8), "RGBA"), box[:2])
-        return self._tints[key]
+            out = im.copy()
+            out.paste(Image.fromarray((px * 255 + 0.5).astype(np.uint8), "RGBA"), box[:2])
+            return out
+        return once(self._tints, key, make, 12)
 
     def _whole(self, box: tuple, v: np.ndarray) -> np.ndarray:
         """画面の枠 box の所だけの v を、画面の大きさに広げる（まわりは 0）"""
@@ -613,15 +658,10 @@ class CutEditor:
         moves = self.cut.get("to_camera") or self.cut["camera"].get("tb")
         sm = np.zeros((self.H, self.W), np.float32)
         for name, nm, by, a, J in who:
-            key = (nm, by, k if moves else 0)
-            if self._casts.get(name, (None,))[0] != key:
-                self._casts[name] = (key, self.look.cast(a, cam.set, J, (cam.c0x, cam.c0y)))
-            sm = np.maximum(sm, self._casts[name][1])
+            sm = np.maximum(sm, once(self._casts, (name, nm, by, k if moves else 0), lambda: self.look.cast(a, cam.set, J, (cam.c0x, cam.c0y)), 8))
         for m in over:
             sm = sm * (1 - m)
-        if self._lit[0] != str(src):
-            self._lit = (str(src), self.look.lit(plate))
-        return self.look.ground(plate, sm, self._lit[1])
+        return self.look.ground(plate, sm, once(self._lit, str(src), lambda: self.look.lit(plate), 8))
 
     def place(self, nm: str, k: int):
         """絵 nm（元のコマ j）を、カメラのコマ k の画面に置いた (色 0〜1, 透明度)"""
@@ -669,7 +709,8 @@ class CutEditor:
         if names and short not in names:
             return None
         f = pattern.replace("{}", full)
-        if f not in self._arms:
+
+        def make():
             p = self.art / f
             if not p.exists():
                 raise SystemExit(f"腕の型がありません: {p}（腕が机にかからない絵なら、arms_for に型のある絵だけを書く）")
@@ -680,8 +721,8 @@ class CutEditor:
             else:
                 m, sh, d = EF.part_mask(im, cel, what=f)
                 print(EF.part_note(f, sh, d))
-            self._arms[f] = m
-        return self._arms[f]
+            return m
+        return once(self._arms, f, make)
 
     # ------------------------------------------------ 2 人目からの人（"others"）
     def _other(self, o: dict) -> dict:
@@ -707,23 +748,15 @@ class CutEditor:
                 "arms": (o.get("book") or {}).get("arms"), "for": (o.get("book") or {}).get("arms_for")}
 
     def _ocel(self, O: dict, nm: str):
-        """緑を抜いた絵 (RGBA の台紙, 絵のある所の枠。何も描いていなければ None)。抜いた絵は edit/_cels/ に残す"""
-        if nm not in O["cels"]:
-            from .greenkey import key_green, to_rgba
-            src = self.art / "src" / "draw" / f"{O['name']}_{nm}.png"
-            cd = self.out / "edit" / "_cels"
-            cd.mkdir(parents=True, exist_ok=True)
-            cp = cd / f"{O['name']}_{nm}.png"
-            im = load_made(cp, [src])
-            if im is None:
-                fg, a, _ = key_green(np.asarray(open_image(src).convert("RGB")))
-                im = to_rgba(fg, a)
-                save_made(im, cp, [src])
-            im = im.convert("RGBA")
-            O["cels"][nm] = (im, im.getchannel("A").getbbox())
-            if not O["cels"][nm][1]:
-                print(f"  {self.cut['name']}: {src.name} は緑だけで、何も描いてありません（このコマでは、{O['name']} を出しません）")
-        return O["cels"][nm]
+        """緑を抜いた、2 人目からの人の絵 (RGBA の台紙, 絵のある所の枠。何も描いていなければ None)"""
+        def make():
+            job = cel_job(self, nm, O["name"])
+            im = cut_cel(*job)
+            box = im.getchannel("A").getbbox()
+            if not box:
+                print(f"  {self.cut['name']}: {job[0].name} は緑だけで、何も描いてありません（このコマでは、{O['name']} を出しません）")
+            return im, box
+        return once(O["cels"], nm, make, 24)
 
     def _osim(self, O: dict, j: int, k: int):
         """元のコマ j のカメラ → コマ k のカメラ（その人の人形の関節の写りから。p_k = s·p_j + t）"""
@@ -913,11 +946,7 @@ class CutEditor:
     def _dust_vis(self, cam: Cam, e: dict, cel):
         """光の粒が見えるか（粒ごとに 0 か 1）: カメラから粒までの間に太鼓・台（e["occluders"]）があれば隠す。
         人物の絵の上に来る粒は、近くの関節より奥なら隠す（人物の前を通る粒は見せる）"""
-        names = set(e.get("occluders", ["drum", "drum_stand"]))
-        occ = e.get("_occ")
-        if occ is None:
-            occ = e["_occ"] = Occluders([it for it in self.cfg["set"]["items"] if it.get("name") in names], set())
-        W, H = self.W, self.H
+        occ, W, H = e["_occ"], self.W, self.H
 
         def vis(P, xy, z):
             ok = np.array([0.0 if occ.hidden(cam.pos, q, margin=0.01) else 1.0 for q in P])
@@ -1158,11 +1187,12 @@ def tries_of(E: dict, cuts, only=None) -> dict:
     形のまちがいと、ちがう組・案の動画が同じファイル名になって上書きされる書き方は、書き出す前に止める（--only で選んだ組が、ほかの組の動画を消すときも）"""
     out, files = {}, {}
     for g, G in (E.get("try") or {}).items():
-        if checks._memo(g):
+        if checks.memo_of(g, G):
             continue
+        G = G or {}
         eg = f'"{g}": {{"cut": "c1", "variants": {{"A": {{}}, "B": {{"sheet": "..."}}}}}}'
-        V = {v: x for v, x in (G.get("variants") or {}).items() if not checks._memo(v)}
-        if G.get("cut") not in cuts:
+        V = {v: x or {} for v, x in (G.get("variants") or {}).items() if not checks.memo_of(v, x)}
+        if not isinstance(G.get("cut"), str) or G["cut"] not in cuts:
             raise SystemExit(f"previz の edit.try の「{g}」に、見比べるカット（cut）を、previz の cuts にある名前で書いてください（例 {eg}。いまは {json.dumps(G.get('cut'), ensure_ascii=False)}）")
         if not V:
             raise SystemExit(f"previz の edit.try の「{g}」に、案（variants）がありません。1 つ以上書いてください（例 {eg}）")
@@ -1187,6 +1217,16 @@ def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
         print(f"  finish（人物の色・ふちの光・床の影）を入れるカット: {'・'.join(on) or 'なし'}" + (f"。入れないカット: {'・'.join(off)}" if off else "")
               + (f"。層を流すカット（{'・'.join(flow)}）には入りません" if flow else ""))
     tell_floor([*looks.values(), *tries])
+
+
+def tell_lanterns(cfg: dict, bgd: Path, fx: dict) -> None:
+    """lanterns で光らせる提灯が、部屋の絵に描き込まれていて、二重に見えるときの知らせ。fx: {カット: そのカットの fx（案の分も）}"""
+    for r, R in ((cfg.get("bg") or {}).get("rooms") or {}).items():
+        on = [c for c in R["cuts"] if any("lanterns" in e for e in fx.get(c) or [])]
+        ropes = {it: cs & set(on) for it, cs in baked_ropes(read_kept(bgd / f"{r}_plan.json"), R, cfg.get("set") or {}).items() if cs & set(on)} if on else {}
+        if ropes:
+            print(f"  ⚠ {'・'.join(sorted(set().union(*ropes.values())))}: 光らせる提灯（{'・'.join(sorted(ropes))}）が、部屋の絵にも描き込まれているので、光る提灯の後ろに、消えた提灯がずれて見えます。"
+                  f"previz.bg.rooms の {r} の parts に {rope_parts(ropes)} を足し、--bg からやり直して、綱と提灯を別の絵にしてください")
 
 
 def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, playhead: int | None = None,
@@ -1258,6 +1298,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     cache: dict = {}
     film = E.get("film") or [c["name"] for c in cfg["cuts"]]
     E = {**E, "try": tries_of(E, cuts, only)}
+    lost = [n for n in film if not isinstance(n, str) or n not in cuts and not _spec_for(E, n).get("follow")]
+    if lost:
+        raise SystemExit(f"previz の edit.film の {'・'.join(map(str, lost))} が、previz の cuts にありません（ある名前: {'・'.join(cuts)}。film は [\"c1\", \"c2\"] のように、つなぐ順に書きます）")
     must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
     from . import sfx
     used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
@@ -1275,8 +1318,37 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             if s:
                 checks.tell_coarse(n + who, parse_sheet(s, n), fps, COVER)
 
+    tries = {g: G for g, G in E["try"].items() if not only or G["cut"] in only}
+    names = [nm for nm in film if not only or nm in only]
+    tell_lanterns(cfg, out / "bg", {n: [e for sp in [_spec_for(E, n), *(_spec_for(E, n, V) for G in tries.values() if G["cut"] == n for V in G["variants"].values())]
+                                        for e in sp.get("fx") or []] for n in shown})
+    many = hands(W, H)
+
     def editor(name, variant=None):
         return CutEditor(scene, cfg, cuts[name], _spec_for(E, name, variant), seq, cache)
+
+    def shoot(e, what):
+        """1 カットを、コマの順に: (明るさ, 0〜255 の画面)。いくつかのコマを同時に作る"""
+        def one(i):
+            fr = e.frame(i)
+            return EF.luma(fr), (fr * 255 + 0.5).astype(np.uint8)
+        step = Steps(what, e.n)
+        for i, got in enumerate(in_turn(one, range(e.n), many)):
+            step(i)
+            yield got
+
+    # 書き出す前に、どのカットと案も一度組み立てる（書きまちがいや足りない絵を、長い書き出しのとちゅうで知らせない）。そのとき、まだの絵の緑をまとめて抜く
+    raw = {}
+    for n, V in [*((G["cut"], V) for G in tries.values() for V in G["variants"].values()), *((n, None) for n in dict.fromkeys(names))]:
+        if _spec_for(E, n).get("follow"):
+            continue
+        e = editor(n, V)
+        raw |= e.uncut(e.stills() if dry and V is None else [] if dry else range(e.n))
+    if raw:
+        step = Steps("緑を抜く", len(raw), "枚")
+        for i, _ in enumerate(in_turn(lambda j: bool(cut_cel(*j)), raw.values(), many)):
+            step(i)
+        print(f"  緑を抜いた絵 {len(raw)} 枚 → {ed / '_cels'}（絵を描き直すまで使い回すので、次からは抜きません）")
 
     def follow_iter(name):
         sp = (E.get("cuts") or {}).get(name) or {}
@@ -1325,15 +1397,13 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
 
     # ---- 見比べる案
-    for gname, G in (E.get("try") or {}).items():
-        cn = G["cut"]
-        if only and cn not in only:
-            continue
-        vs = list(G["variants"].items())
+    for gname, G in tries.items():
+        cn, vs = G["cut"], list(G["variants"].items())
         eds = [(lab, editor(cn, v)) for lab, v in vs]
         n = max(e.n for _, e in eds)
         safe = file_word(gname)
-        print(f"  見比べ「{gname}」: " + " / ".join(f"{lab}（{e.n} コマ）" for lab, e in eds))
+        print(f"  見比べ「{gname}」: " + " / ".join(f"{lab}（{e.n} コマ）" for lab, e in eds)
+              + (f"。並べた画面に入るのは、はじめの 3 案です（{'・'.join(lab for lab, _ in eds[3:])} は、案ごとの動画だけ）" if len(eds) > 3 else ""))
         rows = [(lab, e.frames) for lab, e in eds]
         marks = []
         for ri, (_, e) in enumerate(eds):
@@ -1348,11 +1418,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             sl = file_word(lab)
             tmp = ed / f"_try_{safe}_{sl}.mp4"
             small[lab] = []
-            step = Steps(f"{gname} の {lab}", e.n)
             with Frames(tmp, W, H, fps) as pr:
-                for i in range(e.n):
-                    step(i)
-                    px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
+                for _, px in shoot(e, f"{gname} の {lab}"):
                     pr.add(px)
                     small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
             _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4")
@@ -1376,7 +1443,6 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         print(f"    → {ed / f'try_{safe}.mp4'}（並べた画面）と try_{safe}_<案>.mp4（等倍・音つき）")
 
     # ---- つないだ 1 本
-    names = [nm for nm in film if not only or nm in only]
     if not names:
         print(f"  {'・'.join(only)} は edit の film に入れていないので、つないだ 1 本は作りません")
         return
@@ -1385,7 +1451,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             if (E.get("cuts") or {}).get(nm, {}).get("follow"):
                 continue
             e = editor(nm)
-            for i in sorted({0, e.n // 2, e.n - 1} | set(e.shake)):
+            for i in e.stills():
                 Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}.png")
             sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
         print(f"  決めるためのコマ → {ed}")
@@ -1407,12 +1473,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                 print(f"  {nm}: {k} コマ（層を流す）")
             else:
                 e = editor(nm)
-                step = Steps(nm, e.n)
-                for i in range(e.n):
-                    step(i)
-                    fr = e.frame(i)
-                    lum.append(EF.luma(fr))
-                    pr.add((fr * 255 + 0.5).astype(np.uint8))
+                for light, px in shoot(e, nm):
+                    lum.append(light)
+                    pr.add(px)
                 events += e.sfx_events(t0)
                 sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
                 k = e.n

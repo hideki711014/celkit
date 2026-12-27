@@ -6,7 +6,9 @@ celkit/__init__.py には置かない。取り込んだフォルダの 1 つ上�
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -14,7 +16,6 @@ from pathlib import Path
 def py_cmd() -> str:
     """案内に出す python の呼び方。`python` がこの Python を指していれば python、違えば（仮想環境を activate していない、
     Windows の Store の python しかない、など）この Python のパス（今のフォルダの中なら、そこからの相対パス）。"""
-    import os
     import shutil
     import sys
 
@@ -65,7 +66,6 @@ def in_order(kit: Path) -> str:
 
 def half(p: Path) -> Path:
     """書いているとちゅうの物の名前。書き終わったら swap_in で p と入れかえる（同じ場面を 2 つ同時に動かしても、ぶつからない）"""
-    import os
     p = Path(p)
     return p.with_name(f"_{os.getpid()}_{p.name}")
 
@@ -73,7 +73,6 @@ def half(p: Path) -> Path:
 def swap_in(new: Path, dst: Path) -> None:
     """できあがった物を、前の物と入れかえる。書いたばかりの物は、ウイルス対策などが少しの間つかんでいることがあるので、待ってやり直す。
     入れかえられなければ、前の物に手をつけずに止まる（中身を写して書きかえると、とちゅうで止まったときに前の物がこわれる）"""
-    import os
     import time
     for _ in range(12):
         try:
@@ -198,14 +197,74 @@ class Steps:
     """長くかかる書き出しで、どこまで進んだかを知らせる。EVERY 秒ごとに 1 行（すぐ終わる物には、何も出さない）"""
     EVERY = 10.0
 
-    def __init__(self, what: str, n: int):
-        self.what, self.n, self.at = what, n, time.monotonic()
+    def __init__(self, what: str, n: int, unit: str = "コマ"):
+        self.what, self.n, self.unit, self.at = what, n, unit, time.monotonic()
 
     def __call__(self, done: int) -> None:
         now = time.monotonic()
         if done < self.n and now - self.at >= self.EVERY:
-            print(f"    {self.what}: {done} / {self.n} コマ", flush=True)
+            print(f"    {self.what}: {done} / {self.n} {self.unit}", flush=True)
             self.at = now
+
+
+def hands(W: int, H: int, most: int = 4) -> int:
+    """W×H px の画面を、同時に何コマまで作るか。CPU の数と、メモリ（画面の広さで増える）で決める。1920×1080 までは most、4K は 1"""
+    return max(1, min(most, os.cpu_count() or 1, int(most * 2.4e6 / (W * H))))
+
+
+def in_turn(make, items, n: int):
+    """items を 1 つずつ make に渡し、できた物を items の順に返す。n 個まで同時に作る。
+    先に作って待たせておく物が増えないように、1 つ返すごとに 1 つだけ次を始める"""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import islice
+    items = iter(items)
+    if n <= 1:
+        yield from map(make, items)
+        return
+    pool = ThreadPoolExecutor(n)
+    try:
+        going = deque(pool.submit(make, x) for x in islice(items, n + 1))
+        while going:
+            yield going.popleft().result()
+            going.extend(pool.submit(make, x) for x in islice(items, 1))
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+_ONCE = threading.Lock()
+
+
+def once(had: dict, key, make, n: int | None = None):
+    """had に key の物があればそれを、なければ make() で作って取っておく。いくつかのコマから同時に頼まれても、作るのは 1 回だけ。
+    n: 新しく使った順に、いくつまで取っておくか（書かなければ全部）"""
+    from concurrent.futures import Future
+    with _ONCE:
+        f = had.pop(key, None)
+        new = f is None
+        f = had[key] = Future() if new else f
+        while n and len(had) > n:
+            had.pop(next(iter(had)))
+    if new:
+        try:
+            f.set_result(make())
+        except BaseException as e:
+            with _ONCE:
+                if had.get(key) is f:
+                    had.pop(key)
+            f.set_exception(e)
+            raise
+    return f.result()
+
+
+_TOLD = set()
+
+
+def tell_once(text: str) -> None:
+    """同じ知らせを、1 回のコマンドで何度も出さない（設定は、何か所からも読まれる）"""
+    if text not in _TOLD:
+        _TOLD.add(text)
+        print(text)
 
 
 def hex_rgb(v, where: str = "色", eg: str = "#ffe4c8") -> tuple:
@@ -406,6 +465,16 @@ def made_from(made: Path, srcs, how=None) -> bool:
     if tag:
         return tag == print_of(srcs, how)
     return Path(made).stat().st_mtime >= max(Path(s).stat().st_mtime for s in srcs)
+
+
+def has_made(made: Path, srcs, how=None) -> bool:
+    """控えの絵 made の印が、いまの srcs（と how）のものか（絵の中身は読まないので速い。読むのは load_made）"""
+    from PIL import Image
+    try:
+        with Image.open(made) as im:
+            return im.info.get("celkit-from") == print_of(srcs, how)
+    except (OSError, SyntaxError, ValueError):
+        return False
 
 
 def load_made(made: Path, srcs, how=None):

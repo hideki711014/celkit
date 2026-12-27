@@ -188,7 +188,23 @@ def soften(p: Path) -> None:
         b.unlink()
 
 
-def report(name: str, plan: dict, R: dict) -> None:
+def baked_ropes(plan: dict, R: dict, S: dict) -> dict:
+    """部屋の絵に描き込まれて、二重に見える提灯の綱（rope の beads）: {綱の名前: 二重に見えるカット}。
+    綱は壁から離れているので、部屋の絵を描く所と違う所から見ると、壁に描かれた提灯と、3D の玉に貼られた提灯がずれる"""
+    ropes = {it.get("name", f"rope{k}") for k, it in enumerate(S.get("items") or []) if it.get("type") == "rope" and it.get("beads")}
+    own, out = tuple(p for p, _ in prefixes(R)), {}
+    for x in plan.get("report") or []:
+        if x["src"] == "room" and x["item"] in ropes and not x["item"].startswith(own):
+            out.setdefault(x["item"], set()).update(c for c, _, v in x["by"] if v >= 0.0005)
+    return {it: cuts for it, cuts in out.items() if cuts}
+
+
+def rope_parts(ropes) -> str:
+    """提灯の綱を別の絵にする、parts の書き方"""
+    return ", ".join(f'"{it}": {{"items": ["{it}"]}}' for it in sorted(ropes))
+
+
+def report(name: str, plan: dict, R: dict, S: dict | None = None) -> None:
     P = plan["room"]
     (l0, l1), (w, h) = P["lon"], P["size"]
     print(f"  {name}: 部屋の絵は、({', '.join(f'{v:g}' for v in (round(x, 2) for x in P['at']))}) から横 {l1 - l0:.0f}° を見回した 1 枚（{P['aspect']}）。"
@@ -254,6 +270,10 @@ def report(name: str, plan: dict, R: dict) -> None:
         print(f"    {it}: 画面の {m * 100:.1f}%（いちばん多いのは {c} の {i} コマ目） → {tip}")
     if large:
         print('    （人の手前を通る物には "front": true も書く。only・views・round・card のどれとも一緒に書ける）')
+    ropes = baked_ropes(plan, R, S or {})
+    if ropes:
+        print(f"  ⚠ {name}: 提灯の綱（{'・'.join(sorted(ropes))}）が、部屋の絵に描き込まれます。このまま描かせると、動画（{'・'.join(sorted(set().union(*ropes.values())))}）で、"
+              f"手前の提灯の後ろに、壁に描かれた提灯がずれて残り、二重に見えます。部屋の絵を描かせる前に、parts に {rope_parts(ropes)} を足して、綱と提灯を別の絵にしてください")
     if thin:
         print(f"  {name}: 細い筋になる所（動画で、カメラが止まる・ゆっくりになる所から見て、気になる物だけ parts に足す）: "
               + "・".join(f"{it} {m * 100:.1f}%" for m, it, _s, _g in thin))
@@ -409,7 +429,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         for k, V in plans[r]["parts"].items():
             V["front"] = bool(R["parts"][k].get("front"))
         write_json(bgd / f"{r}_plan.json", plans[r])
-        report(r, plans[r], R)
+        report(r, plans[r], R, S)
 
     # 2. 描かせる
     if nb3 or dry:

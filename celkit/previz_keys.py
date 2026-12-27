@@ -53,7 +53,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .previz import shot_frames
-from .util import Before, Steps, in_order, is_num, lacking, must_have, must_know, off_by, open_image, print_of, read_kept, tell_small, write_json
+from .util import Before, Steps, in_order, is_num, lacking, must_have, must_know, off_by, open_image, print_of, read_kept, tell_once, tell_small, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -142,7 +142,16 @@ def sheet_groups(cfg: dict, fps: int) -> dict:
         c = cuts[cut]
         # 人形を写すコマ（tools/previz_blender.py の cut_span）と同じく、動きの頭から数えたコマ番号で数える。秒の差をまるめると、秒が小数のカットで 1 コマずれる
         n, first = shot_frames(c, fps), round(c["from"] * fps)
-        idx = sorted({min(n - 1, max(0, round(t * fps) - first)) for t in ts})
+        at = [round(t * fps) - first for t in ts]
+        idx = sorted({min(n - 1, max(0, i)) for i in at})
+        off = [t for t, i in zip(ts, at) if i < -1 or i > n]
+        few = f"（原画 {len(ts)} 枚のうち、{len(ts) - len(idx)} 枚が、ほかの原画と同じコマになって減ります）" if len(idx) < len(ts) else ""
+        if off:
+            tell_once(f"  ⚠ keys の {k}: {'・'.join(f'{t:g}' for t in off)} 秒は、カット {cut}（{c['from']:g}〜{c['to']:g} 秒）の外なので、カットのはしのコマに寄せます{few}。"
+                      + "keys は、カットの頭からでなく、動き（プリビズ）の頭からの秒で書きます"
+                      + (f"。カットの頭からの秒で書いたのなら、{json.dumps([round(t + c['from'], 4) for t in ts])} です" if all(0 <= t <= c["to"] - c["from"] for t in ts) else ""))
+        elif few:
+            tell_once(f"  ⚠ keys の {k}: 同じコマになる時刻があります{few}。1 コマは {1 / fps:.3f} 秒です")
         dup = set(idx) & used.get(cut, set())
         if dup:
             raise SystemExit(f"keys の {k}: 同じカットのほかの紙と同じコマがあります（{sorted(dup)}）")

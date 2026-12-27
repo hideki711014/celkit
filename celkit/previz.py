@@ -53,7 +53,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .util import is_num, must_know, read_json, write_json
+from .util import hex_rgb, is_num, must_know, read_json, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_blender.py"
 
@@ -249,12 +249,12 @@ NAMED = {     # 名前を付けて { } で書く所と、その例。[ ] の並�
 
 
 def check_named(cfg: dict) -> None:
-    from .checks import _memo
+    from .checks import memo_of
     for path, eg in NAMED.items():
         at = [("", cfg)]
         for k in path.split("."):                      # * は、どの名前でも（覚え書きの名前は見ない）
             at = [(f"{w}.{n}" if w else n, v) for w, d in at if isinstance(d, dict)
-                  for n, v in ([(n, v) for n, v in d.items() if not _memo(n)] if k == "*" else [(k, d.get(k))])]
+                  for n, v in ([(n, v) for n, v in d.items() if not memo_of(n, v)] if k == "*" else [(k, d.get(k))])]
         for w, v in at:
             if v is not None and not isinstance(v, dict):
                 raise SystemExit(f"previz の {w} は、[ ] の並びや、値 1 つでなく、名前を付けて {{ }} で書きます: \"{w.split('.')[-1]}\": {eg}"
@@ -282,6 +282,20 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
         if not isinstance(p, dict) or not isinstance(p.get("bone"), str) or not isinstance(p.get("say", "-"), str) or not p.get("say", "-").strip():
             raise SystemExit('previz の props（手に持つ棒）は、[{"bone": "RightHand", "length": 0.4, "say": "a wooden drumstick"}] のように書いてください'
                              f"（say は、何の棒かを英語で。いまは {json.dumps(p or ps, ensure_ascii=False)}）")
+        wrong = lambda k, how: SystemExit(f"previz の props（手に持つ棒）の {k} は、{how}（いまは {json.dumps(p[k], ensure_ascii=False)}）")
+        if not p["bone"].strip():
+            raise wrong("bone", '"RightHand" か "LeftHand" のように、棒を付ける骨の名前を書いてください')
+        ax = p.get("axis")
+        if ax is not None and not (isinstance(ax, list) and len(ax) == 2 and all(isinstance(b, str) and b.strip() for b in ax)):
+            raise wrong("axis", '["RightHandPinky1", "RightHandIndex1"] のように、骨の名前を 2 つ並べて書いてください')
+        for k in ("length", "radius"):
+            if k in p and not (is_num(p[k]) and p[k] > 0):
+                raise wrong(k, f"{0.4 if k == 'length' else 0.015} のように、0 より大きい数（m）で書いてください")
+        for k, eg in (("grip", 0.23), ("tilt", 35), ("grip_at", 0.55), ("palm", 0.3)):
+            if k in p and not is_num(p[k]):
+                raise wrong(k, f"{eg} のように、数で書いてください")
+        if p.get("color") is not None:
+            hex_rgb(p["color"], "previz の props（手に持つ棒）の color", "#d9b77a")
     for c in cfg.get("cuts") or []:
         if isinstance(c, dict) and is_num(c.get("from")) and is_num(c.get("to")) and c["to"] <= c["from"]:
             raise SystemExit(f"previz のカット {c.get('name')}: to（{c['to']} 秒）を、from（{c['from']} 秒）より後にしてください")

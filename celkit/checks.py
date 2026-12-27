@@ -108,6 +108,14 @@ def _memo(k) -> bool:
     return bool(re.search(r"note|memo|comment|^(_|//|\$)|^label_", str(k), re.I) or re.search(r"V\d+$|With$", str(k)))
 
 
+def memo_of(k, v) -> bool:
+    """名前を自由に付ける所（カット・見比べの組と案・部屋・部品）の、名前 k と中身 v が、人の覚え書きか。
+    { } で書いた物は、名前に note や V1 が入っていても（keynote・V1 など）設定とみて、note・memo・comment そのものと、_ や // で始まる名前だけを飛ばす"""
+    if v is None or isinstance(v, dict):
+        return bool(re.match(r"(_|//|\$)|(note|memo|comment)s?$", str(k), re.I))
+    return _memo(k)
+
+
 def odd(kind: str, d, where: str) -> list[str]:
     """d のうち、celkit が読まない名前 → 知らせの文"""
     if not isinstance(d, dict):
