@@ -15,6 +15,12 @@ from PIL import Image, ImageFilter
 T0, T1 = 40.0, 150.0
 
 
+def _ground(f: np.ndarray, gr: np.ndarray) -> np.ndarray:
+    """地の緑の色（はっきり緑の所の、真ん中の値）"""
+    m = gr > 200
+    return np.median(f[m], axis=0) if m.any() else np.array([0, 255, 0], np.float32)
+
+
 def _box(x: np.ndarray, r: int) -> np.ndarray:
     """(H, W, C) の縦横 (2r+1) の平均（端は、はみ出た所を数えない）"""
     for ax in (0, 1):
@@ -26,13 +32,13 @@ def _box(x: np.ndarray, r: int) -> np.ndarray:
     return x
 
 
-def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1):
-    """(H, W, 3) の絵 → (色 float, 透明度 0〜1, 見つけた緑の色)"""
+def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | None = None):
+    """(H, W, 3) の絵 → (色 float, 透明度 0〜1, 見つけた緑の色)。bg: 地の緑の色（書かなければ、この絵から見つける）"""
     f = rgb.astype(np.float32)
     r, g, b = f[..., 0], f[..., 1], f[..., 2]
     gr = g - np.maximum(r, b)
-    bgmask = gr > 200
-    bg = np.median(f[bgmask], axis=0) if bgmask.any() else np.array([0, 255, 0], np.float32)
+    if bg is None:
+        bg = _ground(f, gr)
     a = np.clip((t1 - gr) / (t1 - t0), 0, 1)
     # 縁の色は、見せる透明度 a（きれいに抜くため細めにしてある）ではなく、まじり具合そのもの ac で緑を引いて戻す。
     # a で割ると緑を引きすぎて、縁が赤紫になる（太鼓など）
@@ -92,6 +98,25 @@ def to_rgba(fg: np.ndarray, a: np.ndarray, size=None) -> Image.Image:
             c = np.where(al[..., None] > 1e-3, pm / np.maximum(al, 1e-3)[..., None], 0)
     c = _bleed(np.clip(c, 0, 255), np.clip(al, 0, 1))
     return Image.fromarray(np.dstack([np.clip(c, 0, 255), np.clip(al * 255, 0, 255)]).round().astype(np.uint8), "RGBA")
+
+
+def cut_green(im: Image.Image, room: int = 200) -> Image.Image | None:
+    """緑の上の絵 → 透明度つきの絵（同じ大きさ。緑の地がなければ None）。広い台紙に小さく描いた絵が多いので、
+    絵のあるあたり（まわりに room px）だけを切り出して抜く。地の色は全体から見つけるので、見える所は、全体を抜いたときと同じ"""
+    rgb = np.asarray(im.convert("RGB"))
+    gr = rgb[..., 1].astype(np.int16) - np.maximum(rgb[..., 0], rgb[..., 2])
+    some = gr < T1
+    if gr.max() < (T0 + T1) / 2:                       # 透明度が半分より小さくなる所がない
+        return None
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    if not some.any():
+        return out
+    ys, xs = np.nonzero(some.any(1))[0], np.nonzero(some.any(0))[0]
+    x0, y0 = max(0, int(xs[0]) - room), max(0, int(ys[0]) - room)
+    x1, y1 = min(im.width, int(xs[-1]) + room + 1), min(im.height, int(ys[-1]) + room + 1)
+    fg, a, _ = key_green(rgb[y0:y1, x0:x1], bg=_ground(rgb.astype(np.float32), gr))
+    out.paste(to_rgba(fg, a), (x0, y0))
+    return out
 
 
 def key_file(src, dst, size=None, t0: float = T0, t1: float = T1) -> float:

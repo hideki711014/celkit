@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
-from .util import is_num
+from .util import is_num, sound_trouble
 
 SR = 24000
 
@@ -47,10 +47,9 @@ def check(files, scene_dir: Path, where: str = "") -> None:
         elif not (Path(scene_dir) / f).is_file():
             bad.append(f"  {f}: ありません（探した所: {(Path(scene_dir) / f).resolve()}）")
         else:
-            try:
-                sf.info(str(Path(scene_dir) / f))
-            except Exception:                          # 音でないファイル・こわれたファイル（知らせの形は、部品の版で変わる）
-                bad.append(f"  {f}: 音として読めません（wav・flac・ogg・mp3 で用意してください）")
+            why = sound_trouble(Path(scene_dir) / f)
+            if why:
+                bad.append(f"  {f}: {why}")
     if bad:
         raise SystemExit(f"{where}音が使えません:\n" + "\n".join(bad) + "\n  file は、場面のフォルダからの場所（例 sound/voice.wav）か、コードで作る音で書きます: "
                          + "、".join(f"builtin:{k}" for k in SOUNDS))
@@ -246,8 +245,14 @@ def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
     v = scene_dir / "build" / "voice.wav"
     if not v.is_file():
         raise SystemExit(f"{v} がありません。先に python -m celkit voice <場面> を動かしてください（台詞のない場面でも、長さを決めるために要ります）")
+    why = sound_trouble(v)
+    if why:                                            # 台詞ごとの声から、また作れる
+        raise SystemExit(f"声を並べた音 {v} が、{why.split('（')[0]}。先に python -m celkit voice {scene_dir} を動かしてください（いまある台詞の声は、そのまま使います）")
     voice, sr = sf.read(v, dtype="float32")
-    assert sr == SR
+    if sr != SR:                                       # 手で直した音は、ほかの速さのことがある
+        from math import gcd
+        from scipy.signal import resample_poly
+        voice = resample_poly(voice, SR // gcd(sr, SR), sr // gcd(sr, SR))
     y = voice.astype(np.float64).copy()
     cache: dict = {}
     for i, e in enumerate(events):
@@ -259,7 +264,7 @@ def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
         if a >= len(y) or a < 0:
             continue
         b = min(len(y), a + len(s))
-        y[a:b] += s[: b - a]
+        y[a:b] += s[: b - a] if y.ndim == 1 else s[: b - a, None]
     peak = np.abs(y).max()
     if peak > 0.98:
         y *= 0.98 / peak

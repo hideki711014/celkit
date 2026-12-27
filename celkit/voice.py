@@ -33,7 +33,7 @@ import soundfile as sf
 
 from . import mood
 from .scene import Scene, subtitle_of
-from .util import Before, file_sig, half, is_num, read_kept, read_sound, swap_in, write_json
+from .util import Before, file_sig, half, is_num, need_sound, read_kept, read_sound, swap_in, write_json
 
 API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -137,7 +137,7 @@ def trim(y: np.ndarray, sr: int, db: float = -45.0, pad: float = 0.04) -> np.nda
 
 
 def load_file(path: Path) -> tuple[np.ndarray, int]:
-    """用意した音を読む（1 ch にして、SR に合わせる）。"""
+    """用意した音・手で直した声を読む（1 ch にして、SR に合わせる）。"""
     y, sr = read_sound(path, dtype="float32")
     if y.ndim > 1:
         y = y.mean(axis=1)
@@ -254,7 +254,7 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
             raise SystemExit(f"台詞 {i} の音がありません: {(sc.dir / line['file']).resolve()}（file は、場面のフォルダからの場所で書きます）")
         src, style, sig = made_by(sc, line)
         if src:
-            read_sound(src, f"台詞 {i} の file が、", frames=1)
+            need_sound(src, f"台詞 {i} の file が、")
         wav = vdir / f"{i:02d}_{who}.wav"
         plan.append((i, line, actor, src, style, sig, wav,
                      force or not (same_file(have.get(wav.name), line["file"], src) if src else have.get(wav.name) == sig)))
@@ -262,7 +262,7 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
     pool = {} if force else {s: (d / n).read_bytes() for d in [*sorted(before.home.glob("*")), spare, vdir] if d and d.is_dir()   # 同じ印の声がいくつもあれば、あとのフォルダの声
                              for n, s in made_of(d).items() if s in need}
 
-    out_lines = []
+    out_lines, ys = [], []
     t = 0.0      # 直前の台詞の終わり（"at" のない台詞は、ここから gap あけて置く）
     last = 0.0   # いちばん遅く終わる台詞の終わり（全体の長さはここから決める）
     for i, line, actor, src, style, sig, wav, make in plan:
@@ -296,7 +296,8 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
             have[wav.name] = sig
             write_json(man_path, have)
         have[wav.name] = sig
-        y, sr = sf.read(wav, dtype="float32")
+        y, sr = load_file(wav)                         # 音の編集ソフトで直した声は、ステレオや、ほかの速さのことがある
+        ys.append(y)
         dur = len(y) / sr
         start = float(line["at"]) if "at" in line else t + float(line.get("gap", 0.5))
         if start < 0:
@@ -317,12 +318,7 @@ def run(scene_dir: str, force: bool = False, spare: Path | None = None, home: Pa
     if read_kept(man_path) != have:                    # 前にとちゅうで止まって、一覧だけが古い・こわれているとき
         write_json(man_path, have)
     total = last + float(sc.data.get("tail", 2.0))
-    put = []
-    for L in out_lines:
-        y, sr = sf.read(sc.build / L["wav"], dtype="float32")
-        if sr != SR:
-            raise SystemExit(f"{L['wav']} の速さ {sr} が {SR} ではありません")
-        put.append((int(L["start"] * SR), y * L["gain"]))
+    put = [(int(L["start"] * SR), y * L["gain"]) for L, y in zip(out_lines, ys)]
     # 台詞は、一覧に書いた時刻（1/1000 秒まで）に置く。丸めたぶんだけ終わりがのびることがあるので、長さは、置いた声の終わりまで取る
     mix = np.zeros(max([int(total * SR) + 1] + [a + len(y) for a, y in put]), dtype=np.float32)
     for a, y in put:

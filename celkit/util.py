@@ -84,6 +84,16 @@ def write_json(p: Path, obj, indent: int | None = 1) -> None:
     swap_in(t, p)
 
 
+def broken(p: Path, kind: type = dict) -> bool:
+    """道具が書いた控え・一覧（JSON）が、あるのに読めないか。まだ何も入っていない（{}）のは、こわれていない"""
+    try:
+        return not isinstance(json.loads(Path(p).read_text(encoding="utf-8")), kind)
+    except FileNotFoundError:
+        return False
+    except ValueError:
+        return True
+
+
 def read_kept(p: Path, again: str | None = None, kind: type = dict):
     """道具が書いた控え・一覧（JSON）を読む。again を書かなければ、ない・こわれているときは空（まだ作っていないのと同じに扱う）。
     again（作り直し方）を書けば、それを知らせて止まる"""
@@ -132,20 +142,60 @@ def readable(p: Path) -> bool:
 
 
 def open_image(p: Path):
-    """人が用意した絵・描いた絵を開く（Image.open と同じ）。こわれていれば、名前を知らせて止まる"""
+    """人が用意した絵・描いた絵を開く（Image.open と同じ）。ない・こわれているときは、名前を知らせて止まる"""
     from PIL import Image
-    if Path(p).exists() and not readable(p):
+    if not Path(p).exists():
+        raise SystemExit(f"絵がありません: {p}")
+    if not readable(p):
         raise SystemExit(f"絵として読めません（こわれているか、とちゅうで切れています）。描き直すか、入れ直してください: {p}")
     return Image.open(p)
 
 
-def read_sound(p: Path, what: str = "", **k):
-    """人が用意した音を読む（soundfile の read と同じ形で返す）。読めなければ、what（どこで使う音か）と名前を知らせて止まる"""
+SILENCE = -85.0        # これより小さい音は、無音とみなす（dBFS。16 bit の音の、いちばん細かい揺れが -90 くらい。ささやき声は -60 くらい）
+
+
+def _cut_short(p: Path) -> bool:
+    """WAV・AIFF の中身が、頭に書いてある長さより短いか。部品（soundfile）は、とちゅうで切れた音を、知らせずに短い音として読む"""
+    with open(p, "rb") as f:
+        n, at = f.seek(0, 2), 12
+        f.seek(0)
+        big = {b"RIFF": "little", b"FORM": "big"}.get(f.read(4))
+        while big and at + 8 <= n:
+            f.seek(at)
+            name, size = f.read(4), int.from_bytes(f.read(4), big)
+            if name in (b"data", b"SSND"):             # 流しながら書く道具は、長さの所に、とても大きい数を書く。少しの書きまちがいは見のがす
+                return size < 2 ** 31 - 2 ** 20 and at + 8 + size > n + 64
+            at += 8 + size + size % 2
+    return False
+
+
+def sound_trouble(p: Path) -> str | None:
+    """音のファイルが使えないわけ（使えるなら None）。終わりまで読んでみる"""
     import soundfile as sf
     try:
-        return sf.read(str(p), **k)
-    except sf.LibsndfileError:
-        raise SystemExit(f"{what}音として読めません（空か、こわれているか、扱えない形です。wav・flac・ogg・mp3 で用意してください）: {p}")
+        with sf.SoundFile(str(p)) as f:
+            said, sr, n = f.frames, f.samplerate, 0
+            while len(b := f.read(1 << 16, dtype="float32")):
+                n += len(b)
+    except Exception:                                  # 音でない・こわれた（知らせの形は、部品の版で変わる）
+        return "音として読めません（空か、こわれているか、扱えない形です。wav・flac・ogg・mp3 で用意してください）"
+    if _cut_short(p) or said - n > sr * 0.1:           # MP3 は、書いてある長さと 0.03 秒くらいずれることがある
+        return "とちゅうで切れています（頭に書いてある長さより、中身が短い）。写し直すか、書き出し直してください"
+    return None if n else "音が入っていません（長さが 0）"
+
+
+def need_sound(p: Path, what: str = "") -> None:
+    """人が用意した音が使えるかを確かめる。使えなければ、what（どこで使う音か）と名前を知らせて止まる"""
+    why = sound_trouble(p)
+    if why:
+        raise SystemExit(f"{what}{why}: {p}")
+
+
+def read_sound(p: Path, what: str = "", **k):
+    """人が用意した音を、確かめてから読む（soundfile の read と同じ形で返す）"""
+    import soundfile as sf
+    need_sound(p, what)
+    return sf.read(str(p), **k)
 
 
 def file_sig(path: Path) -> str:

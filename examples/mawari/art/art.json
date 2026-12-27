@@ -2,6 +2,21 @@
   "previz": {
     "size": [1920, 1080],
     "fps": 24,
+    "character": "builtin:doll",
+    "doll": {
+      "height": 1.1, "heads": 3.5,
+      "poses": [
+        {"at": 0, "pose": "stand", "face": -155},
+        {"at": 1.9},
+        {"at": 2.2, "pose": "wave", "look": [0, -4]},
+        {"at": 2.45, "pose": "wave2"},
+        {"at": 2.7, "pose": "wave"},
+        {"at": 2.95, "pose": "wave2"},
+        {"at": 3.2, "pose": "wave"}
+      ]
+    },
+    "keys": {"mawaru": [0, 0.75, 1.125, 1.5, 1.875, 2.2, 2.45, 2.7]},
+    "inbetween": {"step": 2},
     "cuts": [
       {
         "name": "mawaru", "from": 0, "to": 3.5, "camera_until": 2.5,

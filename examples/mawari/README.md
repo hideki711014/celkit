@@ -32,6 +32,18 @@ python -m celkit film examples/mawari          # 4. 子ぐまと音を重ねる 
 
 試しに `parts` の `hondana` の行を消して 1 を動かすと、「どの絵にも描けない所」として本棚の名前が出て、`mawaru_check.jpg` に赤い印が付きます。
 
+## 人の絵を画像 AI に描かせるとき
+
+この作例の子ぐまは、コードで描いています。自分のキャラを画像 AI に描かせるときは、同じカメラで写した人形を下絵にします。人形は celkit のマネキンなので、Mixamo のファイルは要りません。
+
+```bash
+python -m celkit previz examples/mawari --keys   # 原画 8 枚の下絵の紙 → art/src/previz/keys/mawaru_sheet.png
+```
+
+- 形と時刻は `art/art.json` の `doll`（背の高さ・頭身・手を振る時刻）、原画のコマは `keys` にあります。
+- 人形のまま部屋に置いて見るには、`art/src/previz/keys/film_layer.json` の層を、`film` の `mawaru` の子ぐまの層と入れかえて、`celkit film` を動かします。
+- 描かせるには、`previz` に `draw`（キャラの設定画など）を足します。続きは [docs/making.ja.md](../../docs/making.ja.md) の「回り込む人の絵を描かせる」にあります。
+
 絵は celkit と同じ MIT ライセンスです。
 
 ## Example: circling a little bear
@@ -50,5 +62,9 @@ With a single painting of the room, the surfaces the painter could not see would
 
 Step 1 works out where each picture has to be painted from and writes the layout guides to `art/src/previz/bg/`. In your own film, an image model or a person paints over those guides instead of `make_art.py`.
 The bear is 42 drawings made for the direction of the camera and changed every two frames; the background moves on every frame.
+
+The bear is drawn in code. To have an image model draw your own character instead, use a doll seen from the same camera as the guide:
+`python -m celkit previz examples/mawari --keys` writes a guide sheet with 8 key poses.
+The doll is celkit's own mannequin (`"character": "builtin:doll"` in `art/art.json`), so nothing has to be downloaded from Mixamo.
 
 The artwork is under the same MIT License as celkit.

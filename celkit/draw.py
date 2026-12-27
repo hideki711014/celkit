@@ -57,6 +57,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .checks import timing
 from .util import Before, half, is_num, open_image, print_of, read_json, save_image, swap_in, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
@@ -2133,7 +2134,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         R["sec"] = round(time.time() - t0)
         return job, R, ""
 
-    total_new = 0
+    total_new, new = 0, set()                          # new: この回に置けた絵（人, 絵の名前）
     while True:
         batch = []
         for P in people:
@@ -2201,6 +2202,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 if job.kind == "動きの紙":
                     if R.get("ok"):
                         total_new += len(R["figs"])
+                        new |= {(job.P["name"], f["name"]) for f in R["figs"]}
                         print(f"  ✓ {key}: {len(R['figs'])} 枚に切り分けた（倍率 {R['scale']}）。背の高さ "
                               + " ".join(f"{f['name']} {f['h']:.3f}" for f in R["figs"])
                               + (f"  色の直し RGB {R['figs'][0]['color']}" if R["figs"][0]["color"] else ""))
@@ -2221,6 +2223,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 if job.kind == "繰り返し":
                     if R.get("ok"):
                         total_new += len(R["figs"])
+                        new |= {(job.P["name"], f["name"]) for f in R["figs"]}
                         print(f"  ✓ {key}: {len(R['figs'])} 枚に切り分けた（倍率 {R['scale']}）。背の高さ "
                               + " ".join(f"{f['name']} {f['h']:.3f}" for f in R["figs"])
                               + (f"（1 回目は下絵とのずれ {R['first']}、描き直した）" if R.get("redrawn") else
@@ -2246,6 +2249,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 w = _warn(R)
                 if R.get("ok"):
                     total_new += 1
+                    new.add((job.P["name"], job.pose))
                     sp = ""
                     if "split" in R:
                         sp = f" 割り {R['split']:.2f}（ねらい {R['want']:.2f}" + (
@@ -2274,6 +2278,12 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
     left = [f"{P['name']}_{p}" for P in people for p in pose_cels(art, P)[3]]
     stay = [f"{P['name']}_{p}" for P in people for p in drawn_poses(P)[0] if (P["name"], p) in gone and drawn_file(art, P, p).exists()]
     print(f"  {'置いた' if place else '描いた'}絵 {total_new} 枚。" + (f"まだない絵: {'、'.join(left)}" if left else "" if stay else "全部そろいました。次は python -m celkit art（film で撮るなら、src/draw/ の絵をそのまま film の層に書けます）"))
+    for P in people:                                   # 枚数が足りないまま尺をのばさないように、動きごとの目安を出す
+        D = P["draw"]
+        for what, names, more in [*((f"動き {M['name']}", M["names"], len(M["ends"] or [])) for M in _move_specs(D)), *((f"繰り返し {C['name']}", C["names"], 0) for C in _cycle_specs(D)),
+                                  *((f"{B['a']} → {B['b']}", B["shown"], 2) for B in _between_specs(D) if not B["blink"])]:
+            if any((P["name"], n) in new for n in names) and len(names) + more > 2:
+                print(f"    {P['name']} の{what}: {timing(len(names) + more)}")
     for P in people:                                   # 待っていても、描く順が来ない絵
         can = _can(P, have_of(P) | {q for n, q in gone if n == P["name"]})
         no = [n for n in pose_cels(art, P)[3] if n not in can]

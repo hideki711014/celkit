@@ -1,7 +1,7 @@
 """使い方:
   python -m celkit doctor                             動かすのに要るものが揃っているかを調べる
   python -m celkit demo    [場面フォルダ] [--scale 0.5]  見本（examples/hello）を、絵を描くところから mp4 まで通す
-  python -m celkit previz  <場面フォルダ> [--only カット --scale 0.5 --dry]  Mixamo の人と動きを Blender で写して、カットごとのプリビズを作る（art.json の previz）
+  python -m celkit previz  <場面フォルダ> [--only カット --scale 0.5 --dry]  3D の人形（Mixamo の人と動きか、celkit のマネキン builtin:doll）を Blender で写して、カットごとのプリビズを作る（art.json の previz）
   python -m celkit previz  <場面フォルダ> --keys [--nb3 --clean --dry --only カット --redo カット]  プリビズから原画の下絵の紙を作る（--nb3 で Nano Banana 3 に原画を描かせる。お金がかかる）
   python -m celkit previz  <場面フォルダ> --finish [--dry --only カット]  仕上げ（背景に描いた絵を重ね、夕日などの色・ふちの光・床の影を入れて finish.mp4）
   python -m celkit previz  <場面フォルダ> --edit [--dry --only カット]  撮影と編集（露出の表で絵を並べ、画面動・心の中・白コマ・黒コマ・集中線・光の輪・提灯・手前の幕を入れてつなぐ。組み方の案を並べて見比べる）
@@ -58,7 +58,7 @@ def main(argv=None):
     p.add_argument("--only", nargs="+", default=None, help="draw: このポーズだけ描く。cutout・faces・split: この名前だけ。bgguide: この層だけ。previz・film: このカットだけ")
     p.add_argument("--redo", nargs="+", default=None, help="draw: 描き直す絵（人_ポーズ。例 neko_look）。cutout: 切り抜き直す名前。faces: 名前.キー（例 hikari_mouth.A）。split: 分け直す名前。bgguide: 描き直す背景の層")
     p.add_argument("--jobs", type=int, default=2, help="draw・cutout: 同時に描く枚数")
-    p.add_argument("--place", action="store_true", help="draw: 描かずに、もう描けた絵（src/draw/raw/）だけを置き直す・切り分ける（Google Flow で描いた絵を置いたとき、lock や色の直しを変えたとき）")
+    p.add_argument("--place", action="store_true", help="draw・previz --keys・previz --inbetween: 描かずに、もう描けた絵（src/draw/raw/）だけを置き直す・切り分ける（Google Flow で描いた絵を置いたとき、lock や色の直しを変えたとき）")
     p.add_argument("--retry", type=int, default=1, help="draw: 中割りがねらった位置からずれていたら、描き直す回数")
     p.add_argument("--clean", action="store_true", help="draw: 描けた動きの紙を fal の gpt-image-2 で 4K に清書し、清書から切り分け直す（1 枚 約 0.5 ドル）。previz --keys --nb3: 了承した原画の下書きを Nano Banana 3 で 4K に清書する（1 枚 約 0.16 ドル）")
     p.add_argument("--nb3", action="store_true", help="draw: どの絵（原画・中割り・歩きの紙・動きの紙）も Nano Banana 3 で描く（お金がかかる。GEMINI_API_KEY）。--clean と使うと Nano Banana 3 で 4K になぞらせる。--dry と使うと、お金を使わずに、渡す絵と文を src/draw/nb3/ に出す（Google Flow で描かせるとき）。使えないときは止まる（ほかの道具に替えない）")
@@ -109,6 +109,10 @@ def main(argv=None):
           and not (a.cmd in ("split", "art", "draw", "bgguide", "lights", "cutout", "faces", "facecrops", "puppet") and (target / "art" / "art.json").is_file())):   # art/art.json だけを読む命令は、scene.json を書く前（絵だけ先に用意するとき、film で撮るとき）にも使う
         raise SystemExit(f"{target} は場面のフォルダではありません（scene.json がありません）")
 
+    if a.cmd not in ("contact", "voicecut", "narrate", "vowels"):       # 書きまちがいの名前は、何も起きないまま無視されるので、始めに知らせる
+        from .checks import tell_names
+        tell_names(target)
+
     if a.cmd == "play":
         from . import render
         render.play(a.scene, port=a.port or 8765, open_browser=not a.no_open)
@@ -140,6 +144,8 @@ def main(argv=None):
         return
     if a.cmd == "previz":
         from . import previz
+        if a.place and not (a.keys or a.inbetween):
+            raise SystemExit("previz の --place は、--keys（原画の紙）か --inbetween（中割りの紙）と一緒に書いてください")
         if a.edit:
             from . import previz_edit
             previz_edit.run(target, only=a.only, dry=a.dry)
@@ -151,10 +157,10 @@ def main(argv=None):
             previz_bg.run(target, only=a.only, redo=a.redo, nb3=a.nb3, dry=a.dry, jobs=a.jobs)
         elif a.inbetween:
             from . import previz_between
-            previz_between.run(target, only=a.only, redo=a.redo, nb3=a.nb3, dry=a.dry, jobs=a.jobs)
+            previz_between.run(target, only=a.only, redo=a.redo, nb3=a.nb3, dry=a.dry, jobs=a.jobs, put=a.place)
         elif a.keys:
             from . import previz_keys
-            previz_keys.run(target, only=a.only, redo=a.redo, nb3=a.nb3, dry=a.dry, clean=a.clean)
+            previz_keys.run(target, only=a.only, redo=a.redo, nb3=a.nb3, dry=a.dry, clean=a.clean, put=a.place)
         else:
             previz.run(target, only=a.only, scale=a.scale, dry=a.dry)
         return

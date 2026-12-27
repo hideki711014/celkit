@@ -57,7 +57,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
-from .util import Before, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
+from .util import Before, broken, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -414,7 +414,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     was = dict(old)
     dp = bgd / "room_drawn.json"             # 部屋の絵を、どの parts を外した下絵で描いたか
     drawn = read_kept(dp)
-    if dp.exists() and not drawn:
+    if broken(dp):                           # 絵をまだ描いていないときの控えは、空（{}）
         print(f"  ⚠ {dp.name}（部屋の絵を、どの下絵で描いたかの控え）が読めないので、いまの下絵で描いた絵とみて続けます。描いたあとでカメラや parts を変えていたら、動画で合っているかを見てください")
     pics, want, files = {}, [], {}
     for r, R in use.items():

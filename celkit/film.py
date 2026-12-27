@@ -23,9 +23,11 @@ art/art.json の "film":
         {"name": "desk", "book": "src/bg/c1_desk.png"},   手前の物（机など）。背景と同じ所に重ねる。下の「体 → 机 → 腕」
                                                           毎コマ替わるなら "src/previz/bg/c1_front/{i:04d}.png"（透明度つきの PNG）
         {"name": "ball", "file": "src/cels/ball.png", "width": 0.05,
-         "path": [[0, 0.5, 0.6], [21, 0.5, 0.6], [32, 0.5, -0.1, 0.05, 200]]}
+         "path": [[0, 0.5, 0.6], [21, 0.5, 0.6], [32, 0.5, -0.1, 0.05, 200]]},
                                                動かす小道具。[コマ, 横, 縦, 幅, 右回りの角度] をまっすぐつなぐ（横・縦は絵の真ん中。
                                                幅と角度は省ける。省くと前のキーと同じ、はじめのキーなら層の width と 0 度）
+        {"name": "machi", "file": "src/bg/machi.png", "solid": true, "width": 2.4, "path": [[0, 1.2, 0.5], [47, 0.3, 0.5]]}
+                                               横に流す背景（並びでは、いちばん奥に書く）。solid: 地を抜かずに、そのまま見せる。要る広さは celkit bgguide で分かる
       ],
       "zoom": [[0, 1], [2, 1.4], [10, 1.4], [14, 1]],     寄り引き [コマ, 倍]（間はなめらかに）
       "zoom_at": [0.44, 0.5],                             寄る所（画面の横・縦 0〜1。既定は真ん中）
@@ -72,7 +74,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import effects as E
+from . import checks, effects as E
 from .util import is_num, load_made, read_json, readable, save_made
 
 NONE = ("-", "なし")
@@ -149,6 +151,7 @@ class Pictures:
         self.scene, self.art = scene, scene / "art"
         self.dir = self.art / "src" / "film" / "_cache"
         self.mem: OrderedDict = OrderedDict()
+        self.solid: set = set()              # 地を抜かずに使う絵（層に solid と書いた物）
 
     def path(self, f: str) -> Path:
         p = self.art / f
@@ -185,27 +188,30 @@ class Pictures:
         return self._keep(("rgb", f), lambda: Image.open(p).convert("RGB"))
 
     def cel(self, f: str) -> Image.Image:
-        """人・小道具の絵（RGBA）。透明度がなければ、緑を抜く"""
+        """人・小道具の絵（RGBA）。透明度がなければ、緑を抜く。solid の層の絵（横に流す背景など）は、そのまま使う"""
         p = self.path(f)
+        if f in self.solid:
+            return self._keep(("solid", f), lambda: Image.open(p).convert("RGBA"))
 
         def make():
             im = Image.open(p)
             if self._has_alpha(im):
                 return im.convert("RGBA")
-            from .greenkey import key_green, to_rgba
+            from .greenkey import cut_green
 
             def key():
-                fg, a, _ = key_green(np.asarray(im.convert("RGB")))
-                if a.min() > 0.5:
-                    raise SystemExit(f"{p} は、透明度つきの PNG でも、緑（#00FF00）の上の絵でもありません")
-                return to_rgba(fg, a)
+                got = cut_green(im)
+                if got is None:
+                    raise SystemExit(f"{p} は、透明度つきの PNG でも、緑（#00FF00）の上の絵でもありません。\n"
+                                     "  地を抜かずにそのまま見せる絵（横に流す背景など）なら、その層に \"solid\": true を書いてください")
+                return got
             return self._cached(f"cel_{f}", [p], key).convert("RGBA")
         return self._keep(("cel", f), make)
 
     def check_cel(self, f: str) -> None:
         """透明でも緑の地でもない絵を、書き出す前に知らせる（小さくして見て、怪しいときだけ元の大きさで見る）"""
         im = Image.open(self.path(f))
-        if self._has_alpha(im):
+        if f in self.solid or self._has_alpha(im):
             return
         from .greenkey import key_green
         s = im.convert("RGB").resize((min(240, im.width), max(1, min(240, im.width) * im.height // im.width)), Image.NEAREST)
@@ -234,17 +240,22 @@ class Pictures:
             return out
         return self._keep(("arm", f, cel_f), make)
 
-    def book(self, f: str, bg: Image.Image | None, bg_f: str | None) -> Image.Image:
+    def on_ground(self, f: str) -> bool:
+        """手前の物の絵 f が、1 色の地に描かせた絵か（背景の絵の画素を使う。透明度つきの絵なら使わない）"""
+        p = self.art / f
+        return readable(p) and not self._has_alpha(Image.open(p))
+
+    def book(self, f: str, bg_f: str | None) -> Image.Image:
         """手前の物（RGBA）。1 色の地に描かせた絵は型にして、背景の絵の画素に当てる"""
         p = self.path(f)
-        bg_p = self.path(bg_f) if bg_f else p
 
         def make():
             im = Image.open(p)
             if self._has_alpha(im):
                 return im.convert("RGBA")
-            if bg is None:
+            if not bg_f:
                 raise SystemExit(f"{f} は 1 色の地の絵なので、このカットに背景（bg）の 1 枚が要ります（透明度つきの PNG なら要りません）")
+            bg, bg_p = self.rgb(bg_f), self.path(bg_f)
 
             def key():
                 mask, sh, d = E.part_mask(im, bg, what=f)
@@ -266,6 +277,8 @@ class Cut:
                 raise SystemExit(f"{name}: layers に name のない層があります")
             if L.get("sheet"):
                 self.sheets[L["name"]] = parse_sheet(L["sheet"], "")
+            if L.get("solid") and L.get("file"):
+                pics.solid |= {L["file"].replace("{}", x) for x in self.sheets.get(L["name"], [""])}
         self.cover = {k: x for s in self.sheets.values() for k, x in enumerate(s) if x in E.COVER}    # コマ → 画面ぜんぶを 1 色に（"白"・"黒"）
         n = spec.get("frames") or max([len(s) for s in self.sheets.values()], default=0)
         if not n:
@@ -307,37 +320,53 @@ class Cut:
         self.placed: OrderedDict = OrderedDict()
         self.last = (None, None)                        # 前に作ったコマ（同じ絵が続くときは、そのまま使う）
 
-    def shown(self, a: int = 0, b: int | None = None) -> list[int]:
-        """a〜b のコマのうち、絵が見えるコマ（画面ぜんぶが白・黒のコマを除く）"""
-        return [k for k in range(max(0, a), min(self.n, self.n if b is None else b)) if k not in self.cover]
+    # コマごとに、どの絵を重ねるかは、下の stack と lines_at だけで決める。撮る所（_frame）と、書き出す前に絵がそろっているかを見る所（uses）が、
+    # 同じものを使う（別々に書くと、画面に出ない絵がないと止まったり、足りない絵を見のがしたりする）
+    def inverted(self, i: int) -> dict | None:
+        """コマ i にかかる反転（なければ None）"""
+        return next((e for a, b, e in self.inverts if a <= i < b), None)
 
-    def pics(self, L: dict) -> list[str]:
-        """層 L の絵のうち、見えるコマに使うもの（露出の表の名前。表のない層は ""）"""
-        s = self.sheets.get(L["name"]) or [""] * self.n
-        return list(dict.fromkeys(s[k] for k in self.shown() if s[k] not in NONE))
+    def lines_at(self, i: int) -> list[tuple[dict, str]]:
+        """コマ i に出す集中線の [(fx, 絵)]"""
+        return [(e, fs[k]) for a, b, fs, e in self.lines if (k := E.turn(i, a, b, int(e.get("every", 2)), len(fs))) is not None]
+
+    def stack(self, i: int) -> list[tuple[dict, str, str | None]]:
+        """コマ i に重ねる層の [(層, 絵か手前の物, 腕の型)]。奥から。反転で消す層と、表が「-」の層は入れない"""
+        inv, out = self.inverted(i), []
+        for L in self.layers:
+            if inv is not None and L["name"] in inv.get("hide", []):
+                continue
+            if "book" in L:
+                out.append((L, L["book"].format(i=i) if "{" in L["book"] else L["book"], None))
+                continue
+            pic = self.sheets[L["name"]][i] if L["name"] in self.sheets else ""
+            if pic in NONE:
+                continue
+            arms = L.get("arms") and (not L.get("arms_for") or pic in L["arms_for"])      # 腕が机にかからない絵は、型がなくてよい
+            out.append((L, L["file"].replace("{}", pic), L["arms"].replace("{}", pic) if arms else None))
+        return out
 
     def uses(self) -> list[tuple[str, str]]:
-        """このカットで開く絵の全部（どこに使うか, art からの場所）。書き出す前に、あるか・読めるかを見る。黒コマの裏の絵のように、画面に出ない絵は入れない"""
-        out = []
-        b = self.spec.get("bg")
-        each = lambda f: [f.format(i=i) for i in self.shown()] if "{" in f else [f] if self.shown() else []
-        if b:
-            out += [("の背景", f) for f in each(b if isinstance(b, str) else b["file"])]
+        """このカットで開く絵の全部（どこに使うか, art からの場所）。書き出す前に、あるか・読めるかを見る。画面に出ない絵
+        （白コマ・黒コマの裏、反転で消す層、順番が回ってこない集中線）は入れない"""
         for L in self.layers:
-            where = f" の層 {L['name']}"
-            if "book" in L:
-                out += [(where, f) for f in each(L["book"])]
-                continue
-            if not L.get("file"):
+            if "book" not in L and not L.get("file"):
                 raise SystemExit(f"{self.name}: 層 {L['name']} に file（絵）か book（手前の物）がありません")
-            if "{}" in L["file"] and L["name"] not in self.sheets:
+            if "book" not in L and "{}" in L["file"] and L["name"] not in self.sheets:
                 raise SystemExit(f"{self.name}: {L['name']} の file に {{}} がありますが、sheet がありません")
-            out += [(where, L["file"].replace("{}", x)) for x in self.pics(L)]
-            if L.get("arms"):
-                out += [(where, L["arms"].replace("{}", x)) for x in self.pics(L) if not L.get("arms_for") or x in L["arms_for"]]
-        out += [(" の fx（lines）", f) for a, z, fs, _ in self.lines if self.shown(a, z) for f in fs]
-        out += [(" の fx（invert）", e["bg"]) for a, z, e in self.inverts if e.get("bg") and self.shown(a, z)]
-        return list(dict.fromkeys(out))
+        out: dict = {"の背景": {}, **{f" の層 {L['name']}": {} for L in self.layers}, " の fx（lines）": {}, " の fx（invert）": {}}
+        for i in range(self.n):
+            if i in self.cover:
+                continue
+            inv, layers = self.inverted(i), self.stack(i)
+            for L, f, arm in layers:
+                out[f" の層 {L['name']}"].update(dict.fromkeys(x for x in (f, arm) if x))
+            if inv is not None and inv.get("bg"):
+                out[" の fx（invert）"][inv["bg"]] = None
+            if self.spec.get("bg") and (inv is None or not inv.get("bg") or any("book" in L and self.p.on_ground(f) for L, f, _ in layers)):
+                out["の背景"][self._bg(i)[0]] = None
+            out[" の fx（lines）"].update(dict.fromkeys(f for _, f in self.lines_at(i)))
+        return [(where, f) for where, fs in out.items() for f in fs]
 
     def at(self, v) -> int:
         """コマ番号か、「層:絵」（その絵が最初に出るコマ）。「+2」のように足せる"""
@@ -412,12 +441,12 @@ class Cut:
         fr[y0:y1, x0:x1] = fr[y0:y1, x0:x1] * (1 - a) + rgb * a
 
     def _bg(self, i: int):
+        """コマ i の背景の (絵, 幅, 真ん中)"""
         b = self.spec.get("bg")
         if not b:
-            return None, None, 1.0, (0.5, 0.5)
+            return None, 1.0, (0.5, 0.5)
         b = {"file": b} if isinstance(b, str) else b
-        f = b["file"].format(i=i) if "{" in b["file"] else b["file"]
-        return f, self.p.rgb(f), float(b.get("width", 1.0)), b.get("at", (0.5, 0.5))
+        return b["file"].format(i=i) if "{" in b["file"] else b["file"], float(b.get("width", 1.0)), b.get("at", (0.5, 0.5))
 
     @staticmethod
     def _path(L: dict, i: int) -> list[float]:
@@ -435,7 +464,7 @@ class Cut:
                 tuple(tuple(self._path(L, i)) for L in self.layers if L.get("path")),
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
-                tuple(((i - a) // int(e.get("every", 2))) % len(fs) if a <= i < z else None for a, z, fs, e in self.lines),
+                tuple(E.turn(i, a, z, int(e.get("every", 2)), len(fs)) for a, z, fs, e in self.lines),
                 self.shake.get(i))
 
     def frame(self, i: int) -> np.ndarray:
@@ -448,38 +477,27 @@ class Cut:
         W, H = self.W, self.H
         if i in self.cover:
             return E.solid(W, H, E.COVER[self.cover[i]])
-        inv = next((e for a, b, e in self.inverts if a <= i < b), None)
+        inv = self.inverted(i)
         fr = np.zeros((H, W, 3), np.float32)
-        f, bg, bw, bat = self._bg(i)
+        f, bw, bat = self._bg(i)
         gain = None
         if inv is not None and inv.get("bg"):
             self._comp(fr, self._put(("bg", inv["bg"]), self.p.rgb(inv["bg"]), 1.0, (0.5, 0.5), i))
-        elif bg is not None:
-            self._comp(fr, self._put(("bg", f), bg, bw, bat, i))
+        elif f:
+            self._comp(fr, self._put(("bg", f), self.p.rgb(f), bw, bat, i))
             if self.spec.get("bg_gain"):
                 gain = _keys(self.spec["bg_gain"], i, ease=True)[0]
                 fr = np.clip(fr * gain, 0, 1)
-        hide = set(inv.get("hide", [])) if inv is not None else set()
         hole = None                                                        # 机に穴をあける所（腕の型）
         shown = {}
-        for L in self.layers:
+        for L, fn, af in self.stack(i):
             nm = L["name"]
-            if nm in hide:
-                continue
             if "book" in L:
-                bf = L["book"].format(i=i) if "{" in L["book"] else L["book"]
-                t = self._put(("book", bf), self.p.book(bf, bg, f),
-                              float(L.get("width", bw)), L.get("at", bat), i)
+                t = self._put(("book", fn), self.p.book(fn, f), float(L.get("width", bw)), L.get("at", bat), i)
                 if gain is not None and t is not None:                      # 手前の物は背景の絵の一部なので、背景と同じ明るさにする
                     t = (*t[:4], np.clip(t[4] * gain, 0, 1), t[5])
                 self._comp(fr, t, None if hole is None else 1 - hole)
                 continue
-            pic = self.sheets[nm][i] if nm in self.sheets else ""
-            if pic in NONE:
-                continue
-            if "{}" in L["file"] and not pic:
-                raise SystemExit(f"{self.name}: {nm} の file に {{}} がありますが、sheet がありません")
-            fn = L["file"].replace("{}", pic)
             im = self.p.cel(fn)
             at, width, ang = L.get("at", (0.5, 0.5)), float(L.get("width", 1.0)), float(L.get("angle", 0.0))
             if L.get("path"):
@@ -494,8 +512,7 @@ class Cut:
                     dx, dy = dx + x, dy + y
             t = shown[nm] = self._put(("cel", fn), im, width, at, i, ang, (dx, dy))
             self._comp(fr, t)
-            if L.get("arms") and (not L.get("arms_for") or pic in L["arms_for"]):   # 腕が机にかからない絵は、型がなくてよい
-                af = L["arms"].replace("{}", pic)
+            if af:
                 q = self._put(("arm", af), self.p.arms(af, fn), width, at, i, ang, (dx, dy))
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
@@ -515,11 +532,9 @@ class Cut:
                     fr[y0:y1, x0:x1] += t[5][ti] * d
                     tc = tc.copy()
                     tc[ti] += d
-        for a, b, fs, e in self.lines:
-            if a <= i < b:
-                k = ((i - a) // int(e.get("every", 2))) % len(fs)
-                fr = fr * self.p._keep(("lines", fs[k], tuple(e.get("center", (0.5, 0.5))), W),
-                                       lambda: E.lines_map(self.p.rgb(fs[k]), e.get("center", (0.5, 0.5)), W, H, e.get("spread", 1.35)))
+        for e, lf in self.lines_at(i):
+            fr = fr * self.p._keep(("lines", lf, tuple(e.get("center", (0.5, 0.5))), e.get("spread", 1.35), W),
+                                   lambda: E.lines_map(self.p.rgb(lf), e.get("center", (0.5, 0.5)), W, H, e.get("spread", 1.35)))
         if inv is not None:
             fr = 1 - fr
         if i in self.shake:
@@ -531,6 +546,23 @@ class Cut:
         """露出の表の帯に描く行（層ごと。白コマ・黒コマは、どの行にも出す）"""
         r = [(nm, [self.cover.get(k, x) for k, x in enumerate(s)]) for nm, s in self.sheets.items()]
         return r or [("", [self.cover.get(k, "絵") for k in range(self.n)])]
+
+
+def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
+    """絵の枚数が足りない所を知らせる: 動く間のコマ打ちが粗い所と、回り込みで同じ絵のままカメラが回りすぎる所（checks.py）"""
+    skip = (*E.COVER, *NONE)
+    for name, s in c.sheets.items():
+        checks.tell_coarse(f"{c.name} の層 {name}", s, fps, skip)
+    b = c.spec.get("bg")
+    m = re.match(r"src/previz/bg/([^/{]+)/[^/]*\{", Path((b.get("file") if isinstance(b, dict) else b) or "").as_posix())
+    cut = next((q for q in (read_json(scene / "art" / "art.json").get("previz") or {}).get("cuts") or [] if m and q.get("name") == m.group(1)), None)
+    turn = checks.cam_turn(cut, c.n, fps) if cut else None
+    if not turn:
+        return
+    for L in c.layers:                                # 毎コマ替わる絵（{i:04d}）と、動かす小道具（path だけの層）は見ない
+        if "book" not in L and "{i" not in str(L.get("file")) and (L["name"] in c.sheets or not L.get("path")):
+            s = c.sheets.get(L["name"]) or [Path(L["file"]).stem] * c.n
+            checks.tell_turns(f"{c.name} の層 {L['name']}", ["白" if i in c.cover else x for i, x in enumerate(s)], turn, skip)
 
 
 def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None) -> Path | None:
@@ -563,7 +595,8 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     if not all(can.values()):
         raise SystemExit("絵として読めません（こわれているか、とちゅうで切れています）。描き直すか、入れ直してください:\n"
                          + "\n".join(f"  {n}{w}: {scene / 'art' / f}" for n, w, f in [u for u in uses if not can[u[2]]][:20]))
-    cels = [(c, L, [L["file"].replace("{}", x) for x in c.pics(L)]) for c in made.values() for L in c.layers if "book" not in L]
+    seen = {c.name: [s for i in range(c.n) if i not in c.cover for s in c.stack(i)] for c in made.values()}
+    cels = [(c, L, list(dict.fromkeys(f for M, f, _ in seen[c.name] if M is L))) for c in made.values() for L in c.layers if "book" not in L]
     for f in dict.fromkeys(fs[0] for *_, fs in cels if fs):
         pics.check_cel(f)                    # 層ごとに、はじめの 1 枚
     for c, L, fs in cels:                    # width と at は、絵ごとの幅と真ん中で効く
@@ -573,6 +606,8 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             if odd:
                 print(f"  ⚠ {c.name} の層 {L['name']}: 縦と横の比がちがう絵が混ざっています（{fs[0]} {'×'.join(map(str, wh[fs[0]]))}、{odd[0]} {'×'.join(map(str, wh[odd[0]]))}）。"
                       "絵の幅を width に合わせ、真ん中を at に置くので、絵が替わると大きさと足もとが変わります。同じ大きさの台紙に描いた、切り抜く前の絵を使ってください")
+    for c in made.values():
+        _tell_motion(c, scene, fps)
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
         sfx.check_list(ls, f"film の {where}", eg)

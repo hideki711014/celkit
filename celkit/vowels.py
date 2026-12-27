@@ -25,7 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import read_json, read_sound, write_json
+from .util import SILENCE, read_json, read_sound, write_json
 
 SR = 24000
 P = {"sr": SR, "nfft": 512, "hop": 240, "bands": 24, "lo": 100.0, "hi": 7000.0, "ceps": 12, "pre": 0.97}
@@ -102,7 +102,7 @@ def collect(live_dir: Path, voice: str, srcs: list[Path]) -> list[tuple[Path, st
             continue
         if lf.is_file():
             sc = read_json(f)
-            rows = read_lines(lf, f"もう一度 python -m celkit voice {s} を動かしてください", ("i", "who", "wav"))["lines"]
+            rows = read_lines(lf, f"もう一度 python -m celkit voice {s} を動かしてください", ("i", "who", "wav"), part=True)["lines"]
         elif '"file"' in f.read_text(encoding="utf-8", errors="replace"):   # celkit voice をまだ動かしていなくても、用意した音（file）の台詞は使える
             sc = read_json(f)
             rows = [{"i": i, "who": L.get("who"), "wav": Path("..") / L["file"]} for i, L in enumerate(sc.get("lines") or []) if L.get("file")]
@@ -153,11 +153,14 @@ def run(live_dir: str, srcs: list[str] | None = None) -> None:
     for wav, text, where in items:
         # 文字起こしの「本当（ほんとう）」のような読みがなは外す（漢字の読みは pyopenjtalk が決める）
         text = re.sub(r"[（(][^）)]*[）)]", "", text)
-        segs = align(wav, to_phonemes(text))
         y = _read24(wav)
-        sec += len(y) / SR
         X, db, ts = features(y)
-        top = db.max()
+        top = max(db, default=SILENCE - 1)
+        if top < SILENCE:
+            print(f"  ⚠ {where}: {text[:30]}: 声が入っていない（無音か、短すぎる）ので、見本にしません（{wav}）")
+            continue
+        segs = align(wav, to_phonemes(text))
+        sec += len(y) / SR
         n0 = len(Ys)
         for x, l, t in zip(X, db, ts):
             for s, e, ph in segs:

@@ -86,7 +86,7 @@ def run() -> int:
     if bl:
         ok("Blender（celkit previz）", bl)
     else:
-        note("Blender（celkit previz）", "見つかりません。Mixamo のプリビズを作るときだけ要ります（4.2 以上。入れ場所が違えば環境変数 CELKIT_BLENDER）")
+        note("Blender（celkit previz）", "見つかりません。3D の人形のプリビズ（Mixamo の人か celkit のマネキン）と、部屋を回り込む背景を作るときだけ要ります（4.2 以上。入れ場所が違えば環境変数 CELKIT_BLENDER）")
 
     try:
         from playwright.sync_api import sync_playwright

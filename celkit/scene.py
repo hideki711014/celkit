@@ -60,16 +60,19 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
                  f'anim の {n} つ目は、{{"layer": "層の名前", "prop": "x", ...}} のような形（いくつかの層なら "layers": ["層 1", "層 2"]。layer か layers と、prop が要ります）', A)
 
 
-def read_lines(p: Path, again: str, need: tuple = ("i", "who", "text", "wav", "start", "end", "duration")) -> dict:
-    """声の一覧（build/lines.json）か、口の動き（build/timesheet.json）を読む。台詞の並びの形がちがえば、again（作り直し方）を知らせて止まる。
-    need: 要る所だけを見る（口の動きを場面のスクリプトで書いた作品では、lines のない・声の場所のない一覧もある）"""
+def read_lines(p: Path, again: str, need: tuple = ("i", "who", "text", "wav", "start", "end", "duration"), part: bool = False) -> dict:
+    """声の一覧（build/lines.json）か、口の動き（build/timesheet.json）を読む。台詞の並びの形や番号がちがえば、again（作り直し方）を知らせて止まる。
+    need: 要る所だけを見る（口の動きを場面のスクリプトで書いた作品では、lines のない・声の場所のない一覧もある）。 part: 台詞の一部だけの一覧でもよい"""
     info = read_kept(p, again)
     if info.get("lines") is None and "duration" not in need:
         info["lines"] = []
-    rows, fits = info.get("lines"), {"i": lambda v: type(v) is int, "start": is_num, "end": is_num}
+    rows, fits = info.get("lines"), {"i": lambda v: type(v) is int and v >= 0, "start": is_num, "end": is_num}
     if not (isinstance(rows, list) and ("duration" not in need or is_num(info.get("duration")))
             and all(isinstance(r, dict) and all(fits.get(k, lambda v: isinstance(v, str))(r.get(k)) for k in need if k != "duration") for r in rows)):
         raise SystemExit(f"{p} が読めません（台詞の並び lines の形がちがいます）。{again}")
+    odd = None if part else next((n for n, r in enumerate(rows) if r.get("i", n) != n), None)      # 番号で台本の台詞と組にするので、並びの順のとおりのはず
+    if odd is not None:
+        raise SystemExit(f"{p} の台詞の番号が、並びの順とちがいます（{odd} 番目の i が {json.dumps(rows[odd]['i'], ensure_ascii=False)}）。{again}")
     return info
 
 

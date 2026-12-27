@@ -80,7 +80,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import effects as EF
+from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
@@ -466,8 +466,11 @@ class CutEditor:
             elif "lines" in e:
                 a = resolve_at(e["at"], self.frames, cn)
                 fs = [e["lines"]] if isinstance(e["lines"], str) else e["lines"]
-                maps = [EF.lines_map(open_image(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) for f in fs]
-                self.lines.append((a, a + int(e.get("frames", self.n - a)), int(e.get("every", 2)), maps))
+                b, every = a + int(e.get("frames", self.n - a)), int(e.get("every", 2))
+                used = {EF.turn(i, a, b, every, len(fs)) for i, nm in enumerate(self.frames) if nm not in COVER}      # 画面に出る絵だけを開く
+                maps = [EF.lines_map(open_image(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) if k in used else None
+                        for k, f in enumerate(fs)]
+                self.lines.append((a, b, every, maps))
             elif "nudge" in e:
                 who = e.get("who") or [self.person]
                 self.nudges.append((resolve_at(e["at"], self.frames, cn), {who} if isinstance(who, str) else set(who), e))
@@ -619,7 +622,7 @@ class CutEditor:
         meta = read_kept(self.art / o["keys"], f"edit.cuts.{cn}.others の keys（人形の一覧）を確かめてください")
         mot = read_kept(self.art / o["motion"], f"edit.cuts.{cn}.others の motion（人形の関節）を確かめてください")["joints"]
         src = {}
-        for nm in set(frames):
+        for nm in {f for f, main in zip(frames, self.frames) if main not in COVER}:      # 画面ぜんぶが白・黒のコマの裏の絵は、要らない
             short = nm[len(cn):]
             if short not in (o.get("src") or {}):
                 raise SystemExit(f"edit.cuts.{cn}.others の {o['name']} の src に {short} を描いたコマがありません")
@@ -747,8 +750,9 @@ class CutEditor:
         for a, e in self.rings:
             fr = self._ring(fr, cam, i - a, e, (al[..., 0], self.joints(self.src[nm])))
         for a, b, every, maps in self.lines:
-            if a <= i < b:
-                fr = fr * maps[((i - a) // every) % len(maps)]
+            q = EF.turn(i, a, b, every, len(maps))
+            if q is not None:
+                fr = fr * maps[q]
         if any(a <= i < b for a, b in self.inverts):
             fr = 1 - np.clip(fr, 0, 1)
         if i in self.shake:
@@ -1136,6 +1140,10 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+    for n, sp in ((n, _spec_for(E, n)) for n in shown):          # 絵の枚数が足りないまま、尺をのばしていないか
+        for who, s in [("", sp.get("sheet")), *((f" の {o.get('name')}", o.get("sheet")) for o in sp.get("others") or [])]:
+            if s:
+                checks.tell_coarse(n + who, parse_sheet(s, n), fps, COVER)
 
     def editor(name, variant=None):
         return CutEditor(scene, cfg, cuts[name], _spec_for(E, name, variant), seq, cache)

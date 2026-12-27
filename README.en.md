@@ -135,6 +135,7 @@ A scene is one folder, and it can live anywhere (it does not have to be inside t
    - No extra tools: draw 6–12 stick figures and play them with `celkit film` from an `art.json` like this (`2 48` = each drawing for 2 frames, 48 frames in all):
      `"film": { "cuts": { "run": { "bg": "src/bg_rough.png", "layers": [ { "name": "stick", "file": "src/stick_{}.png", "sheet": "0/1/2/3/4/5/6/7 2 48" } ] } } }`
    - Whole-body motion with Blender and a Mixamo motion you downloaded: `python -m celkit previz <scene>`.
+     For a person who stands, waves or sits while the camera moves around them, celkit's own mannequin (`"character": "builtin:doll"`) is enough, with nothing to download.
    - Look for feet that slide on the ground, an arm and leg on the same side swinging together, and missing pauses before and after the action.
 3. **If the camera moves, settle the camera first and paint the background afterwards.**
    A background painted exactly as large as the screen shows its edge in a pan and goes soft in a push-in. `celkit bgguide` tells you how large to paint it (see "Having backgrounds painted to fit the camera" below).
@@ -158,9 +159,9 @@ my-scene/
 | `python -m celkit all <scene>` | art, voice, lipsync and render in turn |
 | `python -m celkit stills <scene> --at 2.5 4.0` | contact sheet of chosen frames (for review) |
 | `python -m celkit play <scene or folder of scenes>` | open the player in a browser |
-| `python -m celkit previz <scene>` | render a previz (3D doll) of a Mixamo person and motion for each cut's camera in Blender, and measure the beat |
-| `python -m celkit previz <scene> --keys` | render the key frames of the previz as a colour-coded doll on guide sheets; with `--nb3`, Nano Banana 3 draws the key drawings and celkit places them back in the previz frame (paid) |
-| `python -m celkit previz <scene> --inbetween` | render the in-between frames as a colour-coded doll on one guide sheet per pair of approved keys; with `--nb3`, Nano Banana 3 draws them at 4K and celkit places them back in the previz frame (paid) |
+| `python -m celkit previz <scene>` | render a previz (3D doll) for each cut's camera in Blender: a Mixamo person and motion (celkit also measures the beat), or celkit's own mannequin (`"character": "builtin:doll"`) |
+| `python -m celkit previz <scene> --keys` | render the key frames of the previz as a colour-coded doll on guide sheets; with `--nb3`, Nano Banana 3 draws the key drawings and celkit places them back in the previz frame (paid); `--place` does the same with sheets you had drawn in Google Flow (free) |
+| `python -m celkit previz <scene> --inbetween` | render the in-between frames as a colour-coded doll on one guide sheet per pair of approved keys; with `--nb3`, Nano Banana 3 draws them at 4K and celkit places them back in the previz frame (paid); `--place` does the same with sheets you had drawn in Google Flow (free) |
 | `python -m celkit previz <scene> --bg` | render the place (boxes in previz.set) from the previz cameras as background layout guides; with `--nb3`, Nano Banana 3 paints them (paid); run `--bg` again to project each painting onto the boxes and render every frame. Also handles a camera that circles a person (see below) |
 | `python -m celkit previz <scene> --finish` | put the drawings over the background plates with the scene's light: a colour wash on the character, a rim light just inside the line, and a floor shadow made from the drawn silhouette, written to finish.mp4 (`--dry` for three stills per cut) |
 | `python -m celkit previz <scene> --edit` | cut the drawings together from an exposure sheet with screen shake, focus lines, white or black frames and more (for scenes made from a previz) |
@@ -306,6 +307,7 @@ python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4 (
 ```
 
 - Everything in the example is written under `"film"` in [examples/oogesa/art/art.json](examples/oogesa/art/art.json). Change a number and run it again.
+- It prints a ⚠ where there are too few drawings for the length, where the camera circles while the same drawing stays on screen, and where a setting name is misspelled.
 - celkit counts large jumps in brightness and warns when there are more than 3 in one second, because strong flashing can harm some viewers.
 - If you have several lines in one recording, `celkit voicecut` splits them, and `"align": "voice"` puts the start of the voice exactly on a chosen frame.
 - Details (Japanese): 「描いた絵と背景だけで撮る」 in [docs/reference.ja.md](docs/reference.ja.md).
@@ -323,6 +325,8 @@ python -m celkit film examples/mawari          # 4. add the bear and the sound �
 ```
 
 - In your own film, step 2 is done by an image model or by hand. `--bg --nb3 --dry` writes the pictures and the English prompt to hand over.
+- The person in the middle can be drawn by an image model too, over a doll seen from the same camera (nothing to download from Mixamo).
+  `python -m celkit previz examples/mawari --keys` writes the guide sheet; the steps are in [docs/making.ja.md](docs/making.ja.md) (Japanese, 「回り込む人の絵を描かせる」).
 - If something cannot be painted in any of the pictures (it would look doubled), celkit names the object and says how to split it.
 - Settings (Japanese): 「部屋を回り込むカメラの背景」 in [docs/reference.ja.md](docs/reference.ja.md). The idea behind it: 「回り込み」 in [docs/making.ja.md](docs/making.ja.md).
 

@@ -1,6 +1,7 @@
 """プリビズから原画を描かせる（python -m celkit previz <場面> --keys）。
 
-全身で踊るような動きは、3D の人形（celkit previz）で動きとカメラを決めてから、原画を描かせる（celkit/CLAUDE.md の作る順番）。
+全身で踊るような動きや、カメラが人のまわりを回る場面は、3D の人形（celkit previz。Mixamo の人か、celkit のマネキン）で
+動きとカメラを決めてから、原画を描かせる（celkit/CLAUDE.md の作る順番）。
 art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（draw）を足す:
 
     "keys": {"c1": [0.0, 0.375, 0.875], "c2": [...]},   カットごとの、原画を置く動きの時刻（秒。動きの FBX の時刻）
@@ -8,7 +9,9 @@ art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（
                                                         了承した 1 枚目の紙は描き直さず、足した原画だけを描かせる。名前は 1 枚目の続き（c3k08 …）
     "draw": {"name": "dancer",                          原画の絵の名前の頭（art/src/draw/dancer_c1k01.png …）
              "who": "a 17-year-old girl with ...",     描かせる人（英語。設定画の見た目を短く）
-             "model": "src/design/design_A.png",       設定画（緑の背景）
+             "pronoun": "her",                          渡す文で使う代名詞（her / his / its / their。既定 their）
+             "model": "src/design/design_A.png",       設定画（緑の背景。前・横・後ろの絵。後ろ姿が写るなら、後ろの絵も要る）
+             "trails": "her ponytail",                  人形にない、後から追う物（英語。既定は髪と服）
              "prompt": "",                              どの紙にも足す文（英語）
              "action": "a dance",                       何の動きか（英語。渡す文の「3D previz of …」。太鼓を打つ動きなど）
              "notes": {"c2k01": "..."},                 その原画だけに足す文（英語。表情・汗など、人形にない所）
@@ -21,6 +24,8 @@ art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（
 1. --keys             原画を置くコマを、体の所ごとに色分けした人形で写し、カットごとに 1 枚の下絵の紙にする（お金はかからない）。
                       art/src/previz/keys/<カット>_sheet.png（渡す紙）・<カット>_sheet_label.png（人が見る、名前と時刻の入った紙）・.json。
 2. --keys --nb3 --dry 渡す絵と文だけを art/src/draw/nb3/keys_<カット>/ に出す（お金はかからない）。
+   --keys --place     Google Flow などで描かせた紙を art/src/draw/raw/<name>_<カット>_keys.png に置いて動かすと、描かずに、切り分けて置く
+                      （お金はかからない。3 の API を使わないときの道）。
 3. --keys --nb3       下絵の紙と設定画を Nano Banana 3 に渡して原画の紙を描かせ（下書き）、1 枚ずつ切り分けて、プリビズの枠に戻して置く。
                       お金がかかる（2K で 1 枚およそ 0.1 ドル）。使えないとき（残高切れなど）は、ほかの道具に替えずに止まる。
                       置いた原画: art/src/draw/<name>_<カット>k01.png …（プリビズの絵をまわりへ広げた大きさの台紙、緑の背景。
@@ -44,13 +49,27 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .util import Before, lacking, must_have, print_of, read_kept, write_json
+from .util import Before, lacking, must_have, open_image, print_of, read_kept, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
 GUTTER = 0.08          # 絵と絵のすき間（ます目の幅に対して）
 FAST = 0.35            # 頭がこれより速い（背の高さ / 秒）と、後から追う物が流れる
 NB3_THINKING = "high"
+PRONOUNS = {"her": "her", "his": "him", "its": "it", "their": "them"}   # 「〜の」→「〜を」
+JPG_NOTE = "JPG は、名前の終わりを .png に変えるだけで読めます"
+
+
+def draw_of(cfg: dict) -> dict:
+    """描かせ方（previz.draw）。書いていない所は既定のことばにする"""
+    from .previz_doll import BUILTIN
+    D = {"name": "dancer", "who": "the character", "pronoun": "their", "size": "2K",
+         "action": "a character acting on the spot" if cfg.get("character") == BUILTIN else "a dance", **(cfg.get("draw") or {})}
+    if D["pronoun"] not in PRONOUNS:
+        raise SystemExit(f"previz の draw.pronoun は、{' / '.join(PRONOUNS)} のどれかで書いてください（いまは {json.dumps(D['pronoun'], ensure_ascii=False)}）")
+    D["them"] = PRONOUNS[D["pronoun"]]
+    D.setdefault("trails", f"{D['pronoun']} hair and clothes")
+    return D
 
 
 def _font(size: int):
@@ -58,6 +77,13 @@ def _font(size: int):
         return ImageFont.load_default(size=size)
     except TypeError:
         return ImageFont.load_default()
+
+
+def name_tag(d: ImageDraw.ImageDraw, x: float, y: float, text: str, room: float, size: int) -> None:
+    """人が見る紙の名札。となりの絵の名札に重ならない大きさの字で書く（room: 使える幅、size: いちばん大きい字）"""
+    font = _font(size)
+    w = d.textlength(text, font=font)
+    d.text((x, y), text, fill=(0, 0, 0), font=font if w <= room else _font(max(12, int(size * room / w))))
 
 
 def sheet_groups(cfg: dict, fps: int) -> dict:
@@ -139,17 +165,17 @@ def _dir(v) -> str:
     return f"toward the {'upper' if dy < 0 else 'lower'} {hx} of the picture"
 
 
-def view_words(a: float) -> str:
-    side, b = ("left" if a > 0 else "right"), abs(a)
+def view_words(a: float, D: dict) -> str:
+    side, b, them, their = ("left" if a > 0 else "right"), abs(a), D["them"], D["pronoun"]
     if b < 30:
-        return "We see her from the front."
+        return f"We see {them} from the front."
     if b < 65:
-        return f"We see her from her {side} front (three-quarter view)."
+        return f"We see {them} from {their} {side} front (three-quarter view)."
     if b < 115:
-        return f"We see her from her {side} side."
+        return f"We see {them} from {their} {side} side."
     if b < 150:
-        return f"We see her from behind, a little from her {side} (three-quarter back view)."
-    return "We see her from behind."
+        return f"We see {them} from behind, a little from {their} {side} (three-quarter back view)."
+    return f"We see {them} from behind."
 
 
 def motion_of(row: dict, fps: int) -> dict:
@@ -163,24 +189,29 @@ def motion_of(row: dict, fps: int) -> dict:
     return {"now": v_now, "before": v_bef, "s_now": float(np.hypot(*v_now)), "s_before": float(np.hypot(*v_bef))}
 
 
-def trail_words(row: dict, fps: int, things: str) -> str:
-    m = motion_of(row, fps)
+def trail_words(row: dict, fps: int, D: dict) -> str:
+    m, things, Their = motion_of(row, fps), D["trails"], D["pronoun"].capitalize()
     if m["s_now"] > FAST:
-        return f"Her head is moving quickly {_dir(m['now'])}, so {things} fly out {_dir(-m['now'])}, trailing behind."
+        return f"{Their} head is moving quickly {_dir(m['now'])}, so {things} fly out {_dir(-m['now'])}, trailing behind."
     if m["s_before"] > FAST:
-        return (f"Her head has just stopped after moving {_dir(m['before'])}, so {things} still swing on {_dir(m['before'])} "
+        return (f"{Their} head has just stopped after moving {_dir(m['before'])}, so {things} still swing on {_dir(m['before'])} "
                 "(follow-through).")
     return f"{things[0].upper() + things[1:]} hang down calmly."
 
 
-def camera_words(cut: dict) -> str:
+def camera_words(cut: dict, cfg: dict, D: dict) -> str:
+    from .previz_doll import BUILTIN
     cam = {**cut["camera"], **(cut.get("to_camera") or {})}
-    h, lens = float(cam.get("height", 1.0)), float(cam.get("lens", 35))
-    s = ("The camera is low near the floor and looks up at her" if h < 0.5 else
-         "The camera is above her and looks down a little" if h > 1.4 else "The camera is at about her waist or chest height")
+    h, lens, them = float(cam.get("height", 1.0)), float(cam.get("lens", 35)), D["them"]
+    if cfg.get("character") == BUILTIN:            # マネキンは背の高さが分かる。小さい子の胸の高さのカメラを「床の近く」と書かない（下の 0.5・1.4 は、背 1.7 m の人の値）
+        h *= 1.7 / float((cfg.get("doll") or {}).get("height", 1.6))
+    s = (f"The camera is low near the floor and looks up at {them}" if h < 0.5 else
+         f"The camera is above {them} and looks down a little" if h > 1.4 else f"The camera is at about {D['pronoun']} waist or chest height")
+    if abs(float(cam.get("yaw", 0)) - float(cut["camera"].get("yaw", 0))) >= 30:
+        s += f", and it circles around {them} during the shot, so the drawings show {them} from different sides"
     if lens <= 28:
         s += ", through a wide-angle lens (strong perspective: the parts nearer to the camera look bigger)"
-    return s + "; draw her with exactly the perspective of the mannequins."
+    return s + f"; draw {them} with exactly the perspective of the mannequins."
 
 
 def tb_fix(cfg: dict, meta: dict, cname: str, row: dict) -> list[int]:
@@ -219,7 +250,7 @@ def build_sheets(out: Path, meta: dict, cfg: dict, beats: dict | None, only=None
     Wo, Ho = meta["over"]
     fps = int(cfg.get("fps", 24))
     cuts = {c["name"]: c for c in cfg["cuts"]}
-    things = (cfg.get("draw") or {}).get("trails", "her ponytail and the hoodie drawstrings")
+    D = draw_of(cfg)
     sheets = {}
     for sname, grp in sheet_groups(cfg, fps).items():
         cname = grp["cut"]
@@ -245,7 +276,6 @@ def build_sheets(out: Path, meta: dict, cfg: dict, beats: dict | None, only=None
         sheet = Image.new("RGB", (SW, SH), "white")
         label = Image.new("RGB", (SW, SH), "white")
         dl = ImageDraw.Draw(label)
-        font = _font(max(14, SH // 40))
         bt = (beats or {}).get("times") or []
         per_row = [c if k < r - 1 else n - c * (r - 1) for k in range(r)]
         top = (H2 - h) / 2
@@ -265,23 +295,32 @@ def build_sheets(out: Path, meta: dict, cfg: dict, beats: dict | None, only=None
             if bt:
                 b = min(range(len(bt)), key=lambda q: abs(bt[q] - ts))
                 beat = f"  beat {b + 1} {round((ts - bt[b]) * fps):+d}f"
-            dl.text((X + 4, Y + 2), f"{name}  {ts:.2f}s{beat}", fill=(0, 0, 0), font=font)
+            name_tag(dl, X + 4, Y + 2, f"{name}  {ts:.2f}s{beat}", (cw + g * 0.7) * s, max(14, SH // 40))
             mo = motion_of(row, fps)
             fix = tb_fix(cfg, meta, cname, row)
             cells.append({"name": name, "i": row["i"], "t": row["t"], **({"tc": round(ts, 4)} if ts != row["t"] else {}),
                           "x": X, "y": Y, "w": cell.width, "h": cell.height, **({"fix": fix} if any(fix) else {}),
                           "facing": row.get("facing", 0.0), "head_speed": round(mo["s_now"], 2), "head_speed_before": round(mo["s_before"], 2)})
-            ta = ((cfg.get("draw") or {}).get("trail_at") or {}).get(name)
-            says.append(view_words(row.get("facing", 0.0)) + " " + (ta or trail_words(row, fps, things)))
+            ta = (D.get("trail_at") or {}).get(name)
+            says.append(view_words(row.get("facing", 0.0), D) + " " + (ta or trail_words(row, fps, D)))
         sheet.save(kd / f"{sname}_sheet.png")
         label.save(kd / f"{sname}_sheet_label.png")
         S = {"cut": cname, "sheet": sname, "size": [SW, SH], "aspect": aspect, "scale": s, "box": [x0, y0, x1, y1], "over": [Wo, Ho],
-             "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cuts[cname]),
+             "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cuts[cname], cfg, D),
              "cells": cells, "says": says, "cut_off": cut_off}
         (kd / f"{sname}_sheet.json").write_text(json.dumps(S, ensure_ascii=False, indent=1), encoding="utf-8")
         sheets[sname] = S
-        print(f"  {sname}: 原画 {n} 枚（{cells[0]['name']}〜{cells[-1]['name']}）の下絵の紙 {SW}×{SH}（{aspect}、{len(per_row)} 段）→ {kd / (sname + '_sheet.png')}")
+        print(f"  {sname}: 原画 {n} 枚（{cells[0]['name']}〜{cells[-1]['name']}）の下絵の紙 {SW}×{SH}（{aspect}、{len(per_row)} 段）→ {kd / (sname + '_sheet.png')}\n"
+              f"    体の向き {' / '.join(format(round(c['facing']), 'd') for c in cells)} 度（0 = 正面、+ = その人の左手の側が見える、±180 = 真後ろ）")
     return sheets
+
+
+def need_model(art: Path, D: dict) -> Path:
+    """設定画。ないときは、書き方を知らせて止まる"""
+    if not D.get("model") or not (art / D["model"]).is_file():
+        raise SystemExit("previz の draw.model（設定画。人の前・横・後ろを 1 枚に並べた、緑の背景の絵）がありません"
+                         + (f": {art / D['model']}" if D.get("model") else "。art.json の previz の draw に \"model\": \"src/design/<絵>.png\" と書いてください"))
+    return art / D["model"]
 
 
 def earlier_raw(art: Path, name: str, S: dict) -> Path | None:
@@ -301,18 +340,18 @@ def key_prompt(D: dict, S: dict, earlier: bool = False) -> str:
     n, per = len(S["cells"]), S["per_row"]
     rows_say = (f"There are {n} mannequins in {len(per)} rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per))
                 + "), read left to right, top row first." if len(per) > 1 else f"There are {n} mannequins in one row, read left to right.")
-    who = D.get("who", "the character")
+    who, act, them, their = D["who"], D["action"], D["them"], D["pronoun"]
     parts = [
         f"Image 1 is the model sheet of the character: {who} (front, side and back views).",
-        f"Image 2 is a layout sheet made by the animator from a 3D previz of {D.get('action', 'a dance')}, seen through the camera of one shot: "
+        f"Image 2 is a layout sheet made by the animator from a 3D previz of {act}, seen through the camera of one shot: "
         "colour-coded mannequins on white. " + rows_say,
         "Draw this same character once in the place of each mannequin. These are the KEY DRAWINGS of a hand-drawn anime cel animation "
-        f"of {D.get('action', 'a dance')}. Copy each mannequin's pose exactly: the angle of every limb, where the hands and the feet are, how much the knees "
+        f"of {act}. Copy each mannequin's pose exactly: the angle of every limb, where the hands and the feet are, how much the knees "
         "and the elbows bend, the lean and the twist of the body and which way the head faces, at the same height and in the same place. "
         + ((D.get("camera_words") or {}).get(S.get("sheet", S["cut"])) or S["camera"]),
-        "How to read the mannequins: the skin-coloured front of the head is her FACE, the dark brown part is the back and the top of her head. "
-        "The RED arm is her RIGHT arm, the BLUE arm her LEFT arm, the ORANGE leg her RIGHT leg, the PURPLE leg her LEFT leg; the grey "
-        "torso is her body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
+        f"How to read the mannequins: the skin-coloured front of the head is {their} FACE, the dark brown part is the back and the top of {their} head. "
+        f"The RED arm is {their} RIGHT arm, the BLUE arm {their} LEFT arm, the ORANGE leg {their} RIGHT leg, the PURPLE leg {their} LEFT leg; the grey "
+        f"torso is {their} body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
         "Every drawing is the same character with exactly the design of image 1 (the same face, hair, clothes, shoes and colours), "
         "with the same line weight: clean anime cel line art, flat colours with one shadow tone, simple clear anime hands.",
         D.get("prompt", ""),
@@ -320,8 +359,8 @@ def key_prompt(D: dict, S: dict, earlier: bool = False) -> str:
          "colours, shading and the size and proportions of the character, so the new drawings continue them seamlessly; "
          "take the poses only from image 2." if earlier else ""),
         (f"Some mannequins are cut off by the {' and '.join(S['cut_off'])} edge of their box because the shot is framed close: "
-         "draw her cut off at exactly the same place. Do not shrink her or move her to show the whole body." if S.get("cut_off") else ""),
-        "The mannequins have no hair: draw her hair as described for each drawing.",
+         f"draw {them} cut off at exactly the same place. Do not shrink {them} or move {them} to show the whole body." if S.get("cut_off") else ""),
+        f"The mannequins have no hair: draw {their} hair as described for each drawing.",
         " ".join(f"Drawing {k + 1}: {x}" + (" " + (D.get("notes") or {}).get(c["name"], "")).rstrip()
                  for k, (x, c) in enumerate(zip(S["says"], S["cells"]))),
         "Keep a clear empty gap between the drawings (they never touch or overlap). The sheet has the same proportions and layout as image 2.",
@@ -338,16 +377,15 @@ def clean_prompt(D: dict, S: dict) -> str:
     n, per = len(S["cells"]), S["per_row"]
     lay = ("in " + str(len(per)) + " rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per)) + "), read left to right, top row first"
            if len(per) > 1 else "in one row, read left to right")
-    who = D.get("who", "a character")
     return " ".join(x for x in [
-        f"Image 1 is a finished sheet of {n} KEY DRAWINGS of ONE hand-drawn anime cel animation of {who} ({D.get('action', 'a dance')}), {lay}; "
+        f"Image 1 is a finished sheet of {n} KEY DRAWINGS of ONE hand-drawn anime cel animation of {D['who']} ({D['action']}), {lay}; "
         "it is low resolution and a little blurry. Image 2 is the model sheet of the same character.",
         f"Make the clean high-resolution final version of image 1. TRACE it exactly: the same {n} drawings in exactly the same places "
         "on the sheet, at exactly the same size.",
         "In every drawing keep exactly the same pose as in image 1: the head and its turn, the face and its expression, the hair, "
         "the clothes and everything that trails, the arms, the hands and the fingers, the legs and the shoes stay at exactly the same "
         "position, size and angle as in image 1.",
-        f"Do not turn, move or resize anything: the differences between the drawings are the poses of {D.get('action', 'a dance')} "
+        f"Do not turn, move or resize anything: the differences between the drawings are the poses of {D['action']} "
         "and must not change.",
         "Only improve the drawing quality so that every drawing is crisp: clean thin even ink lines, flat cel colours with one shadow tone, "
         "well-drawn faces and hands, with exactly the design, details and colours of image 2.",
@@ -399,11 +437,71 @@ def compare_sheets(S: dict, a: Path, b: Path) -> list[dict]:
     return out
 
 
+def raw_sheet(art: Path, name: str, what: str) -> Path:
+    """描けた紙の置き場所。what は 原画なら「<紙>_keys」、中割りなら「<原画>-<原画>_ib_4k」"""
+    return art / "src" / "draw" / "raw" / f"{name}_{what}.png"
+
+
+def misfit(S: dict, raw: Path) -> str:
+    """描けた紙の縦横比が、下絵の紙と違うか（違えば、わけの文）。違う紙を下絵の大きさにのばすと、絵がゆがみ、ます目からもずれる"""
+    w, h = open_image(raw).size
+    if abs(w / h * S["size"][1] / S["size"][0] - 1) <= 0.03:
+        return ""
+    return (f"描けた紙 {raw} は {w}×{h} で、いまの下絵の紙（{S['aspect']}）と縦横比が違うので、置きませんでした"
+            "（のばして合わせると、絵がゆがみます。もう置いてある絵は、そのままです）。\n"
+            "    描いたあとでカメラや人形を変えて、下絵の紙の並びが変わったときも、こうなります。"
+            f"置き直すなら、いまの下絵の紙を渡して、縦横比 {S['aspect']} で描き直してください")
+
+
+def tell_yet(yet: list, how: str) -> None:
+    """まだない紙と、その置き場所を知らせる（--place は描かない）。yet: [(紙の名前, 縦横比, 置き場所)]"""
+    if yet:
+        print(f"  描けた紙がまだありません（--place は描きません）。渡す絵と文は {how} --nb3 --dry で出ます。描けた紙を、この名前で置いてください（{JPG_NOTE}）:\n"
+              + "\n".join(f"    {p}（{n}、縦横比 {a}）" for n, a, p in yet))
+
+
+def sheet_text(rows: list, n: int) -> str:
+    """露出の表の文。rows: [(コマ, 絵の名前)]（コマの順）、n: カットの長さ（コマ）"""
+    out = [f"- {rows[0][0]}"] if rows[0][0] > 0 else []
+    return ", ".join(out + [f"{nm} {b - a}" for (a, nm), (b, _) in zip(rows, [*rows[1:], (n, "")])])
+
+
+def film_layers(cfg: dict, over: list, seq: dict, file: str, name: str, path: Path) -> dict:
+    """`celkit film` で背景に重ねるときの層を path に書く: {カット: {"frames", "layers": [{name, file, width, sheet}]}}。
+    描いた絵の台紙は、プリビズの枠よりまわりへ広いので（overscan）、その倍率を層の幅にすると、プリビズと同じ所・同じ大きさに出る"""
+    fps, W = int(cfg.get("fps", 24)), cfg.get("size", [1920, 1080])[0]
+    res = {}
+    for c in cfg["cuts"]:
+        rows = seq.get(c["name"])
+        if rows:
+            n = max(1, round((c["to"] - c["from"]) * fps)) + int(round(float(c.get("hold", 0)) * fps))
+            res[c["name"]] = {"frames": n, "layers": [{"name": name, "file": file.replace("<カット>", c["name"]), "width": round(over[0] / W, 4),
+                                                       "sheet": sheet_text(sorted(rows), n)}]}
+    if res:
+        write_json(path, res)
+    return res
+
+
+def tell_film(art: Path, out: Path, cfg: dict, name: str) -> None:
+    """描いて置いた絵（原画と中割り）を film で重ねる層を書いて、知らせる（previz --edit でつなぐ場面では、要らない）"""
+    from .previz_bg import douga_seq
+    if cfg.get("edit"):
+        return
+    seq = {k: [r for r in v if (art / "src" / "draw" / f"{name}_{r[1]}.png").exists()] for k, v in douga_seq(cfg, out).items()}
+    over = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")["over"]
+    p = out / "film_layer.json"
+    got = film_layers(cfg, over, seq, f"src/draw/{name}_{{}}.png", name, p)
+    if got:
+        print(f"  背景に重ねるとき（celkit film）は、art.json の film のカットの layers に、次の層を足す（{p} にも書いた）:")
+        for k, v in got.items():
+            print(f"    {k}（{v['frames']} コマ）: {json.dumps(v['layers'][0], ensure_ascii=False)}")
+
+
 def cut_cells(S: dict, raw: Path) -> list:
     """描けた紙を 1 枚ずつ切り分け、プリビズの枠（まわりを広げた台紙）の窓の位置に戻す。[(ます目, 台紙の絵 か None, 描けた所)]"""
     import cv2
     from .draw import _not_green
-    img = np.array(Image.open(raw).convert("RGB"))
+    img = np.array(open_image(raw).convert("RGB"))
     hd, wd = img.shape[:2]
     rx, ry = wd / S["size"][0], hd / S["size"][1]
     m0 = (_not_green(img) > 0).astype(np.uint8)
@@ -518,9 +616,8 @@ def check_sheet(art: Path, out: Path, S: dict, name: str, path: Path | None = No
     p = path or kd / f"{S.get('sheet', S['cut'])}_check.png"
     lab = Image.fromarray(sheet)
     d = ImageDraw.Draw(lab)
-    font = _font(max(14, SH // 40))
     for c in S["cells"]:
-        d.text((c["x"] + 4, c["y"] + 2), f"{c['name']}  {c.get('tc', c['t']):.2f}s", fill=(0, 0, 0), font=font)
+        name_tag(d, c["x"] + 4, c["y"] + 2, f"{c['name']}  {c.get('tc', c['t']):.2f}s", c["w"] * (1 + GUTTER * 0.7), max(14, SH // 40))
     lab.save(p)
     return p
 
@@ -630,12 +727,13 @@ def doll_files(kd: Path, cut: str, idx) -> list[Path]:
 
 def doll_sigs(art: Path, cfg: dict) -> dict:
     """人形の写しを決めるもの（カットごと。人と動きの FBX は中身も見る）。これが同じなら、前に写した人形を使う"""
-    from .previz import _path
-    fbx = {k: print_of([p]) for k in ("character", "motion") if (p := _path(art, cfg.get(k))) and Path(p).is_file()}
+    from .previz import person
+    who = person(art, cfg)
+    fbx = {k: print_of([who[k]]) for k in ("character", "motion") if who[k] and "doll" not in who}
     how = {k: cfg[k] for k in ("fps", "grid", "overscan", "motion_loop", "floor") if k in cfg}
     return {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
                         **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
-                        **({"fbx": fbx} if fbx else {}), **({"props": cfg["props"]} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
+                        **({"fbx": fbx} if fbx else {}), **({"doll": who["doll"]} if "doll" in who else {}), **({"props": cfg["props"]} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
 
 
 def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:
@@ -645,8 +743,11 @@ def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:
     return saved == now
 
 
-def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean: bool = False) -> None:
-    from .previz import load_cfg, run_blender, _path
+def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean: bool = False, put: bool = False) -> None:
+    """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
+    from .previz import load_cfg, person, run_blender
+    if put:
+        nb3, clean, redo = False, False, None
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
@@ -666,10 +767,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
              if [r["i"] for r in meta["cuts"].get(k, [])] != v or lacking(doll_files(kp.parent, k, v)) or not same_doll(had.get(k), sig[k], ("props",)) or meta.get("size") != [W, H]]
     print(f"[previz --keys] 原画 {sum(len(g['idx']) for g in groups.values())} 枚（" + "、".join(f"{k} {len(g['idx'])} 枚" for k, g in groups.items()) + "）")
     if stale:
-        if dry and not nb3:
+        if dry and not nb3 and not put:
             print(f"  写すカット: {', '.join(stale)}（--dry なので写さない）")
             return
-        job = {"character": _path(art, cfg.get("character")), "motion": _path(art, cfg.get("motion")), "fps": fps, "size": [W, H],
+        job = {**person(art, cfg), "fps": fps, "size": [W, H],
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5),
                "keys": {k: idx[k] for k in stale}, "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
                "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物は原画の下絵にも写す
@@ -683,40 +784,48 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         write_json(kp, meta, indent=None)
     beats = read_kept(out / "beats.json") or None
     sheets = build_sheets(out, meta, cfg, beats, only=set(groups))
-    if not nb3:
+    D = draw_of(cfg)
+    name, size = D["name"], D["size"]
+    if not nb3 and not put:
+        lp = out / "keys" / "film_layer.json"
+        film_layers(cfg, meta["over"], {k: [(r["i"], f"{r['i']:04d}") for r in meta["cuts"].get(k, [])] for k in key_indices(cfg, fps)},
+                    "src/previz/keys/<カット>_{}.png", name, lp)
+        print(f"  絵を描かせる前に、人形のまま背景に重ねて見るなら（celkit film）、{lp} の層を film のカットに入れる\n"
+              "  次は、渡す絵と文を出す（--keys --nb3 --dry。お金はかからない）→ Google Flow の Nano Banana 3 で描かせて --keys --place。API で描かせるなら --keys --nb3（お金がかかる）")
         return
-    D = cfg.get("draw") or {}
-    if not D.get("model") or not (art / D["model"]).exists():
-        raise SystemExit("previz の draw.model（設定画）がありません")
-    name = D.get("name", "dancer")
-    size = D.get("size", "2K")
-    model_png = (art / D["model"]).read_bytes()
-    raw_dir = art / "src" / "draw" / "raw"
-    report, before = {}, Before(art)
+    if nb3:
+        need_model(art, D)
+    report, before, yet, wrong = {}, Before(art), [], []
     for cname, S in sheets.items():
         guide = out / "keys" / f"{cname}_sheet.png"
         prev = earlier_raw(art, name, S)
         prompt = key_prompt(D, S, earlier=prev is not None)
-        raw = raw_dir / f"{name}_{cname}_keys.png"
+        raw = raw_sheet(art, name, f"{cname}_keys")
+        if put and not raw.exists():
+            yet.append((cname, S["aspect"], raw))
+            continue
         if dry:
             kit = art / "src" / "draw" / "nb3" / f"keys_{cname}"
             kit.mkdir(parents=True, exist_ok=True)
+            for old in kit.glob("image*"):
+                old.unlink()
             shutil.copy(art / D["model"], kit / ("image1_model" + Path(D["model"]).suffix))
             shutil.copy(guide, kit / "image2_guide.png")
             if prev is not None:
                 im3 = Image.open(prev).convert("RGB")
                 im3.thumbnail((2560, 2560), Image.LANCZOS)
                 im3.save(kit / "image3_earlier.png")
-            (kit / "prompt.txt").write_text(prompt + f"\n\nimage_size {size}, aspect {S['aspect']}, thinking {NB3_THINKING}\n", encoding="utf-8")
-            print(f"  {cname}: 渡す絵と文 → {kit}")
+            (kit / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+            print(f"  {cname}: 渡す絵と文 → {kit}（image1 から順に、prompt.txt。縦横比は {S['aspect']}）\n"
+                  f"    Google Flow の Nano Banana 3 で描かせたら、出た絵を {raw} に置いて、--keys --place で切り分ける（{JPG_NOTE}）")
             continue
         if clean and not raw.exists():
             print(f"  {cname}: 下書きがない（先に --keys --nb3 で下書きを描いて、見せて了承をもらう）")
             continue
-        if not raw.exists() or (redo and cname in redo and not clean):
+        if not put and (not raw.exists() or (redo and cname in redo and not clean)):
             from . import nb3 as NB3
             try:
-                ims, usage = NB3.generate(prompt, [model_png, guide.read_bytes()] + ([NB3.png_bytes(Image.open(prev).convert("RGB"))] if prev else []),
+                ims, usage = NB3.generate(prompt, [(art / D["model"]).read_bytes(), guide.read_bytes()] + ([NB3.png_bytes(Image.open(prev).convert("RGB"))] if prev else []),
                                           size=size, aspect=S["aspect"], thinking=NB3_THINKING)
             except SystemExit as e:
                 print(f"  Nano Banana 3 が使えない: {e}\n  ほかの道具には替えずに、ここで止めます。")
@@ -747,6 +856,13 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                 if r["iou"] < 0.85 or abs(r.get("dx", 0)) > 0.03 or abs(r.get("dy", 0)) > 0.03:
                     print(f"    注意 {r['name']}: 清書で形が変わった（重なり {r['iou']:.2f}、ずれ 横 {r.get('dx', 0):+.3f} 縦 {r.get('dy', 0):+.3f}）")
         src = big if big.exists() else raw
+        why = misfit(S, src)
+        if why:
+            print(f"  ⚠ {cname}: {why}")
+            wrong.append(cname)
+            continue
+        if put and src == big:
+            print(f"  {cname}: 4K の清書 {big.name} から切り分けます。描き直した {raw.name} を使うなら、{big.name} をほかの所へ移してから、もう一度 --place で動かしてください")
         res = place(art, out, S, src, name, before)
         report[cname] = res
         bad = [r for r in res if not r["ok"] or r["cover"] < 0.7 or abs(r["dx"]) > 0.08 or abs(r["dy"]) > 0.08]
@@ -759,6 +875,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     if report:
         pj = out / "keys" / "placed.json"   # --only で一部だけ置いたときも、ほかの紙の記録は残す
         write_json(pj, {**read_kept(pj), **report})
+        tell_film(art, out, cfg, name)
         mp4 = genga_movie(art, out, cfg, load_key_sheets(cfg, out), name)
         if mp4:
             print(f"  原画撮（原画だけで動かした下見）→ {mp4}")
+    tell_yet(yet, "--keys")
+    if wrong:
+        raise SystemExit(f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）")

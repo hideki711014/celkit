@@ -5,7 +5,7 @@ When someone asks to "try" or "run" this repository, the goal is to render the s
 to mp4 and show them where the files are. The sample is drawn in code: it needs no image AI, no voice AI and no API key.
 Messages printed by celkit are in Japanese; reply to the user in their language.
 
-**The two mistakes agents make most often with celkit** (both mean redrawing later):
+**The four mistakes agents make most often with celkit** (all of them mean redrawing later):
 
 - Drawing in-betweens some other way because it is at hand. **In-betweens are drawn with Nano Banana 3** (the recommendation as
   of December 2026). Do not draw them in code (Pillow, SVG, 3D shapes), do not warp, morph or interpolate the keys, and do not
@@ -13,6 +13,19 @@ Messages printed by celkit are in Japanese; reply to the user in their language.
   web app needs none. If neither route is open, stop and ask the user. See "Drawing tool".
 - Painting a background exactly as large as the screen and moving the camera afterwards. **Settle the camera first, then paint
   the background to fit it** with `PY -m celkit bgguide <scene>`. See decision 3 below.
+- Stretching too few drawings over a long cut. Seven drawings held 6-8 frames each look like a slide show, not like movement.
+  **Count the drawings from the length: about 12 a second while something moves ("on twos"), 8 at the least ("on threes").**
+  Short of drawings? Draw more in-betweens, shorten the cut, hold one pose on purpose (12 frames or more), or loop a few
+  drawings: `"wind1/wind2/wind3 2 60"` in a `film` sheet plays three drawings two frames each for 60 frames (hair or cloth in the wind).
+  When the camera circles a person, one drawing must not stay on screen while the camera turns more than about 5 degrees
+  (a half circle takes about 36 drawings). `film` prints a ⚠ for both: fix it, or tell the user why you left it.
+- Standing a person on a background that moves at another speed, so the feet slide. **What stands on the same ground gets the same
+  `depth`** (ground 12: the person 12, or 11.94 to stay in front). A picture with a vanishing point (a road or a platform going
+  away) cannot be panned sideways under a walking person: paint a long side view for that cut.
+  `bgguide` prints how many pixels the feet slide (足もと).
+
+Read what celkit prints before you go on. Lines with ⚠ name a problem you can still fix cheaply, such as a setting name celkit does
+not know (it is ignored, so the movement you wrote never happens).
 
 The samples `hello`, `oogesa` and `mawari` draw their pictures in code only so that they run without an image model.
 They are not a model for how to draw a real piece.
@@ -114,11 +127,16 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
      「Mixamo のプリビズ」). Handy for a dance, fine full-body motion, or a camera moving around the person. It renders each cut's
      camera, measures the beat, and writes the doll drawings used later as guides. The user downloads the Mixamo FBX files;
      never commit or share them.
+   - celkit's own mannequin, `"character": "builtin:doll"` (Blender, nothing to download; docs/reference.ja.md
+     「Mixamo なしのマネキン」): standing, looking around, waving, sitting, bowing. Use it when the camera circles a person who mostly
+     stays in place. For walking, running or dancing use Mixamo or stick figures.
 3. **原画 (key drawings)** from the approved previz. When there are several, draw them first in one pass with Nano Banana 3,
    **show them and stop**; once the user approves, clean them up at 4K (or at the size chosen under "Drawing tool").
-   For a Mixamo previz, write the key times in art.json `previz.keys` and the character in `previz.draw`, then
+   For a 3D-doll previz (Mixamo or `builtin:doll`), write the key times in art.json `previz.keys` and the character in `previz.draw`, then
    `PY -m celkit previz <scene> --keys` (free: colour-coded doll guide sheets, one per cut), `--keys --nb3 --dry` (free kit),
-   and `--keys --nb3` (paid draft; places each key back in the previz frame, writes `<cut>_check.png` and `genga.mp4`).
+   then either have it drawn in Google Flow, save it under the printed name in `src/draw/raw/` and run `--keys --place`, or
+   `--keys --nb3` (paid draft). Both place each key back in the previz frame and write `<cut>_check.png` and `genga.mp4`.
+   Set `previz.draw.pronoun` (`her`, `his`, `their`, `its`) to match the character.
    After approval, `--keys --nb3 --clean` traces the draft sheets at 4K and re-places from the clean version (it compares draft and clean per key).
    Several key drawings are always drafted once with Nano Banana 3 first, and cleaned up at 4K only after approval.
 4. **中割り (in-betweens)**: one image per pair of neighbouring 原画 — only the drawings between key A and key B, in one
@@ -128,8 +146,9 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    of the guide and places only the drawings between; see docs/reference.ja.md「原画のあとの中割り」).
    The pasting needs the marks file next to the guide (`<guide>.json`: head and foot positions per cell; `celkit/walk3d.py` writes it).
    With a guide you drew yourself and no marks file, paste the two keys into the end cells yourself first; celkit says so when it did not paste.
-   For a Mixamo previz, set `previz.inbetween.step` (2 = on twos, 3 = on threes) and run `PY -m celkit previz <scene> --inbetween`
-   (free guide sheets), `--inbetween --nb3 --dry` (free kit), then `--inbetween --nb3` (paid, 4K, one sheet per pair of keys).
+   For a 3D-doll previz, set `previz.inbetween.step` (2 = on twos, 3 = on threes) and run `PY -m celkit previz <scene> --inbetween`
+   (free guide sheets), `--inbetween --nb3 --dry` (free kit), then Flow and `--inbetween --place`, or `--inbetween --nb3` (paid, 4K, one sheet per pair of keys).
+   When the sheets are placed, celkit prints a ready-made layer for `film` (also in `src/previz/film_layer.json`): paste it as it is.
    For a background that follows the previz cameras, describe the place as boxes in `previz.set` and run
    `PY -m celkit previz <scene> --bg` (free layout guides), `--bg --nb3` (paid, one 4K painting per cut), then `--bg` again
    (projects each painting onto the boxes and renders every frame; `bg/bg_douga.mp4` puts the drawings on top). The painting
@@ -206,6 +225,9 @@ through its checklist before you show the result.
 
 - One painting per cut only works while the camera stays near the place it was painted from. For a camera that circles a person, write
   `previz.bg.rooms` (format: top of `celkit/previz_room.py`; example: `examples/mawari`). It needs Blender but no Mixamo motion.
+- The person in the middle has to be drawn from the same camera. Do not ask an image model for "the same character from the right": add
+  `"character": "builtin:doll"` to `previz`, run `--keys`, put `src/previz/keys/film_layer.json` into the film cut to check the doll inside the
+  room, then draw the keys and in-betweens from the guide sheets (docs/making.ja.md 「回り込む人の絵を描かせる」).
 - Order: `PY -m celkit previz <scene> --bg` (free) → watch `src/previz/bg/<cut>.mp4`, made from the layout guides, and settle the camera with the
   user → split the objects named under 「どの絵にも描けない所」 into `parts` until only thin slivers remain → paint (`--nb3`, one paid picture
   each: tell the user how many first; or pictures placed in `src/bg/`) → `--bg` again → `film`.

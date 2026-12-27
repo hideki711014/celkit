@@ -43,6 +43,7 @@ import soundfile as sf
 
 from . import mood, voice
 from .scene import Scene, make_time, mouth_from, spoken_text
+from .util import SILENCE
 
 VOWEL = {"a": "A", "i": "I", "u": "U", "e": "E", "o": "O"}
 BILABIAL = {"m", "my", "b", "by", "p", "py"}
@@ -302,16 +303,19 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
             print(f"  {L['i']:02d} {L['who']}: （心の声。口は閉じたまま）")
             continue
         wav = sc.build / L["wav"]
+        y, sr = voice.load_file(wav)
+        # 台詞のいちばん大きいところ（声の大きさの基準）
+        top = max(level_db(y, sr, x / 100) for x in range(0, max(1, int(len(y) / sr * 100))))
+        if top < SILENCE:   # 何も鳴っていない音で、大きさや文字から口を決めると、声がないのに口が動く
+            print(f"  ⚠ {L['i']:02d} {L['who']}: 声が入っていません（無音）。口は閉じたままにします（{wav}）")
+            continue
         mode = line.get("lipsync", mode0)   # 台詞ごとに替えられる（笑い声・叫び声は "level" で、声の大きさで開け閉め）
         if mode == "level":   # 声の大きさだけで決める: 日本語の読みも音の時刻取りも使わない（ほかの言葉の台詞でも使える）
             ph, segs = [], []
         else:
             ph = to_phonemes(spoken_text(line))
             segs = mouth_keys(align(wav, ph))
-        y, sr = sf.read(wav, dtype="float32")
         peak = np.abs(y).max() + 1e-9
-        # 台詞のいちばん大きいところ（声の大きさの基準）
-        top = max(level_db(y, sr, x / 100) for x in range(0, int(len(y) / sr * 100)))
         mouth = tracks[L["who"]]["mouth"]
         pin = tracks[L["who"]]["pin"]
         f0 = int(np.floor(L["start"] * fps))
@@ -361,7 +365,7 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
     for L in info["lines"]:
         if L.get("inner"):
             continue
-        y, sr = sf.read(sc.build / L["wav"], dtype="float32")
+        y, sr = voice.load_file(sc.build / L["wav"])
         hop = sr / fps
         for k in range(int(len(y) / hop)):
             f = int(L["start"] * fps) + k
@@ -372,7 +376,7 @@ def run(scene_dir: str, lead: int | None = None, hold: int | None = None, quiet_
 
     mode = mode0
     out = {"fps": fps, "frames": frames, "duration": info["duration"], "mode": mode, "lead": lead, "hold": hold, "tracks": {}, "lines": info["lines"], "detail": detail,
-           "from": mouth_from(sc.data)}
+           "from": mouth_from(sc.data), "voiceDuration": info["duration"]}      # 何から作ったか（台本の書き方・声の一覧の長さ。撮る前に、いまの物と比べる）
     T = make_time(info["lines"], info["duration"], sc.data.get("times", {}))
     # map: 描いた口が少ないとき、口の形を寄せる（例 {"I": "E", "U": "E", "O": "A", "N": "X"} で 閉じ・半開き・開き の 3 枚に）
     cmap = cfg.get("map", {})

@@ -15,6 +15,8 @@ art.json の "previz" に足す:
                           原画の間ごとに 1 枚の下絵の紙にする（previz/inbetween/<原画>-<原画>_sheet.png と _label.png と .json）。お金はかからない。
                           紙のはしの 2 つのます目には、了承した原画（art/src/draw/<name>_<原画>.png）を貼る。
 2. --inbetween --nb3 --dry 渡す絵と文を art/src/draw/nb3/ib_<原画>-<原画>/ に出す。
+   --inbetween --place     Google Flow などで描かせた紙を art/src/draw/raw/<name>_<原画>-<原画>_ib_4k.png に置いて動かすと、描かずに、切り分けて置く
+                          （お金はかからない。3 の API を使わないときの道）。
 3. --inbetween --nb3      紙ごとに 4K で描かせ、間の絵だけを切り分けて、プリビズの枠に戻して置く（art/src/draw/<name>_<カット>f<コマ>.png）。
                           お金がかかる（4K で 1 枚およそ 0.2 ドル。0.18〜0.26 ドルほど）。使えないとき（残高切れなど）は、ほかの道具に替えずに止まる。
                           色は、紙の中で描き直されたはしの原画と、了承した原画の差で直す（間の絵が原画の色にそろう）。
@@ -32,8 +34,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .util import Before, lacking, must_have, read_kept, write_json
-from .previz_keys import (NB3_THINKING, SHEET_LONG, _font, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs, load_key_sheets,
-                          measure, same_doll, seq_movie, trail_words, view_words)
+from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs,
+                          draw_of, load_key_sheets, measure, misfit, name_tag, need_model, raw_sheet, same_doll, seq_movie, tell_film, tell_yet, trail_words, view_words)
 
 
 def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
@@ -92,9 +94,9 @@ def hires_key(art: Path, out: Path, name: str, key: str) -> np.ndarray | None:
     return np.array(im.crop((round(c["x"] * rx), round(c["y"] * ry), round((c["x"] + c["w"]) * rx), round((c["y"] + c["h"]) * ry))))
 
 
-def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, name: str, things: str) -> dict:
+def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, D: dict) -> dict:
     """原画の間の下絵の紙: はしに了承した原画、間に色分けした人形。窓は、両はしの原画と間の人形が全部入る同じ大きさ"""
-    ib_dir = out / "inbetween"
+    ib_dir, name = out / "inbetween", D["name"]
     fps = int(cfg.get("fps", 24))
     Wo, Ho = meta["over"]
     rows = {r["i"]: r for r in meta["cuts"][G["cut"]]}
@@ -114,7 +116,6 @@ def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, name: str,
     sheet = Image.new("RGB", (SW, SH), "white")
     label = Image.new("RGB", (SW, SH), "white")
     dl = ImageDraw.Draw(label)
-    font = _font(max(14, SH // 40))
     per_row = [c if k < r - 1 else n - c * (r - 1) for k in range(r)]
     top = (H2 - h) / 2
     cells, says = [], []
@@ -142,15 +143,15 @@ def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, name: str,
             row = rows[i]
             cells.append({"name": f"{G['cut']}f{i:03d}", "kind": "ib", "i": i, "t": row["t"], **tc_of(i, row["t"]), "x": X, "y": Y,
                           "w": cell.width, "h": cell.height, "doll": f"inbetween/{G['cut']}_{i:04d}.png", "facing": row.get("facing", 0.0)})
-            ta = ((cfg.get("draw") or {}).get("trail_at") or {}).get(cells[-1]["name"])   # 原画と同じく、間の絵ごとにも書ける（draw.trail_at の "c3f031"）
-            says.append(view_words(row.get("facing", 0.0)) + " " + (ta or trail_words(row, fps, things)))
+            ta = (D.get("trail_at") or {}).get(cells[-1]["name"])   # 原画と同じく、間の絵ごとにも書ける（draw.trail_at の "c3f031"）
+            says.append(view_words(row.get("facing", 0.0), D) + " " + (ta or trail_words(row, fps, D)))
         cl = cells[-1]
-        dl.text((X + 4, Y + 2), f"{cl['name']}  {cl.get('tc', cl['t']):.2f}s" + ("  KEY" if cl["kind"] == "key" else ""),
-                fill=(0, 0, 0), font=font)
+        name_tag(dl, X + 4, Y + 2, f"{cl['name']}  {cl.get('tc', cl['t']):.2f}s" + ("  KEY" if cl["kind"] == "key" else ""),
+                 (cw + g * 0.7) * s, max(14, SH // 40))
     sheet.save(ib_dir / f"{G['name']}_sheet.png")
     label.save(ib_dir / f"{G['name']}_sheet_label.png")
     S = {"cut": G["cut"], "gap": G["name"], "size": [SW, SH], "aspect": aspect, "scale": s, "box": [x0, y0, x1, y1], "over": [Wo, Ho],
-         "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cut), "cells": cells, "says": says}
+         "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cut, cfg, D), "cells": cells, "says": says}
     (ib_dir / f"{G['name']}_sheet.json").write_text(json.dumps(S, ensure_ascii=False, indent=1), encoding="utf-8")
     return S
 
@@ -161,8 +162,7 @@ def ib_prompt(D: dict, S: dict) -> str:
     m = n - 2
     rows_say = (f"{n} figures in {len(per)} rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per))
                 + "), read left to right, top row first" if len(per) > 1 else f"{n} figures in one row, read left to right")
-    who = D.get("who", "the character")
-    act = D.get("action", "a dance")
+    who, act, their = D["who"], D["action"], D["pronoun"]
     note = (D.get("notes") or {}).get(S["gap"], "")   # 人形に出ない変わり方（顔・指など）。draw.notes に間の名前で書く
     parts = [
         f"Image 1 is the model sheet of the character: {who} (front, side and back views).",
@@ -175,11 +175,11 @@ def ib_prompt(D: dict, S: dict) -> str:
         "the body and which way the head faces, at the same height and in the same place. "
         # カメラの言い方を替えた紙（draw.camera_words）は、中割りの紙にも同じ言い方を使う（間の名前か、カットの名前で引く）
         + ((D.get("camera_words") or {}).get(S["gap"]) or (D.get("camera_words") or {}).get(S["cut"]) or S["camera"]),
-        "How to read the mannequins: the skin-coloured front of the head is her FACE, the dark brown part is the back and the top of "
-        "her head. The RED arm is her RIGHT arm, the BLUE arm her LEFT arm, the ORANGE leg her RIGHT leg, the PURPLE leg her LEFT leg; "
-        "the grey torso is her body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
+        f"How to read the mannequins: the skin-coloured front of the head is {their} FACE, the dark brown part is the back and the top of "
+        f"{their} head. The RED arm is {their} RIGHT arm, the BLUE arm {their} LEFT arm, the ORANGE leg {their} RIGHT leg, the PURPLE leg {their} LEFT leg; "
+        f"the grey torso is {their} body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
         "Each in-between has exactly the design of the two key drawings (the same head size, face, hair, clothes, shoes, line "
-        "weight and colours). Her pose, her hair and her facial expression change gradually from the first key drawing to the last one, "
+        f"weight and colours). {their.capitalize()} pose, {their} hair and {their} facial expression change gradually from the first key drawing to the last one, "
         "as the mannequins show.",
         "Image 3 and image 4 are the same first and last key drawings at full quality: keep them exactly in the first and the last "
         "place of the sheet, and give every in-between exactly their design and details. Clean crisp ink lines at full resolution, "
@@ -224,26 +224,29 @@ def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before
     return {"ends": checks, "figs": figs}
 
 
-def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2) -> None:
-    from .previz import _path, load_cfg, run_blender
+def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2, put: bool = False) -> None:
+    """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
+    from .previz import load_cfg, person, run_blender
+    if put:
+        nb3, redo = False, None
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
     out = art / "src" / "previz"
-    D = cfg.get("draw") or {}
-    name = D.get("name", "dancer")
+    D = draw_of(cfg)
+    name = D["name"]
     step = int((cfg.get("inbetween") or {}).get("step", 3))
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     key_sheets = load_key_sheets(cfg, out)
     if not key_sheets:
-        raise SystemExit("原画の紙がありません。先に celkit previz <場面> --keys（--nb3）で原画を描いて、了承をもらう")
+        raise SystemExit("原画の紙がありません。先に --keys で下絵の紙を作り、原画を描かせて置いてください（--keys --nb3、か Google Flow で描かせて --keys --place）")
     gaps = gaps_of(cfg, key_sheets, step)
     if only:
         gaps = [G for G in gaps if G["cut"] in only or G["name"] in only]
     missing = [k["name"] for G in gaps for k in (G["a"], G["b"]) if not (art / "src" / "draw" / f"{name}_{k['name']}.png").exists()]
     if missing:
-        raise SystemExit(f"了承した原画の絵がありません: {', '.join(sorted(set(missing)))}（先に --keys --nb3 で描いて置く）")
+        raise SystemExit(f"了承した原画の絵がありません: {', '.join(sorted(set(missing)))}（先に --keys --nb3 か、Google Flow で描かせて --keys --place で置く）")
     print(f"[previz --inbetween] {step} コマ打ち（1 秒 {fps / step:.0f} 枚）、原画の間 {len(gaps)} か所、間の絵 {sum(len(G['ib']) for G in gaps)} 枚")
     ib_dir = out / "inbetween"
     ib_dir.mkdir(parents=True, exist_ok=True)
@@ -266,10 +269,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
              if not v <= {r["i"] for r in meta["cuts"].get(k, [])} or lacking(doll_files(ib_dir, k, v)) or not same_doll(had.get(k), sig[k], ("fbx",)) or meta.get("size") != [W, H]
              or old_shift(k)}
     if stale:
-        if dry and not nb3:
+        if dry and not nb3 and not put:
             print(f"  写すカット: {', '.join(stale)}（--dry なので写さない）")
             return
-        job = {"character": _path(art, cfg.get("character")), "motion": _path(art, cfg.get("motion")), "fps": fps, "size": [W, H],
+        job = {**person(art, cfg), "fps": fps, "size": [W, H],
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5), "keys": stale,
                "keys_dir": "inbetween", "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
                "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物（ばちなど）は、原画の下絵と同じく中割りの人形にも写す
@@ -282,36 +285,48 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         meta = read_kept(mp, "もう一度動かしてください")
         meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(mp, meta, indent=None)
-    things = D.get("trails", "her hair")
-    sheets = {G["name"]: build_sheet(art, out, cfg, meta, G, name, things) for G in gaps}
+    sheets = {G["name"]: build_sheet(art, out, cfg, meta, G, D) for G in gaps}
     for G in gaps:
         S = sheets[G["name"]]
-        print(f"  {G['name']}: 間の絵 {len(G['ib'])} 枚（コマ {', '.join(str(i) for i in G['ib'])}）の紙 {S['size'][0]}×{S['size'][1]}（{S['aspect']}、{len(S['per_row'])} 段）")
-    if not nb3:
-        print(f"  下絵の紙 → {ib_dir}（_sheet_label.png に名前と時刻）")
+        turn = [G["a"].get("facing", 0.0), *(c["facing"] for c in S["cells"][1:-1]), G["b"].get("facing", 0.0)]
+        most = max(abs((b - a + 180) % 360 - 180) for a, b in zip(turn, turn[1:]))
+        print(f"  {G['name']}: 間の絵 {len(G['ib'])} 枚（コマ {', '.join(str(i) for i in G['ib'])}）の紙 {S['size'][0]}×{S['size'][1]}（{S['aspect']}、{len(S['per_row'])} 段）。体の向きは、1 枚ごとにいちばん大きくて {most:.0f} 度変わる"
+              + ("（大きい。急に向きが変わって見えやすいので、step を小さくするか、間に原画を足す）" if most >= 20 else ""))
+    if not nb3 and not put:
+        print(f"  下絵の紙 → {ib_dir}（_sheet_label.png に名前と時刻）\n"
+              "  次は、渡す絵と文を出す（--inbetween --nb3 --dry。お金はかからない）→ Google Flow の Nano Banana 3 で描かせて --inbetween --place。"
+              "API で描かせるなら --inbetween --nb3（お金がかかる）")
         return
-    model = art / D["model"]
+    model = need_model(art, D) if nb3 else None
     if dry:
         for G in gaps:
             S = sheets[G["name"]]
             kit = art / "src" / "draw" / "nb3" / f"ib_{G['name']}"
             kit.mkdir(parents=True, exist_ok=True)
+            for old in kit.glob("image*"):
+                old.unlink()
             shutil.copy(model, kit / ("image1_model" + model.suffix))
             shutil.copy(ib_dir / f"{G['name']}_sheet.png", kit / "image2_guide.png")
             for j, k in enumerate((G["a"], G["b"])):
                 hk = hires_key(art, out, name, k["name"])
                 if hk is not None:
                     Image.fromarray(hk).save(kit / f"image{3 + j}_{k['name']}.png")
-            (kit / "prompt.txt").write_text(ib_prompt(D, S) + f"\n\nimage_size 4K, aspect {S['aspect']}, thinking {NB3_THINKING}\n", encoding="utf-8")
-        print(f"  渡す絵と文 → {art / 'src' / 'draw' / 'nb3'}（ib_<原画>-<原画>/）。描くとおよそ {0.21 * len(gaps):.2f} ドル（{len(gaps)} 枚）")
+            (kit / "prompt.txt").write_text(ib_prompt(D, S) + "\n", encoding="utf-8")
+            print(f"  {G['name']}: 渡す絵と文 → {kit}（image1 から順に、prompt.txt。縦横比は {S['aspect']}、大きさは 4K）\n"
+                  f"    Google Flow の Nano Banana 3 で描かせたら、出た絵を {raw_sheet(art, name, G['name'] + '_ib_4k')} に置く")
+        print(f"  紙がそろったら --inbetween --place で切り分ける（{JPG_NOTE}）。API で描かせると（--inbetween --nb3）、およそ {0.21 * len(gaps):.2f} ドル（{len(gaps)} 枚）")
         return
 
-    from . import nb3 as NB3
-    down, before = {"why": ""}, Before(art)
+    if not put:
+        from . import nb3 as NB3
+    down, before, yet, wrong = {"why": ""}, Before(art), [], []
 
     def draw(G):
         S = sheets[G["name"]]
-        raw = art / "src" / "draw" / "raw" / f"{name}_{G['name']}_ib_4k.png"
+        raw = raw_sheet(art, name, f"{G['name']}_ib_4k")
+        if put and not raw.exists():
+            yet.append((G["name"], S["aspect"], raw))
+            return G, None, None, ""
         if raw.exists() and not (redo and G["name"] in redo):
             return G, raw, None, ""
         if down["why"]:
@@ -338,7 +353,14 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             if usage:
                 total += usage.get("dollars", 0)
                 print(f"  {G['name']}: 描けた（{usage.get('seconds')} 秒、およそ {usage.get('dollars')} ドル）")
+            if raw is None:
+                continue
             S = sheets[G["name"]]
+            why = misfit(S, raw)
+            if why:
+                print(f"  ⚠ {G['name']}: {why}")
+                wrong.append(G["name"])
+                continue
             R = place_ib(art, out, S, raw, name, before)
             report[G["name"]] = R
             bad = [f for f in R["figs"] if not f["ok"] or f["cover"] < 0.7 or abs(f["dx"]) > 0.08 or abs(f["dy"]) > 0.08]
@@ -356,6 +378,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
         write_json(ib_dir / "placed.json", {**read_kept(ib_dir / "placed.json"), **report})
+        tell_film(art, out, cfg, name)
         seq = {}
         for G in gaps_of(cfg, key_sheets, step):
             seq.setdefault(G["cut"], set()).update({(G["a"]["i"], G["a"]["name"]), (G["b"]["i"], G["b"]["name"])}
@@ -363,3 +386,6 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         mp4 = seq_movie(art, out, cfg, {k: sorted(v) for k, v in seq.items()}, name, ib_dir / "douga.mp4")
         if mp4:
             print(f"  原画と中割りで動かした下見 → {mp4}")
+    tell_yet(sorted(yet), "--inbetween")
+    if wrong:
+        raise SystemExit(f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）")

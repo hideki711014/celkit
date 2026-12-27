@@ -157,9 +157,9 @@ my-scene/
 | `python -m celkit all <場面>` | art・voice・lipsync・render を順に |
 | `python -m celkit stills <場面> --at 2.5 4.0` | 決めた時刻のコマを一覧画像にする（見直し用。撮るたびに `build/stills.png` を書きかえる。残すなら `--out a.png`） |
 | `python -m celkit play <場面 か 場面をまとめたフォルダ>` | ブラウザで開く（再生・時刻・分解して見る） |
-| `python -m celkit previz <場面>` | Mixamo の人と動きを Blender で写して、カットごとのプリビズ（3D の人形の下見）を作る。拍も測る |
-| `python -m celkit previz <場面> --keys` | プリビズの原画のコマを色分けした人形で写し、下絵の紙にする。`--nb3` で Nano Banana 3 に原画を描かせて、プリビズの枠に戻して置く（お金がかかる） |
-| `python -m celkit previz <場面> --inbetween` | 了承した原画の間（中割り）のコマを人形で写して下絵の紙にする。`--nb3` で Nano Banana 3 の 4K に描かせて、プリビズの枠に戻して置く（お金がかかる） |
+| `python -m celkit previz <場面>` | 3D の人形を Blender で写して、カットごとのプリビズ（下見）を作る。人形は、Mixamo の人と動きか、celkit のマネキン（`"character": "builtin:doll"`）。Mixamo の動きなら拍も測る |
+| `python -m celkit previz <場面> --keys` | プリビズの原画のコマを色分けした人形で写し、下絵の紙にする。`--nb3` で Nano Banana 3 に原画を描かせて、プリビズの枠に戻して置く（お金がかかる）。Google Flow で描いた紙は `--place` で切り分けて置く（無料） |
+| `python -m celkit previz <場面> --inbetween` | 了承した原画の間（中割り）のコマを人形で写して下絵の紙にする。`--nb3` で Nano Banana 3 の 4K に描かせて、プリビズの枠に戻して置く（お金がかかる）。Google Flow で描いた紙は `--place` で切り分けて置く（無料） |
 | `python -m celkit previz <場面> --bg` | 場所の形（previz.set）をプリビズと同じカメラで写して背景の下絵にする。`--nb3` で Nano Banana 3 が背景画を描き（お金がかかる）、もう一度 `--bg` で絵を形に映して 1 コマずつ写す。人のまわりを回るカメラにも使える（下の「カメラが人のまわりを回る場面」） |
 | `python -m celkit previz <場面> --finish` | 背景の写しに描いた絵を重ね、場面の光に合わせた人物の色・線の内側のふちの光・描いた形から作る床の影を入れて finish.mp4 にする（`--dry` でカットごとに 3 コマだけ） |
 | `python -m celkit previz <場面> --edit` | 描いた絵を露出の表で並べ、画面の揺れ・集中線・白コマ・黒コマなどを入れて、カットをつなぐ（プリビズから作った場面用） |
@@ -254,6 +254,7 @@ python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4�
 ```
 
 - 作例の中身は [examples/oogesa/art/art.json](examples/oogesa/art/art.json) の `"film"` に、全部書いてあります。数字を変えて、もう一度動かしてみてください。
+- 絵の枚数が足りず動きが粗い所、カメラが回るのに同じ絵のままの所、書きまちがえた設定の名前は、動かすと ⚠ で知らせます。
 - 大きな明暗の切りかえを数えて、1 秒に 3 回を超えたら知らせます（強い点滅は、見る人の体に障ることがあるため）。
 - まとめて作った声は、`celkit voicecut` で台詞ごとに分け、声の立ち上がりを決めたコマに合わせて置けます。
 - くわしくは [docs/reference.ja.md](docs/reference.ja.md) の「描いた絵と背景だけで撮る」。
@@ -273,6 +274,8 @@ python -m celkit film examples/mawari          # 4. 子ぐまと音を重ねる 
 
 - 自分の作品では、2 の絵を画像 AI か人が描きます。`--bg --nb3 --dry` で、渡す絵と英語の文が出ます。
 - どの絵にも描けない所（二重に見える所）があれば、物の名前と直し方を知らせます。
+- 真ん中に立つ人の絵も、同じカメラで写した人形を下絵にして、画像 AI に描かせられます。Mixamo のファイルは要りません。
+  `python -m celkit previz examples/mawari --keys` で、下絵の紙が出ます（手順は [docs/making.ja.md](docs/making.ja.md) の「回り込む人の絵を描かせる」）。
 - 書き方は [docs/reference.ja.md](docs/reference.ja.md) の「部屋を回り込むカメラの背景」、考え方は [docs/making.ja.md](docs/making.ja.md) の「回り込み」。
 
 ## 解説動画に話し手を入れる（`celkit narrate`）

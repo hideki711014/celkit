@@ -58,7 +58,7 @@ import types as _t
 import webbrowser
 from pathlib import Path
 
-from .util import Before, half, read_json, read_sound, write_json
+from .util import Before, half, need_sound, read_json, read_sound, write_json
 
 PLAYER = Path(__file__).resolve().parent / "player"
 
@@ -636,7 +636,7 @@ def fake_clips(base: Path, sc: dict) -> list[Path | None]:
         f = base / L["file"] if L.get("file") else base / "build" / "voice" / f"{i:02d}_{L.get('who')}.wav"
         old = not L.get("file") and i < len(made) and any(L.get(k) != made[i].get(k) for k in ("who", "text"))
         if f.is_file() and not old:
-            read_sound(f, f"--fake で流す台詞 {i} の声が、", frames=1)       # 読めない音は、話し始める前に知らせる
+            need_sound(f, f"--fake で流す台詞 {i} の声が、")       # 読めない音は、話し始める前に知らせる
         out.append(f if f.is_file() and not old else None)
     return out
 

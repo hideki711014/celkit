@@ -26,6 +26,11 @@ def solid(W: int, H: int, v: float) -> np.ndarray:
 
 # ---------------------------------------------------------------- 集中線
 
+def turn(i: int, a: int, b: int, every: int, n: int) -> int | None:
+    """a コマ目から b コマ目の前まで、n 枚を every コマごとに順に替えて出すときの、コマ i の絵の番号（出ていないコマは None）"""
+    return (i - a) // every % n if a <= i < b else None
+
+
 def lines_map(im: Image.Image, center, W: int, H: int, spread: float = 1.35) -> np.ndarray:
     """集中線の絵（白の上の黒い線。線の中心は絵の真ん中）を、center（画面の横・縦 0〜1）に中心が来るように置いた、かけ合わせる値 (H, W, 3)。
     中心をずらしても画面のはしが欠けないよう、spread 倍に広げてから切る。足りないときは、足りるまで広げる"""

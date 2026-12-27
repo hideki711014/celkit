@@ -16,7 +16,7 @@ import urllib.parse
 from pathlib import Path
 
 from .scene import Scene, check, few, lines_changed, mouth_from, read_lines
-from .util import drop, half, read_json, swap_in
+from .util import drop, half, is_num, read_json, read_sound, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -185,7 +185,7 @@ def extend_audio(audio: Path, info: dict, scene: Path | None = None) -> Path:
 
     def other(name):
         """soundFile: 本編の音ではなく、場面のフォルダの別の音（虫の声だけ、など）。チャンネル数と標本化の速さを本編にそろえる"""
-        z, zr = sf.read(scene / name, dtype="float32")
+        z, zr = read_sound(scene / name, "views の soundFile が、", dtype="float32")
         if zr != sr:
             idx = np.arange(int(len(z) * sr / zr)) * (zr / sr)
             z = np.stack([np.interp(idx, np.arange(len(z)), c) for c in (z.T if z.ndim > 1 else [z])], -1).astype(np.float32)
@@ -268,6 +268,12 @@ def check_lines(scene: Path, data: dict) -> None:
     known = [(v.get("sound"), t.get("sound")) for v, t in zip(V, T)]                 # 前の版の控えには、声の中身の印がない
     if key(V) != key(T) or any(v != t for v, t in known if v and t):
         raise SystemExit(f"声を作り直したあと、口の動きを作り直していません（口と字幕が、声とずれます）。先に {lip}")
+    # 長さは、口の動きを作ったときの声の一覧の長さで比べる（場面のスクリプトで、口の動きの長さ duration を決め直した作品がある）
+    a, b = info.get("duration"), sheet.get("voiceDuration", sheet.get("duration") if sheet.get("from") else None)
+    if is_num(a) and is_num(b) and abs(a - b) > 0.002:
+        if "voiceDuration" in sheet:
+            raise SystemExit(f"声を作り直したあと、口の動きを作り直していません（場面の長さが、{b:g} 秒から {a:g} 秒に変わっています）。先に {lip}")
+        print(f"  ⚠ 場面の長さが、声の一覧（{a:g} 秒）と口の動き（{b:g} 秒）でちがいます。口の動きの長さで撮ります。声を作り直したあとなら、先に {lip}")
     if any(v and not t for v, t in known):
         print(f"  ⚠ 口の動きは前の版の celkit で作ったものなので、いまの声と合っているかを確かめられません。声を替えたあとなら、先に {lip}")
     was, now = sheet.get("from"), mouth_from(data)
@@ -306,7 +312,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             info = page.evaluate("({fps: stage.fps, frames: stage.frames, duration: stage.duration, baseDur: stage.baseDur, events: stage.events, after: stage.after})")
             fps = info["fps"]
             from . import sfx
-            sfx.check([e.get("file") for e in info["events"]], scene, "scene.json の ")
+            sfx.check([e.get("file") for e in info["events"]] + [A["file"] for A in info.get("after") or [] if A.get("file")], scene, "scene.json の ")
             audio = sfx.mix(scene, info["events"], scene / "build" / f"mix{'_' + view if view else ''}.wav")
             if info["events"]:
                 print(f"  効果音 {len(info['events'])} 個を混ぜた → {audio.name}")

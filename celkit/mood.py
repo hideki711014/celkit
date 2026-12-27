@@ -344,13 +344,18 @@ def voice_bursts(path, rng: float = 14.0, gap: float = 0.1) -> list[tuple[float,
     gap 秒より近い山は、大きいほうだけ残す。"""
     import numpy as np
     import soundfile as sf
+    from .util import SILENCE
     y, sr = sf.read(str(path), dtype="float32")
     if y.ndim > 1:
         y = y.mean(1)
     hop = sr // 100
     n = len(y) // hop
+    if not n:
+        return []
     db = np.array([20 * np.log10(np.sqrt((y[i * hop:(i + 1) * hop] ** 2).mean()) + 1e-9) for i in range(n)])
     top = db.max()
+    if top < SILENCE:                                  # 無音なら、どこも「いちばん大きい所」と同じになる
+        return []
     out: list[tuple[float, float]] = []
     for i in range(n):
         if db[i] > top - rng and db[i] >= db[max(0, i - 6):i + 7].max():

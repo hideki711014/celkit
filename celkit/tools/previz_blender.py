@@ -6,6 +6,7 @@
 # (full text: LICENSES/GPL-3.0-or-later.txt). The rest of celkit is MIT.
 """Blender の中で動かす（`python -m celkit previz` から呼ぶ。直接は呼ばない）。
 Mixamo の人（With Skin の FBX）に、Mixamo の動き（Without Skin の FBX でもよい）を当てて、カットごとのカメラで写す。
+job に "doll" があれば、FBX は読まずに、celkit のマネキンを作って写す（build_doll）。
 
     blender -b --factory-startup --python previz_blender.py -- <job.json>
 
@@ -28,7 +29,7 @@ import sys
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
 OUT = job["out"]
@@ -108,8 +109,158 @@ def fit_units(A, B, act, slot):
     return k
 
 
+def lowest(meshes, dg):
+    """体のいちばん低い所（m）"""
+    z = 1e9
+    for m in meshes:
+        e = m.evaluated_get(dg)
+        for c in e.bound_box:
+            z = min(z, (e.matrix_world @ Vector(c)).z)
+    return z
+
+
+def build_doll(D):
+    """celkit のマネキン（job の "doll"。celkit/previz_doll.py が書く）。Mixamo の人と同じ骨の名前・同じ向き（正面 -y、上 z、手を横に広げた形）で作り、
+    形（keys）の間をなめらかにつないで、1 コマずつ、いちばん低い所を床に付ける。"""
+    H = float(D["height"])
+    head = H / float(D["heads"])
+    k = (H - head) / 1.364                       # 体（床からあごまで）の倍率。元の寸法は、背 1.606 m・頭 0.242 m の人
+    P = {"Hips": (0, 0, .86), "Spine": (0, 0, .95), "Spine1": (0, 0, 1.05), "Spine2": (0, 0, 1.16), "Neck": (0, 0, 1.30), "Head": (0, 0, 1.37)}
+    parent = {"Spine": "Hips", "Spine1": "Spine", "Spine2": "Spine1", "Neck": "Spine2", "Head": "Neck", "HeadTop_End": "Head"}
+    tail = {b: a for a, b in parent.items()}
+    chain = ("Shoulder", "Arm", "ForeArm", "Hand", "HandIndex1"), ("UpLeg", "Leg", "Foot", "ToeBase", "Toe_End")
+    side = {"Shoulder": (.03, 0, 1.27), "Arm": (.15, 0, 1.27), "ForeArm": (.39, 0, 1.27), "Hand": (.61, 0, 1.27),
+            "HandIndex1": (.70, -.03, 1.27), "HandPinky1": (.69, .03, 1.27),
+            "UpLeg": (.085, 0, .84), "Leg": (.085, -.005, .46), "Foot": (.085, .02, .075), "ToeBase": (.085, -.11, .02), "Toe_End": (.085, -.17, .02)}
+    for s, x in (("Left", 1), ("Right", -1)):
+        P.update({s + n: (p[0] * x, p[1], p[2]) for n, p in side.items()})
+        for ch, root in zip(chain, ("Spine2", "Hips")):
+            parent[s + ch[0]] = root
+            for a, b in zip(ch, ch[1:]):
+                parent[s + b], tail[s + a] = s + a, s + b
+        parent[s + "HandPinky1"] = s + "Hand"
+    P = {n: Vector(p) * k for n, p in P.items()}
+    P["HeadTop_End"] = Vector((0, 0, H))
+    data = bpy.data.armatures.new("doll")
+    arm = bpy.data.objects.new("doll", data)
+    bpy.context.scene.collection.objects.link(arm)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    made = {}
+    for n, p in P.items():
+        b = made[n] = data.edit_bones.new("mixamorig:" + n)
+        b.head = p
+        b.tail = P[tail[n]] if n in tail else p + (p - P[parent[n]]).normalized() * .05 * k
+    for c, p in parent.items():
+        made[c].parent = made[p]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    parts = []
+
+    def done(bone_name):
+        o = bpy.context.object
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        o.vertex_groups.new(name="mixamorig:" + bone_name).add(range(len(o.data.vertices)), 1, "REPLACE")
+        parts.append(o)
+
+    def ball(at, r, bone_name, sc=(1, 1, 1)):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=1, location=at, segments=32, ring_count=20)
+        bpy.context.object.scale = [r * q for q in sc]
+        done(bone_name)
+
+    def limb(a, b, ra, rb, bone_name):
+        bpy.ops.mesh.primitive_cone_add(radius1=ra, radius2=rb, depth=(b - a).length, vertices=32, location=(a + b) / 2)
+        o = bpy.context.object
+        o.rotation_mode = "QUATERNION"
+        o.rotation_quaternion = Vector((0, 0, 1)).rotation_difference((b - a).normalized())
+        done(bone_name)
+        ball(a, ra, bone_name)
+        ball(b, rb, bone_name)
+
+    def V(x, y, z):
+        return Vector((x, y, z)) * k
+    r = head / 2.16                              # 頭: 横 0.88・前後 1・縦 1.08 の丸に、横顔の向きが分かるだけの鼻
+    ball((0, -.005 * k, H - head / 2), r, "Head", (.88, 1, 1.08))
+    ball((0, -.005 * k - r * .99, H - head / 2 - r * .16), r * .13, "Head", (.7, 1, .9))
+    limb(P["Neck"] - V(0, 0, .02), P["Head"], .042 * k, .04 * k, "Neck")
+    ball(V(0, 0, 1.19), .135 * k, "Spine2", (1.05, .68, .95))
+    bpy.ops.mesh.primitive_cone_add(radius1=.118 * k, radius2=.138 * k, depth=.27 * k, vertices=32, location=V(0, 0, 1.055))
+    bpy.context.object.scale = (1, .7, 1)
+    done("Spine1")
+    ball(V(0, 0, .90), .125 * k, "Hips", (1.05, .78, .75))
+    for s, x in (("Left", 1), ("Right", -1)):
+        q = {n: P[s + n] for n in side}
+        limb(q["Shoulder"], q["Arm"], .045 * k, .043 * k, s + "Shoulder")
+        limb(q["Arm"], q["ForeArm"], .045 * k, .036 * k, s + "Arm")
+        limb(q["ForeArm"], q["Hand"], .036 * k, .027 * k, s + "ForeArm")
+        ball(q["Hand"] + V(.055 * x, 0, 0), .06 * k, s + "Hand", (1, .62, .34))
+        limb(q["Hand"] + V(.02 * x, -.02, 0), q["Hand"] + V(.06 * x, -.075, 0), .015 * k, .012 * k, s + "Hand")
+        limb(q["UpLeg"], q["Leg"], .075 * k, .05 * k, s + "UpLeg")
+        limb(q["Leg"], q["Foot"], .05 * k, .035 * k, s + "Leg")
+        limb(q["Foot"] + V(0, .02, -.03), q["ToeBase"] + V(0, -.02, .012), .042 * k, .034 * k, s + "Foot")
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    bpy.ops.object.shade_smooth()
+    body = bpy.context.object
+    body.name, body.parent = "doll_body", arm
+    body.modifiers.new("doll", "ARMATURE").object = arm
+
+    # 形: 骨ごとに、手を横に広げた形の軸のまわりの回し方を、その骨の軸の回し方に直す
+    axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+    keys, names = D["keys"], sorted({n for K in D["keys"] for n in K["bones"]} | {"Hips"})
+    pb = {n: arm.pose.bones["mixamorig:" + n] for n in names}
+    rest = {n: b.bone.matrix_local.to_quaternion() for n, b in pb.items()}
+
+    def turned(rows):
+        q = Quaternion()
+        for a, deg in rows:
+            q = Quaternion(axes[a], math.radians(deg)) @ q
+        return q
+    qs = [{n: turned(K["bones"].get(n, [])) for n in names} for K in keys]
+    fps = int(job.get("fps", 24))
+    end = keys[-1]["at"]
+    if not job.get("motion_loop"):               # 最後の形のまま、いちばん長いカットの終わりまで立っている
+        end = max([end] + [c["to"] for c in job["cuts"]])
+    frames = []
+    for f in range(max(1, math.ceil(end * fps - 1e-6)) + 1):
+        t = f / fps
+        j = max([i for i, K in enumerate(keys) if K["at"] <= t + 1e-9], default=0)
+        A0, B0 = keys[j], keys[min(j + 1, len(keys) - 1)]
+        u = min(1.0, max(0.0, (t - A0["at"]) / (B0["at"] - A0["at"]))) if B0 is not A0 else 0.0
+        u = u * u * (3 - 2 * u)
+
+        def mix(a, b):
+            return a + (b - a) * u
+        rot = {n: qs[j][n].slerp(qs[min(j + 1, len(keys) - 1)][n], u) for n in names}
+        rot["Hips"] = Quaternion((0, 0, 1), math.radians(mix(A0["face"], B0["face"]))) @ rot["Hips"]
+        for n, b in pb.items():
+            b.rotation_mode = "QUATERNION"
+            b.rotation_quaternion = rest[n].inverted() @ rot[n] @ rest[n]
+        pb["Hips"].location = (0, 0, 0)
+        bpy.context.view_layer.update()
+        feet = sum((arm.pose.bones[f"mixamorig:{s}Foot"].head for s in ("Left", "Right")), Vector()) / 2
+        low = lowest([body], bpy.context.evaluated_depsgraph_get())
+        pl = mix(A0["plant"], B0["plant"])       # 1 なら両足の真ん中を、0 なら腰を、立つ所に置く
+        loc = Vector((mix(A0["move"][0], B0["move"][0]) - feet.x * pl, mix(A0["move"][1], B0["move"][1]) - feet.y * pl,
+                      mix(A0["lift"], B0["lift"]) - low))
+        frames.append(({n: b.rotation_quaternion.copy() for n, b in pb.items()}, rest["Hips"].inverted() @ loc))
+    for f, (rot, loc) in enumerate(frames):      # キーは、全部の形が決まってから打つ（打ちながら測ると、打った動きが先に当たって、測る形が変わる）
+        for n, b in pb.items():
+            b.rotation_quaternion = rot[n]
+            b.keyframe_insert("rotation_quaternion", frame=f)
+        pb["Hips"].location = loc
+        pb["Hips"].keyframe_insert("location", frame=f)
+    say(f"celkit のマネキン: 背 {H:g} m・{float(D['heads']):g} 頭身、形 {len(keys)} つ、{len(frames)} コマ")
+    return arm, [body], arm.animation_data.action
+
+
 def load():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    if job.get("doll"):
+        return build_doll(job["doll"])
     bpy.ops.import_scene.fbx(filepath=job["character"])
     A = next((o for o in bpy.data.objects if o.type == "ARMATURE"), None)
     if A is None:
@@ -167,26 +318,17 @@ def jpos():
     return out
 
 
-def lowest(dg):
-    z = 1e9
-    for m in MESHES:
-        e = m.evaluated_get(dg)
-        for c in e.bound_box:
-            z = min(z, (e.matrix_world @ Vector(c)).z)
-    return z
-
-
 # 動き全体: 関節の 3D の位置と、体の一番低い所（床の高さを決める）
 rows, lows = [], []
 for f in range(F0, F1 + 1):
     sc.frame_set(f)
     rows.append({n: list(v) for n, v in jpos().items()})
-    lows.append(lowest(bpy.context.evaluated_depsgraph_get()))
+    lows.append(lowest(MESHES, bpy.context.evaluated_depsgraph_get()))
 srt = sorted(lows)
-FLOOR = srt[len(srt) // 10]             # 1 割の点（踊りの間、どちらかの足はたいてい床についている）
+FLOOR = 0.0 if job.get("doll") else srt[len(srt) // 10]   # 1 割の点（踊りの間、どちらかの足はたいてい床についている）。マネキンは、もう床に合わせてある
 spread = srt[len(srt) * 9 // 10] - FLOOR
 say(f"動き {F0}〜{F1} コマ（{(F1 - F0) / FPS:.2f} 秒）。床の高さ {FLOOR:.3f} m、体の一番低い所の 9 割の点との差 {spread * 100:.1f} cm")
-if spread > 0.08:
+if spread > 0.08 and not job.get("doll"):
     say(f"注意: 体の一番低い所が {spread * 100:.0f} cm 上下する（跳ぶ動きでなければ、足が浮いている）")
 for r in rows:
     for n in r:
@@ -503,6 +645,9 @@ def color_parts():
 if job.get("keys"):
     color_parts()
     sh.show_shadows = False
+    if job.get("doll"):
+        sh.use_world_space_lighting = False   # 光をカメラに付ける（カメラが人のまわりを回っても、顔のはだ色が暗く沈まない）
+        sh.studiolight_rotate_z = 0.0
     for o in bpy.data.objects:
         if o.type == "MESH" and o not in MESHES and not o.get("celkit_prop"):
             o.hide_render = True          # 床と床の線・場所の形は写さない（手に持つ物は写す）

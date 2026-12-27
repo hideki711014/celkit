@@ -4,7 +4,8 @@
 Blender（4.2 以上。4.5 で確かめた）を裏で動かして、art/art.json の "previz" に書いたカットを、カットごとのカメラで写す。
 
     "previz": {
-      "character": "src/mixamo/Y Bot.fbx",          人（Mixamo で With Skin でダウンロードした FBX。art/ からの場所か、フルパス）
+      "character": "src/mixamo/Y Bot.fbx",          人（Mixamo で With Skin でダウンロードした FBX。art/ からの場所か、フルパス）。
+                                                    "builtin:doll" なら、Mixamo の要らない celkit のマネキン（立つ・手を振るなど。celkit/previz_doll.py）
       "motion": "src/mixamo/Hip Hop Dancing.fbx",   動き（Without Skin でよい。書かなければ character の中の動き）
       "fps": 24, "size": [1920, 1080],              コマの速さと、写す大きさ（場面の絵と同じにする）
       "beats": {"bpm": 104.6, "offset": 0.31},      拍（書かなければ、腰の上下から測る）
@@ -86,6 +87,28 @@ def _path(art: Path, p: str | None) -> str | None:
     if not q.is_file():
         raise SystemExit(f"ファイルがありません: {q}\n  Mixamo からダウンロードして、そこに置いてください（celkit/previz.py の先頭の説明）")
     return str(q)
+
+
+def person(art: Path, cfg: dict) -> dict:
+    """人形を写すときに Blender へ渡す、人と動き。previz・--keys・--inbetween の 3 つが同じものを使う"""
+    from . import previz_doll as DOLL
+    c, m = cfg.get("character"), cfg.get("motion")
+    if not c:
+        raise SystemExit("previz の character（人）がありません。Mixamo の人の FBX の場所か、\"builtin:doll\"（Mixamo の要らない celkit のマネキン。"
+                         "書き方は celkit/previz_doll.py の先頭）を書いてください。\n  部屋を回り込むカメラ（previz.bg.rooms）の背景だけなら、"
+                         "python -m celkit previz <場面> --bg で撮ります")
+    if not isinstance(c, str) or (m and not isinstance(m, str)):
+        raise SystemExit("previz の character と motion は、ファイルの場所を文字で書いてください（\"src/mixamo/Y Bot.fbx\" など）")
+    if c.startswith("builtin:"):
+        if c != DOLL.BUILTIN:
+            raise SystemExit(f"previz の character「{c}」はありません（使えるのは {DOLL.BUILTIN}）")
+        if m:
+            raise SystemExit(f"{DOLL.BUILTIN} に、motion（Mixamo の動き）は使えません（骨の向きがちがうので、動きがくずれます）。"
+                             "動きは doll の poses に書くか、character を Mixamo の人の FBX にしてください")
+        return {"character": c, "motion": None, "doll": DOLL.spec(cfg)}
+    if cfg.get("doll"):
+        raise SystemExit(f"previz の doll は、character が \"{DOLL.BUILTIN}\" のときだけ使います（いまの character は {c}）")
+    return {"character": _path(art, c), "motion": _path(art, m)}
 
 
 def measure_beats(motion: dict, lo=80.0, hi=125.0) -> dict:
@@ -195,6 +218,7 @@ def run_blender(job: dict, out: Path, name: str = "job.json", tool: Path = TOOL)
     if not blender:
         raise SystemExit("Blender が見つかりません。Blender（4.2 以上）を入れるか、環境変数 CELKIT_BLENDER に blender の場所を書いてください")
     jp = out / name
+    out.mkdir(parents=True, exist_ok=True)
     jp.write_text(json.dumps(job, ensure_ascii=False, indent=1), encoding="utf-8")
     proc = subprocess.Popen([blender, "-b", "--factory-startup", "--python", str(tool), "--", str(jp)],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -237,14 +261,11 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     cuts = cfg.get("cuts", [])
     if not cuts:
         raise SystemExit("previz の cuts がありません")
-    job = {"character": _path(art, cfg.get("character")), "motion": _path(art, cfg.get("motion")),
+    job = {**person(art, cfg),
            "fps": cfg.get("fps", 24), "size": [W, H], "out": str(out), "only": only, "cuts": cuts,
            "grid": cfg.get("grid", 0.5), "motion_loop": bool(cfg.get("motion_loop")),
            "floor": cfg.get("floor", True), "props": cfg.get("props"),
            "set": cfg.get("set") if cfg.get("show_set") else None}
-    if not job["character"]:
-        raise SystemExit("previz の character（人の FBX）がありません。部屋を回り込むカメラ（previz.bg.rooms）だけの場面は、"
-                         "python -m celkit previz <場面> --bg で撮ります")
     print(f"[previz] {len(cuts)} カット、{W}×{H}、{job['fps']} コマ/秒 → {out}")
     for c in cuts:
         print(f"  {c['name']}: 動きの {c['from']}〜{c['to']} 秒、カメラ {json.dumps(c['camera'], ensure_ascii=False)}"
@@ -256,8 +277,9 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     motion = json.loads((out / "motion.json").read_text())
     fps = motion["fps"]
     dur = (motion["f1"] - motion["f0"]) / fps
-    beats = cfg.get("beats") or measure_beats(motion)
-    if not cfg.get("beats"):
+    doll = "doll" in job                              # マネキンの動きは、時刻を自分で書いたもの。拍は測らない
+    beats = cfg.get("beats") or ({"bpm": None, "offset": 0.0, "rms_ms": None, "dips": []} if doll else measure_beats(motion))
+    if not cfg.get("beats") and not doll:
         if beats.get("bpm"):
             print(f"  拍（腰の沈み {len(beats['dips'])} か所から測った）: {beats['bpm']} BPM（1 拍 {60 / beats['bpm']:.3f} 秒）、"
                   f"最初の拍 {beats['offset']} 秒、沈みと拍のずれ 平均 {beats['rms_ms']} ms"

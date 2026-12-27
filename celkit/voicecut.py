@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .util import Before, half
+from .util import Before, half, read_sound
 
 HOP = 0.01        # 秒
 
@@ -112,7 +112,7 @@ def run(src: Path, split: bool = False, gap: float = 0.1) -> Path:
         use, rest = src.with_name(src.stem + "_voice.wav"), src.with_name(src.stem + "_rest.wav")
         split_voice(src, use, rest)
         print(f"  声 → {use}\n  ほかの音 → {rest}")
-    y, sr = sf.read(str(use), always_2d=True)
+    y, sr = read_sound(use, always_2d=True)
     segs = spoken(y, sr, gap=gap)
     if not segs:
         raise SystemExit("声の鳴っている所が見つかりませんでした")
