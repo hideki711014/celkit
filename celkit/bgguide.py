@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig, _same_file
-from .util import LONG_4K, Before, alpha_of, in_order, is_num, read_json, write_json
+from .util import LONG_4K, Before, alpha_of, in_order, is_num, off_by, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -602,7 +602,7 @@ def place(rec: dict, P: dict, img: Path, art_cfg: dict, frame_fit: str | None) -
     S, ox, oy = _fit(art_cfg, W, H, frame_fit, pw, ph)
     k = max(w / (pw * S), h / (ph * S))   # 返ってくる絵の縦横比は、頼んだ比と 1% ほど違う（16:9 で 2752×1536 など）。足りない側に合わせる
     return {"overscan": round(k, 5), "move": [round(x + w / 2 - (pw / 2 * S + ox - W / 2) * k, 1), round(y + h / 2 - (ph / 2 * S + oy - H / 2) * k, 1)],
-            "off": (pw / ph) / (w / h) - 1, "px": pw, "blur": P["need"] / pw}
+            "off": off_by((pw, ph), (w, h)), "px": pw, "blur": P["need"] / pw}
 
 
 def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
@@ -776,7 +776,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
                 raise SystemExit(f"bgs の {k} の {p} がありません")
         if rough:
             with Image.open(rough) as im:
-                off = (im.width / im.height) / (P["rect"][2] / P["rect"][3]) - 1
+                off = off_by(im.size, P["rect"][2:])
             if abs(off) > 0.02:
                 print(f"    ⚠ 下絵 {rough.name} の縦横比が {P['aspect']} と {abs(off):.0%} 違います。図に合わせて描き直してください")
         text = prompt(r, P, B, S, [k for k, _ in imgs])

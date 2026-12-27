@@ -57,7 +57,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
-from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, must_know, read_kept, save_made, tell_small, unmark, write_json
+from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, must_know, off_by, read_kept, save_made, tell_small, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -438,8 +438,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
                     raise SystemExit(f"{r} の {n} の絵がありません（{bg_dir / f'{r}_{n}.png'}）")
             else:
                 w, h = Image.open(p).size
-                a, b = w / h, v["size"][0] / v["size"][1]
-                if abs(a / b - 1) > 0.015:
+                if abs(off_by((w, h), v["size"])) > 0.015:
                     raise SystemExit(f"{p.name} の縦横比（{w}×{h}）が、下絵（{v['size'][0]}×{v['size'][1]}）と違います。切らずに、下絵と同じ {v['aspect']} で描き直す")
                 if kind == "card" and Image.open(p).mode not in ("RGBA", "LA") and alpha_of(Image.open(p)) is None:
                     raise SystemExit(f"{p.name} は、透明な地の PNG か、緑の地の絵（{r}_{n}_green.png。緑の物は _magenta.png）にする")

@@ -53,7 +53,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .previz import shot_frames
-from .util import Before, Steps, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, tell_small, write_json
+from .util import Before, Steps, in_order, is_num, lacking, must_have, must_know, off_by, open_image, print_of, read_kept, tell_small, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -576,13 +576,19 @@ def raw_sheet(art: Path, name: str, what: str) -> Path:
 def misfit(S: dict, raw: Path) -> str:
     """描けた紙の縦横比が、下絵の紙と違うか（違えば、わけの文）。違う紙を下絵の大きさにのばすと、絵がゆがみ、ます目からもずれる"""
     w, h = open_image(raw).size
-    if abs(w / h * S["size"][1] / S["size"][0] - 1) <= 0.03:
+    if abs(off_by((w, h), S["size"])) <= 0.03:
         return ""
     return (f"描けた紙 {raw} は {w}×{h} で、いまの下絵の紙（{S['aspect']}）と縦横比が違うので、置きませんでした"
             "（のばして合わせると、絵がゆがみます。もう置いてある絵は、そのままです）。\n"
             "    描いたあとでカメラや人形を変えて、下絵の紙の並びが変わったときも、こうなります。"
             f"置き直すなら、いまの下絵の紙を渡して、縦横比 {S['aspect']} で描き直してください。\n"
             f"    {S['aspect']} を選べない道具なら、{OTHER_ASPECTS}て、下絵の紙から作り直します（描けた紙に余白を足して縦横比だけを合わせると、ます目からずれます）")
+
+
+def no_redo(redo) -> None:
+    """--place と一緒に書いた --redo は使わない（名前は、先に確かめておく）"""
+    if redo:
+        print(f"  --redo は、描き直すときの指定です。--place は、置ける紙を全部置きます（{'・'.join(redo)} だけを置くなら --only {' '.join(redo)}）")
 
 
 OTHER_ASPECTS = 'previz の draw に、選べる比を "aspects": ["1:1", "4:3", "3:2", "16:9"] のように書い'
@@ -677,9 +683,10 @@ def tell_undrawn(art: Path, out: Path, name: str, cut: str, rows: list, n: int, 
     if not lost:
         return ""
     head = min((i for i, nm in rows if (art / "src" / "draw" / f"{name}_{nm}.png").exists()), default=n)      # 絵が出はじめるコマ
-    names = "・".join(nm[len(cut):] for _, nm in lost[:6]) + ("、ほか" if len(lost) > 6 else "")
+    keys_first = sorted(lost, key=lambda r: not re.search(r"k\d+$", r[1]))      # 先に要るのは原画。中割りの名前にうもれさせない
+    names = "・".join(f"{name}_{nm}.png" for _, nm in keys_first[:6]) + ("、ほか" if len(lost) > 6 else "")
     late = head > lost[0][0]                           # いちばん前の絵がない
-    return (f"{cut}: まだない絵が {len(lost)} 枚あります（{names}。art/src/draw/{name}_<絵>.png）。"
+    return (f"{cut}: まだない絵が {len(lost)} 枚あります（art/src/draw/ の {names}）。"
             + (f"コマ {lost[0][0]}〜{head - 1} は{first}になります" if late else "")
             + ("" if late and all(i < head for i, _ in lost) else ("。ほかは、" if late else "") + "次の絵が出るまで、前の絵のまま写します"))
 
@@ -964,7 +971,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
     from .previz import load_cfg, person, run_blender
     if put:
-        nb3, clean, redo = False, False, None
+        nb3, clean = False, False
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
@@ -976,6 +983,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     groups = sheet_groups(cfg, fps)
     must_know(only, [*(g["cut"] for g in groups.values()), *groups], what="previz の keys（原画を置く時刻）")
     must_know(redo, groups, "--redo", "previz の keys（原画の紙）")
+    redo = no_redo(redo) if put else redo
     if only:
         groups = {k: v for k, v in groups.items() if k in only or v["cut"] in only}
     idx = {k: v for k, v in key_indices(cfg, fps).items() if k in {g["cut"] for g in groups.values()}}

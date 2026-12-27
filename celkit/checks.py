@@ -59,7 +59,7 @@ KNOWN = {
     "previz.finish": _w("tint rim shadow"),
     "previz.finish.tint": _w("light shadow amount"),
     "previz.finish.rim": _w("color width line strength"),
-    "previz.finish.shadow": _w("color soft"),
+    "previz.finish.shadow": _w("color soft painted"),
     "bgs": _w("say style margin layers"),
     "bgs.layer": _w("say rough ground aspect margin"),
 }
@@ -162,10 +162,14 @@ def art_names(D) -> list[str]:
                 out += odd("previz.camera", C.get(k), f"{who} の {k}")
         out += odd("previz.bg", Z.get("bg"), "previz の bg")
         out += odd("previz.draw", Z.get("draw"), "previz の draw")
-        out += odd("previz.finish", Z.get("finish"), "previz の finish")
-        for n, F in _named(Z.get("finish")):
-            if f"previz.finish.{n}" in KNOWN:
-                out += odd(f"previz.finish.{n}", F, f"previz の finish の {n}")
+        E = Z.get("edit") if isinstance(Z.get("edit"), dict) else {}
+        looks = [("previz", Z), *((f"previz の edit.cuts の {n}", C) for n, C in _named(E.get("cuts")))]
+        looks += [(f"previz の edit.try の {g} の {n}", V) for g, G in _named(E.get("try")) for n, V in _named(G.get("variants"))]
+        for who, D_ in looks:
+            out += odd("previz.finish", D_.get("finish"), f"{who} の finish")
+            for n, F in _named(D_.get("finish")):
+                if f"previz.finish.{n}" in KNOWN:
+                    out += odd(f"previz.finish.{n}", F, f"{who} の finish の {n}")
     B = D.get("bgs")
     out += odd("bgs", B, "bgs")
     for n, S in _named((B or {}).get("layers") if isinstance(B, dict) else None):

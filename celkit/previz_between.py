@@ -36,7 +36,7 @@ from PIL import Image, ImageDraw
 
 from .util import Before, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
-                          draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, off_pitch, old_times, out_of_step,
+                          draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, no_redo, off_pitch, old_times, out_of_step,
                           raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_up, tell_wide, tell_yet, trail_words, view_words)
 
 
@@ -263,7 +263,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
     from .previz import load_cfg, person, run_blender
     if put:
-        nb3, redo = False, None
+        nb3 = False
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
@@ -284,6 +284,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     gaps = gaps_of(cfg, key_sheets, step)
     names = [f"{a['name']}-{b['name']}" for S in key_sheets.values() for a, b in zip(S["cells"], S["cells"][1:])]
     must_know(redo, names, "--redo", "原画の間")
+    redo = no_redo(redo) if put else redo
     if only:
         lost = [o for o in only if o not in mine and o not in names]
         if lost:

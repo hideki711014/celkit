@@ -75,7 +75,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import Steps, alpha_of, is_num, load_made, must_know, read_json, readable, save_made
+from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -620,7 +620,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     for c, L, fs in cels:                    # width と at は、絵ごとの幅と真ん中で効く
         if fs:
             wh = {f: Image.open(scene / "art" / f).size for f in dict.fromkeys(fs)}
-            odd = [f for f, (w, h) in wh.items() if abs(h / w * wh[fs[0]][0] / wh[fs[0]][1] - 1) > 0.01]
+            odd = [f for f, (w, h) in wh.items() if abs(off_by((h, w), wh[fs[0]][::-1])) > 0.01]
             if odd:
                 print(f"  ⚠ {c.name} の層 {L['name']}: 縦と横の比がちがう絵が混ざっています（{fs[0]} {'×'.join(map(str, wh[fs[0]]))}、{odd[0]} {'×'.join(map(str, wh[odd[0]]))}）。"
                       "絵の幅を width に合わせ、真ん中を at に置くので、絵が替わると大きさと足もとが変わります。同じ大きさの台紙に描いた、切り抜く前の絵を使ってください")

@@ -46,7 +46,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, must_know, read_json, tell_small, write_json
+from .util import is_num, must_know, off_by, read_json, tell_small, write_json
 
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
@@ -653,7 +653,7 @@ def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
         w, h = spec.get("size") or im.size
     (wide, dark, placed), by, where = shown_wide(scene, cfg, name), {}, "画面で"
     if (w < page[0] or h < page[1]) and (dark or not placed):      # 画面の台紙より小さく書き出した絵は、のばされずに、左上に寄せて置かれる
-        same = abs(w / h * page[1] / page[0] - 1) <= 0.03
+        same = abs(off_by((w, h), page)) <= 0.03
         px = [k for k in ("at", "foot", "camera", "split", "props") if spec.get(k)]
         print(f"  ⚠ {name}: 灯りの組は {w}×{h} で、画面の台紙（{page[0]}×{page[1]}）より小さいので、まわりが黒く見えます"
               + (f"（{'・'.join(f'{k}に {v:.0f} px' for k, v in dark.items())}）" if dark else "") + "。"
@@ -665,7 +665,7 @@ def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
     for rel in dict.fromkeys([spec["base"], *spec["off"].values()]):
         with Image.open(scene / "art" / rel) as im:
             by.setdefault(im.size, []).append(scene / "art" / rel)
-    odd = [f"{p.name} は {a}×{b}" for (a, b), ps in by.items() for p in ps if abs(a / b * h / w - 1) > 0.03]
+    odd = [f"{p.name} は {a}×{b}" for (a, b), ps in by.items() for p in ps if abs(off_by((a, b), (w, h))) > 0.03]
     if odd:                                            # 縦と横を別々の倍率でのばすので、灯りや物の場所が元の絵とずれる
         print(f"  ⚠ {name}: 書き出す大きさ（{w}×{h}）と縦横比が違う絵があります（{'・'.join(odd)}）。のばして合わせるので、形と場所が元の絵とずれます。同じ縦横比で描き直してください")
     tall = wide * h / w

@@ -9,8 +9,11 @@
     "previz": {
       "finish": {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},   人物に掛ける色（明るい所・影の所・掛ける強さ）
                  "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},   ふちの光（線の内側に width px。line は線の太さ。0 で消す）
-                 "shadow": {"color": "#aba8ca", "soft": 1.0}}             人物の影の色（日なたに掛ける）とぼかし（px）
+                 "shadow": {"color": "#aba8ca", "soft": 1.0,              人物の影の色（日なたに掛ける）とぼかし（px）
+                            "painted": true}}   背景にもう描かれた影の所を、二重に暗くしない。暗い色の模様の床で影がとぎれるなら false
     }
+
+同じ色・ふちの光・影は、撮影と編集（--edit。celkit/previz_edit.py）の動画にも入る（Look が、両方の入れ方）。
 
 出すもの（art/src/previz/finish/）: finish.mp4（1920×1080、音なし）。`--dry` なら、カットごとのはじめ・まん中・終わりのコマだけを
 stills/ に出す（色や影を決めるとき）。
@@ -20,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -32,18 +36,21 @@ from .util import Steps, hex_rgb, is_num, must_know, read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
        "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
-       "shadow": {"color": "#aba8ca", "soft": 1.0}}
+       "shadow": {"color": "#aba8ca", "soft": 1.0, "painted": True}}
 
 
-def finish_of(cfg: dict) -> dict:
+def finish_of(cfg: dict, at: str = "previz の finish") -> dict:
     """仕上げの設定（previz.finish）。書いていない所は既定にして、色と数の書きまちがいを知らせて止まる"""
     F = cfg.get("finish") or {}
     out = {k: {**d, **{a: v for a, v in (F.get(k) or {}).items() if v is not None}} for k, d in DEF.items()}
     for k, d in DEF.items():
         for a, eg in d.items():
-            where, v = f"previz の finish.{k}.{a}", out[k][a]
+            where, v = f"{at}.{k}.{a}", out[k][a]
             if isinstance(eg, str):
                 hex_rgb(v, where, eg)
+            elif isinstance(eg, bool):
+                if not isinstance(v, bool):
+                    raise SystemExit(f"{where} は、true か false で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
             elif not is_num(v) or v < 0:
                 raise SystemExit(f"{where} は、{eg} のように、0 以上の数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
     return out
@@ -135,12 +142,12 @@ def tint(rgb, a, light, shadow, amount=0.7):
 
 
 def _shift(a, d: int):
-    """a を横に d px ずらす（+ は右へ。はみ出しは 0）"""
+    """a を横に d px ずらす（+ は右へ）。はみ出しは、はしの値をのばす（画面のはしで切れた人物の、はしの縦の線が光らないように）"""
     if d == 0:
         return a
     if d > 0:
-        return np.pad(a, ((0, 0), (d, 0)), constant_values=0)[:, :-d]
-    return np.pad(a, ((0, 0), (0, -d)), constant_values=0)[:, -d:]
+        return np.pad(a, ((0, 0), (d, 0)), mode="edge")[:, :-d]
+    return np.pad(a, ((0, 0), (0, -d)), mode="edge")[:, -d:]
 
 
 def rim(rgb, a, side: int, R: dict):
@@ -167,10 +174,11 @@ BONES = [("Hips", "Spine1"), ("Spine1", "Spine2"), ("Spine2", "Neck"), ("Neck", 
          ("Hips", "RightUpLeg"), ("RightUpLeg", "RightLeg"), ("RightLeg", "RightFoot"), ("RightFoot", "RightToeBase"), ("RightToeBase", "RightToe_End")]
 
 
-def shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors):
+def shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors, mid=None):
     """人物の影（0〜1、画面の大きさ）。描いた絵の 1 点ずつに、いちばん近い人形の骨の奥行きを借りて 3D の点にし、
     日と反対の向きに床まで落として画面に写す（影の形は描いた絵のまま。人形からは奥行きだけを借りる）。
-    J: そのコマの人形の関節 {名前: [x, y, z]}。sun: (方位, 高さ) 度。floors: [(x0, x1, y0, y1, z)]"""
+    J: そのコマの人形の関節 {名前: [x, y, z]}。sun: (方位, 高さ) 度。floors: [(x0, x1, y0, y1, z)]。
+    mid: カメラの向きの先が写る所（px。撮影台の T.B. でずれる。書かなければ画面のまん中）"""
     out = np.zeros((H, W), np.float32)
     bones = [(np.array(J[p], float), np.array(J[c], float)) for p, c in BONES if p in J and c in J]
     if not bones or not floors:
@@ -178,39 +186,49 @@ def shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors):
     az, el = math.radians(sun[0]), math.radians(max(1.0, sun[1]))
     v = np.array([math.cos(az) / math.tan(el), math.sin(az) / math.tan(el), 1.0])   # 床から日の方へ 1 m 上がるごとの向き
     f = lens / 36.0 * W
+    cx, cy = mid or (W / 2, H / 2)
 
     def proj(P):
         q = P - pos
         z = q @ fw
-        return (q @ rt) / z * f + W / 2, H / 2 - (q @ up) / z * f, z
+        return (q @ rt) / z * f + cx, cy - (q @ up) / z * f, z
     ys, xs = np.nonzero(a > 0.35)
     if len(xs) == 0:
         return out
     # 1 画素を 2×2 に分けて落とす（床で引き伸ばされても穴があかないように）
-    px = np.stack([(xs[:, None] + 0.5 + np.array([-0.25, 0.25, -0.25, 0.25])).ravel(),
-                   (ys[:, None] + 0.5 + np.array([-0.25, -0.25, 0.25, 0.25])).ravel()], 1)
-    best = np.full(len(px), np.inf)
-    depth = np.zeros(len(px))
-    for A, B in bones:
-        ax, ay, az_ = proj(A)
-        bx, by, bz = proj(B)
-        d = np.array([bx - ax, by - ay])
-        L2 = max(1e-6, d @ d)
-        t = np.clip(((px[:, 0] - ax) * d[0] + (px[:, 1] - ay) * d[1]) / L2, 0, 1)
-        dist = (px[:, 0] - ax - t * d[0]) ** 2 + (px[:, 1] - ay - t * d[1]) ** 2
-        k = dist < best
-        best[k] = dist[k]
-        depth[k] = (az_ + t * (bz - az_))[k]
-    P = pos[None, :] + depth[:, None] * (fw[None, :] + ((px[:, 0] - W / 2) / f)[:, None] * rt[None, :]
-                                          - ((px[:, 1] - H / 2) / f)[:, None] * up[None, :])
-    for x0, x1, y0, y1, z in floors:
-        h = np.maximum(P[:, 2] - z, 0)
-        F = P - h[:, None] * v[None, :]
-        F[:, 2] = z
-        ok = (F[:, 0] >= x0) & (F[:, 0] <= x1) & (F[:, 1] >= y0) & (F[:, 1] <= y1)
-        sx, sy, zf = proj(F[ok])
-        k = (zf > 0.05) & (sx >= 0) & (sx < W) & (sy >= 0) & (sy < H)
-        out[sy[k].astype(int), sx[k].astype(int)] = 1.0
+    dots = np.stack([(xs[:, None] + 0.5 + np.array([-0.25, 0.25, -0.25, 0.25])).ravel(),
+                     (ys[:, None] + 0.5 + np.array([-0.25, -0.25, 0.25, 0.25])).ravel()], 1)
+    seen = [(proj(A), proj(B)) for A, B in bones]
+
+    def drop(px):
+        """点のかたまり px の影が落ちる画面の (縦, 横)。床ごとに"""
+        best = np.full(len(px), np.inf)
+        depth = np.zeros(len(px))
+        for (ax, ay, az_), (bx, by, bz) in seen:
+            d = np.array([bx - ax, by - ay])
+            L2 = max(1e-6, d @ d)
+            t = np.clip(((px[:, 0] - ax) * d[0] + (px[:, 1] - ay) * d[1]) / L2, 0, 1)
+            dist = (px[:, 0] - ax - t * d[0]) ** 2 + (px[:, 1] - ay - t * d[1]) ** 2
+            k = dist < best
+            best[k] = dist[k]
+            depth[k] = (az_ + t * (bz - az_))[k]
+        P = pos[None, :] + depth[:, None] * (fw[None, :] + ((px[:, 0] - cx) / f)[:, None] * rt[None, :]
+                                              - ((px[:, 1] - cy) / f)[:, None] * up[None, :])
+        hit = []
+        for x0, x1, y0, y1, z in floors:
+            h = np.maximum(P[:, 2] - z, 0)
+            F = P - h[:, None] * v[None, :]
+            F[:, 2] = z
+            ok = (F[:, 0] >= x0) & (F[:, 0] <= x1) & (F[:, 1] >= y0) & (F[:, 1] <= y1)
+            sx, sy, zf = proj(F[ok])
+            k = (zf > 0.05) & (sx >= 0) & (sx < W) & (sy >= 0) & (sy < H)
+            hit.append((sy[k].astype(int), sx[k].astype(int)))
+        return hit
+
+    with ThreadPoolExecutor(4) as pool:                # 小さなかたまりに分けると、大きく写る人物でも速い（結果は同じ）
+        for hit in pool.map(drop, (dots[i:i + (1 << 15)] for i in range(0, len(dots), 1 << 15))):
+            for at in hit:
+                out[at] = 1.0
     return np.asarray(Image.fromarray((out * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)), np.float32) / 255
 
 
@@ -231,13 +249,52 @@ def sun_side(pos, fw, rt, sun) -> int:
     return -1 if s @ rt < 0 else 1
 
 
+class Look:
+    """人物の色・ふちの光・床の影の入れ方（--finish と --edit で同じ）。cam は、カメラの (pos, fw, rt, up, lens)"""
+
+    def __init__(self, cfg: dict, at: str = "previz の finish"):
+        F, self.sun = finish_of(cfg, at), sun_of(cfg)
+        self.light, self.shade, self.amount = _rgb(F["tint"]["light"]), _rgb(F["tint"]["shadow"]), float(F["tint"]["amount"])
+        self.edge, self.dark, self.soft = F["rim"], _rgb(F["shadow"]["color"]), float(F["shadow"]["soft"])
+        self.painted = F["shadow"]["painted"]
+        self.floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in (cfg.get("set") or {}).get("items") or [] if it.get("type") == "floor"]
+        self.casts = bool((self.dark < 1).any() and self.floors)
+
+    def color(self, rgb, a):
+        return tint(rgb, a, self.light, self.shade, self.amount)
+
+    def rim(self, rgb, a, cam):
+        return rim(rgb, a, sun_side(*cam[:3], self.sun), self.edge)
+
+    def cast(self, a, cam, J, mid=None) -> np.ndarray:
+        """人物 a（画面に置いた濃さ）が床に落とす影（0〜1）"""
+        sm = shadow_mask(a, *cam, a.shape[1], a.shape[0], J, self.sun, self.floors, mid)
+        if self.soft > 0:
+            sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(self.soft)), np.float32) / 255
+        return sm
+
+    def lit(self, bg):
+        """影を落としてよい所（1）と、もう影が描かれている所（0）。painted が false なら、どこにも落とす"""
+        return lit_factor(bg) if self.painted else 1.0
+
+    def ground(self, bg, sm, lit=None):
+        """背景に影 sm を落とす（lit: self.lit(bg)）"""
+        return bg * (1 - (sm * (self.lit(bg) if lit is None else lit))[..., None] * (1 - self.dark))
+
+
+def tell_floor(looks: list) -> None:
+    """影を入れたいのに、影を落とす床がないときの知らせ。looks: Look か None の並び"""
+    if any(L and (L.dark < 1).any() and not L.floors for L in looks):
+        print('  床の影は入りません（previz の set の items に、影を落とす床 {"type": "floor", "x": [-3, 3], "y": [-3, 3], "z": 0} がありません。'
+              "箱で作った床なら、上の面より 0.001 低い z で足します）")
+
+
 def run(scene: Path, only=None, dry: bool = False) -> None:
     from .render import Frames
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene)
-    S = cfg.get("set") or {}
-    Fz, sun = finish_of(cfg), sun_of(cfg)
+    look = Look(cfg)
     out = art / "src" / "previz"
     bgd = out / "bg"
     fin = out / "finish"
@@ -248,12 +305,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください", need=("cuts", "over", "offset"))
     ox, oy = meta["offset"]
     mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください", need=("joints",))
-    floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
     must_know(only, [c["name"] for c in cfg["cuts"]], what="previz の cuts ")
     tell_sheets(cfg, out, only)
     seq = douga_seq(cfg, out, only)
-    light, shad = _rgb(Fz["tint"]["light"]), _rgb(Fz["tint"]["shadow"])
-    scol = _rgb(Fz["shadow"]["color"])
     cuts = [c for c in cfg["cuts"] if not only or c["name"] in only]
     if not all(plate_path(bgd, c["name"], 0) for c in cuts):
         raise SystemExit("背景の写しがありません。先に celkit previz <場面> --bg で背景を作る")
@@ -263,6 +317,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         if note:
             print(f"  ⚠ {note}")
     print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+    tell_floor([look])
     cache = {}
     with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:
         for cut in cuts:
@@ -276,8 +331,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                 if pick is not None and (i >= n or ii not in pick):
                     continue
                 if cut["camera"].get("tb"):
-                    raise SystemExit(f"{cn}: tb（撮影台の T.B.）のカットは、この仕上げではまだ写せません（影の位置がずれる）。--edit を使う")
-                pos, fw, rt, up, lens = cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps))
+                    raise SystemExit(f"{cn}: tb（撮影台の T.B.）のカットは、この仕上げではまだ写せません（影の位置がずれる）。--edit を使う（色・ふちの光・影も入ります）")
+                cam = cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps))
                 bg = np.asarray(Image.open(plate_path(bgd, cn, ii)).convert("RGB").resize((W, H)), np.float32) / 255
                 ks = [x for x in have if x[0] <= ii]
                 if ks:
@@ -285,16 +340,12 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     if nm not in cache:
                         cache.clear()
                         rgb, a = _cel(art / "src" / "draw" / f"{name}_{nm}.png", ox, oy, W, H)
-                        cache[nm] = (tint(rgb, a, light, shad, float(Fz["tint"].get("amount", 0.7))), a)
+                        cache[nm] = (look.color(rgb, a), a)
                     rgb, a = cache[nm]
-                    rgb = rim(rgb, a, sun_side(pos, fw, rt, sun), Fz["rim"])
+                    rgb = look.rim(rgb, a, cam)
                     mf = motion_index(cfg, round(cut["from"] * fps) + j, len(mot["joints"]))
-                    J = mot["joints"][mf]
-                    sm = shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors)
-                    if Fz["shadow"].get("soft", 0) > 0:
-                        sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(
-                            ImageFilter.GaussianBlur(float(Fz["shadow"]["soft"]))), np.float32) / 255
-                    bg = bg * (1 - (sm * lit_factor(bg))[..., None] * (1 - scol))
+                    if look.casts:
+                        bg = look.ground(bg, look.cast(a, cam, mot["joints"][mf]))
                     fr = bg * (1 - a[..., None]) + rgb * a[..., None]
                 else:
                     fr = bg

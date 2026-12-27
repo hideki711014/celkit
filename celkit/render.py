@@ -16,6 +16,7 @@ import urllib.parse
 from pathlib import Path
 
 from .scene import Scene, check, few, lines_changed, mouth_from, read_lines
+from .sfx import need_voice
 from .util import drop, half, is_num, read_json, read_sound, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
@@ -316,6 +317,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     check(data, view, shown=True)
     need_made(scene, data, view)
     check_lines(scene, data)
+    need_voice(scene)                                        # 音は動画にだけ要る。ブラウザを開く前に確かめる
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
     ffmpeg, ff = ffmpeg_exe(), None

@@ -53,12 +53,21 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
             need(pos(L.get("depth")), f"層 {L['id']} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))
             at = L.get("scaleAt")
             need(unset(at) or isinstance(at, list) and len(at) == 2 and all(map(is_num, at)), f"層 {L['id']} の scaleAt（scale の中心）は、元の絵の px の [横, 縦]", at)
-            for C in (L.get("casters") or []) if L.get("type") == "lights" else ():      # 影を落とす人物の足もと。割合（0〜1）で書くと、影が左上のすみに出る
-                need(isinstance(C, dict) and text(C.get("layer")), f'層 {L["id"]} の casters は、[{{"layer": "人物の層", "foot": [横, 縦]}}] の形', C)
-                feet = C.get("feet") if isinstance(C.get("feet"), dict) else {}
-                for k, v in [("foot", C.get("foot")), *((f"feet の {n}", p) for n, p in feet.items())]:
+            cast, of = L.get("casters") if L.get("type") == "lights" else None, f"層 {L['id']} の casters"
+            form = f'{of} は、[{{"layer": "人物の層", "foot": [横, 縦]}}] の形'
+            need(unset(cast) or isinstance(cast, list), form, cast)
+            for C in cast or []:      # 影を落とす人物の足もと。割合（0〜1）で書くと、影が左上のすみに出る
+                need(isinstance(C, dict) and text(C.get("layer")), form, C)
+                need(unset(C.get("feet")) or isinstance(C["feet"], dict), f'{of} の feet は、ポーズの名前ごとの {{"walk1": [横, 縦]}} の形（ポーズで替えないなら、foot だけでよい）', C.get("feet"))
+                need(bool(C.get("foot") or C.get("feet")), f"{of} は、足もとの場所 foot（元の絵の px の [横, 縦]）を付けた形", C.get("foot"))
+                glow = C.get("lights")
+                need(unset(glow) or isinstance(glow, dict) and all(unset(o) or isinstance(o, dict) and all(is_num(o.get(k, 0)) for k in ("size", "strength")) for o in glow.values()),
+                     f'{of} の lights は、灯りの名前ごとの {{"lampL": {{"size": 0.3, "strength": 1}}}} の形', glow)
+                for k in ("mirror", "contact", "softMax"):
+                    need(unset(C.get(k)) or is_num(C[k]), f"{of} の {k} は、数", C.get(k))
+                for k, v in [("foot", C.get("foot")), *((f"feet の {n}", p) for n, p in (C.get("feet") or {}).items())]:
                     need(unset(v) or isinstance(v, list) and len(v) == 2 and all(map(is_num, v)) and not (all(abs(x) <= 2 for x in v) and any(x % 1 for x in v)),
-                         f"層 {L['id']} の casters の {k}（足もとの場所）は、画面の割合（0〜1）でなく、元の絵の px の [横, 縦]", v)
+                         f"{of} の {k}（足もとの場所）は、画面の割合（0〜1）でなく、元の絵の px の [横, 縦]", v)
         need(unset(an) or isinstance(an, list), 'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び', an)
         for n, A in enumerate([] if unset(an) else an, 1):
             many = isinstance(A, dict) and A.get("layers")

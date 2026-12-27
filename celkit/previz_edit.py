@@ -15,6 +15,9 @@ art.json の previz.edit:
       "src": {"obake": 22},
           描いたプリビズのコマが名前から分からない絵の、元のコマ。書かなければ、名前の頭が同じ原画（k02tA → k02）のコマ。
           カメラが動くカットでは、絵を止めても、元のコマのカメラから今のカメラへ、人形の写り方に合わせて動かす（大きさと位置）
+      "finish": false,
+          人物の色・ふちの光・床の影。previz.finish（celkit/previz_finish.py の先頭）を書いた場面では、2 人目からの人も入れて、どのカットにも入る。
+          false ならこのカットには入れない。{"tint": {"amount": 0.4}} のように書けば、このカットだけ、そこを替える。true なら、previz.finish がなくても入れる
       "motion": "src/previz/motion_old.json",
           書けば、絵を動かす人形の関節を、その動きの数から取る（art/ からの場所）。プリビズの人形をあとで直したとき、
           直す前の人形から描いたカットの絵を、描いたときの関節のまま置くため（書かなければ src/previz/motion.json）
@@ -40,7 +43,7 @@ art.json の previz.edit:
     }
   },
   "try": {"c3 組み方": {"cut": "c3", "variants": {"A 台本どおり": {}, "B タメを長く": {"sheet": "..."}}}}
-      見比べる案。variants の中身で、カットの sheet・fx・sfx を替える（"shake": "hand" は画面動の種類だけ替える）。
+      見比べる案。variants の中身で、カットの sheet・fx・sfx・src・finish を替える（"shake": "hand" は画面動の種類だけ替える）。
       try_<組>.mp4 に 2〜3 案と露出の表を 1 画面に並べ、案ごとの等倍 try_<組>_<案>.mp4（音つき）も作る
 
 fx の at はカットの中のコマ番号か、露出の表の絵の名前（その絵が最初に出るコマ）。"k05+2" のように足せる。
@@ -72,6 +75,7 @@ fx の at はカットの中のコマ番号か、露出の表の絵の名前（�
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -85,7 +89,7 @@ from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
 from .util import Steps, alpha_of, drop, hex_rgb, is_num, load_made, must_have, must_know, open_image, print_of, read_kept, save_made, unmark, write_json
-from .previz_finish import cam_pose, cam_tb
+from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, tell_floor
 from .previz_keys import tell_sheets
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -151,7 +155,7 @@ def resolve_at(at, frames: list[str], cut: str) -> int:
 class Cam:
     def __init__(self, cut: dict, i: int, fps: int, W: int, H: int):
         u = cam_u(cut, i, fps)
-        self.pos, self.fw, self.rt, self.up, self.lens = cam_pose(cut["camera"], cut.get("to_camera"), u)
+        self.set = self.pos, self.fw, self.rt, self.up, self.lens = cam_pose(cut["camera"], cut.get("to_camera"), u)
         self.f = self.lens / 36.0 * W
         self.W, self.H = W, H
         _, sx, sy = cam_tb(cut["camera"], cut.get("to_camera"), u)   # 撮影台の T.B. の枠のずれ（tb がなければ 0）
@@ -390,6 +394,22 @@ def mix_key(rgb: np.ndarray, color: str):
 
 # ---------------------------------------------------------------- 1 カット
 
+def look_of(cfg: dict, sp: dict, at: str) -> Look | None:
+    """カット（sp）に入れる、人物の色・ふちの光・床の影（入れないなら None）。at: sp の "finish" の場所（知らせに使う）"""
+    base, own = cfg.get("finish"), sp.get("finish")
+    if base is not None:
+        finish_of(cfg)                                 # 場面の設定の書きまちがいを、カットのせいにしない
+    odd = [k for k in DEF if isinstance(own, dict) and not isinstance(own.get(k), (dict, type(None)))]
+    if own is not None and not isinstance(own, (bool, dict)) or odd:
+        raise SystemExit(f'{at} は、入れないなら false、このカットだけ替えるなら {{"tint": {{"amount": 0.4}}, "rim": {{"strength": 0.5}}}} のように、'
+                         f"名前を付けて書いてください（いまは {json.dumps(own, ensure_ascii=False)}）")
+    if own is False or own is None and base is None:
+        return None
+    base, own = base or {}, own if isinstance(own, dict) else {}
+    F = {k: {**(base.get(k) or {}), **{a: v for a, v in (own.get(k) or {}).items() if v is not None}} for k in DEF}
+    return Look({**cfg, "finish": F}, at if own else "previz の finish")
+
+
 class CutEditor:
     def __init__(self, scene: Path, cfg: dict, cut: dict, spec: dict, seq: dict, keyed_cache: dict):
         self.scene, self.cfg, self.cut, self.spec = scene, cfg, cut, spec
@@ -426,6 +446,8 @@ class CutEditor:
             if not (self.art / "src" / "draw" / f"{self.person}_{nm}.png").exists():
                 raise SystemExit(f"絵がありません: art/src/draw/{self.person}_{nm}.png")
         self.cache = keyed_cache
+        self.look = look_of(cfg, spec, f"previz の edit.cuts.{cn}.finish")      # 人物の色・ふちの光・床の影
+        self._tints, self._casts, self._lit = {}, {}, ("", None)
         self.fx = spec.get("fx", [])
         self._prep_fx()
         self.others = [self._other(o) for o in spec.get("others", [])]   # 2 人目からの人
@@ -550,10 +572,50 @@ class CutEditor:
             save_made(self.cache[nm], cp, [src], how=mix or None)
         return self.cache[nm]
 
+    def pose(self, mot: list, j: int) -> dict:
+        """元のコマ j の、人形の関節 {名前: [x, y, z]}"""
+        return mot[motion_index(self.cfg, round(self.cut["from"] * self.fps) + j, len(mot))]
+
     def joints(self, j: int) -> np.ndarray:
-        mf = motion_index(self.cfg, round(self.cut["from"] * self.fps) + j, len(self.mot))
-        J = self.mot[mf]
+        J = self.pose(self.mot, j)
         return np.array([J[k] for k in J], float)
+
+    # ------------------------------------------------ 人物の色・ふちの光・床の影（previz.finish）
+    def _tint(self, key: str, im: Image.Image) -> Image.Image:
+        """緑を抜いた絵に、人物の色を掛ける（絵ごとに 1 回）"""
+        if not self.look or self.look.amount <= 0 or not (box := im.getchannel("A").getbbox()):
+            return im
+        if key not in self._tints:
+            if len(self._tints) >= 12:
+                self._tints.pop(next(iter(self._tints)))
+            px = np.asarray(im.crop(box), np.float32) / 255
+            px = np.concatenate([self.look.color(px[..., :3], px[..., 3]), px[..., 3:]], -1)
+            self._tints[key] = im.copy()
+            self._tints[key].paste(Image.fromarray((px * 255 + 0.5).astype(np.uint8), "RGBA"), box[:2])
+        return self._tints[key]
+
+    def _whole(self, box: tuple, v: np.ndarray) -> np.ndarray:
+        """画面の枠 box の所だけの v を、画面の大きさに広げる（まわりは 0）"""
+        X0, Y0, X1, Y1 = box
+        out = np.zeros((self.H, self.W, v.shape[2]), np.float32)
+        out[Y0:Y1, X0:X1] = v
+        return out
+
+    def _shade(self, plate: np.ndarray, src: Path, cam: Cam, k: int, who: list, over: list) -> np.ndarray:
+        """背景に、人物の影を落とす。who: [(名前, 絵, ずらし, 画面に置いた濃さ, 関節)]。over: 人物より手前の物の濃さ（影を乗せない）。
+        影が重なっても、二重に暗くしない。絵もカメラも動かないコマは、前の影を使い回す"""
+        moves = self.cut.get("to_camera") or self.cut["camera"].get("tb")
+        sm = np.zeros((self.H, self.W), np.float32)
+        for name, nm, by, a, J in who:
+            key = (nm, by, k if moves else 0)
+            if self._casts.get(name, (None,))[0] != key:
+                self._casts[name] = (key, self.look.cast(a, cam.set, J, (cam.c0x, cam.c0y)))
+            sm = np.maximum(sm, self._casts[name][1])
+        for m in over:
+            sm = sm * (1 - m)
+        if self._lit[0] != str(src):
+            self._lit = (str(src), self.look.lit(plate))
+        return self.look.ground(plate, sm, self._lit[1])
 
     def place(self, nm: str, k: int):
         """絵 nm（元のコマ j）を、カメラのコマ k の画面に置いた (色 0〜1, 透明度)"""
@@ -659,17 +721,17 @@ class CutEditor:
     def _osim(self, O: dict, j: int, k: int):
         """元のコマ j のカメラ → コマ k のカメラ（その人の人形の関節の写りから。p_k = s·p_j + t）"""
         if (self.cut.get("to_camera") or self.cut["camera"].get("tb")) and j != k:
-            mf = motion_index(self.cfg, round(self.cut["from"] * self.fps) + j, len(O["mot"]))
-            P = np.array(list(O["mot"][mf].values()), float)
+            P = np.array(list(self.pose(O["mot"], j).values()), float)
             a, _ = Cam(self.cut, j, self.fps, self.W, self.H).proj(P)
             b, _ = Cam(self.cut, k, self.fps, self.W, self.H).proj(P)
             return fit_sim(a, b)
         return 1.0, np.zeros(2)
 
-    def _ocomp(self, O: dict, fr: np.ndarray, i: int, k: int) -> np.ndarray:
-        """コマ i（カメラのコマ k）に、その人の絵を重ねる。手前の背景（book）の所は重ねない"""
+    def _otile(self, O: dict, i: int, k: int):
+        """コマ i（カメラのコマ k）に重ねる、その人の絵: (その人, 画面の枠, 色, 濃さ, その人より手前の背景（book）の濃さか None)。画面の外なら None"""
         nm = O["frames"][i]
         full, (bx0, by0, bx1, by1) = self._ocel(O, nm)
+        full = self._tint(f"{O['name']}_{nm}", full)
         s, t = self._osim(O, O["src"][nm], k)
         t = t + np.asarray(self._nudge(O["name"], i), float)
         q, (ox, oy) = O["q"], O["off"]
@@ -682,12 +744,12 @@ class CutEditor:
         X1 = min(self.W, math.ceil((bx1 - ox) * f + t[0]))
         Y1 = min(self.H, math.ceil((by1 - oy) * f + t[1]))
         if X1 <= X0 or Y1 <= Y0:
-            return fr
+            return None
         to_c = lambda X, Y: ((X - t[0]) / f + ox, (Y - t[1]) / f + oy)   # 画面の px の角 → 台紙
         (u0, v0), (u1, v1) = to_c(X0, Y0), to_c(X1, Y1)
         tile = im.resize((X1 - X0, Y1 - Y0), Image.LANCZOS, box=(u0 - cx0, v0 - cy0, u1 - cx0, v1 - cy0))
         T = np.asarray(tile, np.float32) / 255
-        rgb, a = T[..., :3], T[..., 3:4]
+        bk = None
         if O["book"]:
             bim, at = O["book"]
             sb, tb = self._osim(O, at, k)
@@ -701,10 +763,7 @@ class CutEditor:
                     at_ = am.crop((cx0, cy0, cx0 + im.width, cy0 + im.height))
                     at_ = at_.resize((X1 - X0, Y1 - Y0), Image.LANCZOS, box=(u0 - cx0, v0 - cy0, u1 - cx0, v1 - cy0))
                     bk = bk * (1 - np.asarray(at_, np.float32)[..., None] / 255)
-            a = a * (1 - bk)
-        fr = fr.copy()
-        fr[Y0:Y1, X0:X1] = fr[Y0:Y1, X0:X1] * (1 - a) + rgb * a
-        return fr
+        return O, (X0, Y0, X1, Y1), T[..., :3], T[..., 3:4], bk
 
     # ------------------------------------------------ 1 コマ
     def frame(self, i: int) -> np.ndarray:
@@ -714,9 +773,33 @@ class CutEditor:
             return EF.solid(W, H, COVER[nm])
         k = self.cam_index(i)
         cam = Cam(self.cut, k, self.fps, W, H)
-        plate = np.asarray(Image.open(plate_path(self.bgd, cn, k)).convert("RGB").resize((W, H)), np.float32) / 255
+        pp = plate_path(self.bgd, cn, k)
+        plate = np.asarray(Image.open(pp).convert("RGB").resize((W, H)), np.float32) / 255
         fp = front_path(self.bgd, cn, k)
         front = np.asarray(Image.open(fp).convert("RGBA").resize((W, H)), np.float32) / 255 if fp else None
+        by = self._nudge(self.person, i)
+        w = self._place(self._tint(nm, self.cel(nm)), self.src[nm], k, by)
+        rgb, al = w[..., :3], w[..., 3:4]
+        bk = None
+        if self.book:                  # 手前の机の後ろに入れる。腕の所だけ机の上に出す
+            bk = self._place(Image.merge("RGBA", [self.book["im"]] * 4), self.src_at(self.book["at"]), k)[..., 3:4]
+            if self.book["arms"]:
+                am = self._arm(self.book["arms"], self.book["for"], f"{self.person}_{nm}", nm[len(cn):], self.cel(nm))
+                if am is not None:
+                    bk = bk * (1 - self._place(Image.merge("RGBA", [am] * 4), self.src[nm], k, by)[..., 3:4])
+        wall = self._lift_mask(cam, self.joints(self.src[nm])[0], self._raise_at(i)) if self.lifts else None      # 手前の壁（幕）
+        tiles = [t for O in self.others if (t := self._otile(O, i, k))]       # 2 人目からの人（主の人より手前）
+        if self.look:
+            who = [(self.person, nm, by, al[..., 0], self.pose(self.mot, self.src[nm]))]
+            over = [m[..., 0] for m in (bk, None if wall is None else wall[..., None]) if m is not None]
+            for n, (O, box, c, a, b) in enumerate(tiles):
+                a_, c_ = self._whole(box, a)[..., 0], self._whole(box, c)
+                who.append((O["name"], O["frames"][i], self._nudge(O["name"], i), a_, self.pose(O["mot"], O["src"][O["frames"][i]])))
+                over += [] if b is None else [self._whole(box, b)[..., 0]]
+                tiles[n] = (O, box, self.look.rim(c_, a_, cam.set)[box[1]:box[3], box[0]:box[2]], a, b)
+            rgb = self.look.rim(rgb, al[..., 0], cam.set)
+            if self.look.casts:        # 影は、提灯の光と心の中より先に、背景へ落とす
+                plate = self._shade(plate, pp, cam, k, who, over)
         # 提灯
         if self.lant:
             plate = self._lanterns(plate, cam, i)
@@ -728,24 +811,14 @@ class CutEditor:
                 if front is not None and keep < 1:
                     front = front.copy()
                     front[..., :3] = front[..., :3] * (1 - u * (1 - keep)) + tgt * u * (1 - keep)
-        w = self._place(self.cel(nm), self.src[nm], k, self._nudge(self.person, i))
-        rgb, al = w[..., :3], w[..., 3:4]
-        if self.book:                  # 手前の机の後ろに入れる。腕の所だけ机の上に出す
-            bk = self._place(Image.merge("RGBA", [self.book["im"]] * 4), self.src_at(self.book["at"]), k)[..., 3:4]
-            if self.book["arms"]:
-                am = self._arm(self.book["arms"], self.book["for"], f"{self.person}_{nm}", nm[len(cn):], self.cel(nm))
-                if am is not None:
-                    bk = bk * (1 - self._place(Image.merge("RGBA", [am] * 4), self.src[nm], k, self._nudge(self.person, i))[..., 3:4])
+        if bk is not None:
             al = al * (1 - bk)
         fr = plate * (1 - al) + rgb * al
-        # 手前の壁（幕）
-        if self.lifts:
-            hips = self.joints(self.src[nm])[0]
-            m = self._lift_mask(cam, hips, self._raise_at(i))
-            if m is not None:
-                fr = fr * (1 - m[..., None]) + plate * m[..., None]
-        for O in self.others:          # 2 人目からの人（主の人より手前）
-            fr = self._ocomp(O, fr, i, k)
+        if wall is not None:
+            fr = fr * (1 - wall[..., None]) + plate * wall[..., None]
+        for _, (X0, Y0, X1, Y1), c, a, b in tiles:
+            a = a if b is None else a * (1 - b)
+            fr[Y0:Y1, X0:X1] = fr[Y0:Y1, X0:X1] * (1 - a) + c * a
         if front is not None:
             fr = fr * (1 - front[..., 3:]) + front[..., :3] * front[..., 3:]
         # 光の輪
@@ -1056,13 +1129,27 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) ->
 def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
     sp = dict((E.get("cuts") or {}).get(name) or {})
     if variant:
-        for k in ("sheet", "fx", "sfx", "src"):
+        for k in ("sheet", "fx", "sfx", "src", "finish"):
             if k in variant:
                 sp[k] = variant[k]
         if "shake" in variant:
             sp["fx"] = [{**e, "shake": variant["shake"], **({"amp": variant["amp"]} if "amp" in variant else {})}
                         if "shake" in e else e for e in sp.get("fx", [])]
     return sp
+
+
+def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
+    """人物の色・ふちの光・床の影（finish）を、どのカットに入れるかを知らせる。書きまちがいは、書き出す前に止める"""
+    looks = {n: None if (sp := _spec_for(E, n)).get("follow") else look_of(cfg, sp, f"previz の edit.cuts.{n}.finish") for n in shown}
+    tries = [look_of(cfg, _spec_for(E, G["cut"], V), f"previz の edit.try.{g}.variants.{v}.finish")
+             for g, G in (E.get("try") or {}).items() if not only or G["cut"] in only for v, V in G["variants"].items()]
+    on = [n for n, L in looks.items() if L]
+    flow = [n for n in shown if _spec_for(E, n).get("follow")]
+    off = [n for n in shown if n not in on and n not in flow]
+    if on or cfg.get("finish") is not None:
+        print(f"  finish（人物の色・ふちの光・床の影）を入れるカット: {'・'.join(on) or 'なし'}" + (f"。入れないカット: {'・'.join(off)}" if off else "")
+              + (f"。層を流すカット（{'・'.join(flow)}）には入りません" if flow else ""))
+    tell_floor([*looks.values(), *tries])
 
 
 def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, playhead: int | None = None,
@@ -1144,8 +1231,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
-    if cfg.get("finish"):
-        print("  finish に書いた人物の色・ふちの光・床の影は、--edit の動画には入りません（--finish の動画だけに入ります）")
+    tell_look(cfg, E, shown, only)
     for n, sp in ((n, _spec_for(E, n)) for n in shown):          # 絵の枚数が足りないまま、尺をのばしていないか
         for who, s in [("", sp.get("sheet")), *((f" の {o.get('name')}", o.get("sheet")) for o in sp.get("others") or [])]:
             if s:

@@ -241,13 +241,19 @@ def load(src: str, scene_dir: Path, seed: int, dur: float | None = None) -> np.n
     return y
 
 
-def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
+def need_voice(scene_dir: Path) -> Path:
+    """声を並べた音（build/voice.wav）が使えるかを確かめて、場所を返す"""
     v = scene_dir / "build" / "voice.wav"
     if not v.is_file():
-        raise SystemExit(f"{v} がありません。先に python -m celkit voice <場面> を動かしてください（台詞のない場面でも、長さを決めるために要ります）")
+        raise SystemExit(f"{v} がありません。先に python -m celkit voice {scene_dir} を動かしてください（台詞のない場面でも、長さを決めるために要ります）")
     why = sound_trouble(v)
     if why:                                            # 台詞ごとの声から、また作れる
         raise SystemExit(f"声を並べた音 {v} が、{why.split('（')[0]}。先に python -m celkit voice {scene_dir} を動かしてください（いまある台詞の声は、そのまま使います）")
+    return v
+
+
+def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
+    v = need_voice(scene_dir)
     voice, sr = sf.read(v, dtype="float32")
     if sr != SR:                                       # 手で直した音は、ほかの速さのことがある
         from math import gcd

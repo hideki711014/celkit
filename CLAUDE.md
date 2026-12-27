@@ -163,6 +163,9 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    wash on the character (`previz.finish.tint`), a thin rim light just inside the line on the sun side, and a floor shadow made
    from the drawn silhouette (each drawn point borrows the depth of the nearest doll bone and drops to the floor away from the sun).
    `--finish --dry` writes three stills per cut first; look at the feet before writing `finish/finish.mp4`.
+   Once `previz.finish` is written, `previz --edit` puts the same colour, rim light and shadow into every cut it joins
+   (`edit.cuts.<cut>.finish`: `false` to leave a cut out, `{"tint": {...}}` to change one cut). The shadow falls only on items of
+   type `floor`; under a floor made as a `box`, add a `floor` item 0.001 below its top (hidden by the box, it only catches the shadow).
    **The approved 原画 are used as they are: never redraw them inside an in-between sheet.** Check every
    drawing by eye, one by one. When showing in-betweens, show them at full size (a shrunken overview of many drawings looks
    low-resolution).

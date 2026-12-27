@@ -259,6 +259,11 @@ def sound_trouble(p: Path) -> str | None:
     return None if n else "音が入っていません（長さが 0）"
 
 
+def off_by(size, want) -> float:
+    """大きさ size（横, 縦）の縦横比が、want とどれだけ違うか（0.03 = 3% 横長）。ちょうど 3% が、割り算の端数で 3% をこえないように丸める"""
+    return round(size[0] * want[1] / (size[1] * want[0]) - 1, 9)
+
+
 def need_sound(p: Path, what: str = "") -> None:
     """人が用意した音が使えるかを確かめる。使えなければ、what（どこで使う音か）と名前を知らせて止まる"""
     why = sound_trouble(p)
