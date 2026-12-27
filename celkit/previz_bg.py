@@ -71,6 +71,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import checks
 from .previz import cam_moves, load_cfg, run_blender, shot_frames
 from .util import Before, in_order, is_num, lacking, made_from, must_have, must_know, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
 
@@ -318,6 +319,7 @@ def check_pans(pans, fps: int) -> None:
     """パン用の大判（pans）の書き間違いを、写す前に知らせる"""
     if not isinstance(pans, dict) or not all(isinstance(P, dict) for P in pans.values()):
         raise SystemExit('previz.bg の pans は、{"c1": {"at": [0, -2, 1.5], "lens": 35, "duration": 4, "moves": [...]}} のように、名前ごとに { } で書いてください')
+    checks.file_names(pans, "previz.bg の pans", "大判の名前")
     place = lambda v: isinstance(v, list) and len(v) == 3 and all(is_num(x) for x in v)
     for name, P in pans.items():
         def must(key, good, how, at="", D=P):

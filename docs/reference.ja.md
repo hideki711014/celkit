@@ -6,6 +6,7 @@
 > 作例: `examples/hello`（コードで描いた見本）、`examples/narration`（解説動画の話し手）、`examples/live`（その場で話すキャラ）。
 > 設定のファイル（`scene.json`・`art.json`・`narration.json`・`live.json` など）には、下の例のように `//` の説明を書いたままでかまいません。
 > ただし、`celkit chara pack` が書き直す `scene.json` と `art.json` からは、`//` の説明が消えます。
+> 同じ `{ }` の中に同じ名前を 2 回書くと、何行目と何行目かを知らせて止まります（JSON は、後の方だけが残るため）。`note` などの覚え書きは、2 回あってもかまいません。
 
 動画を作る AI は使わずに、昔のセルアニメと同じ作り方で短いアニメを撮る道具です。
 
@@ -1157,7 +1158,7 @@ Nano Banana 3 の 4K で描かせる（原画は紙のはしに貼って渡し�
 | コマンド | すること |
 |---|---|
 | `python -m celkit previz <場面> --finish --dry` | カットごとのはじめ・まん中・終わりのコマだけを `previz/finish/stills/` に出す（色や影を決めるとき。十数秒） |
-| `python -m celkit previz <場面> --finish` | 全部のコマを `previz/finish/finish.mp4`（1920×1080、音なし）に書き出す |
+| `python -m celkit previz <場面> --finish` | 全部のコマを `previz/finish/finish.mp4`（1920×1080、音なし）に書き出す（`--only c2` なら `finish_c2.mp4`） |
 
 - **まだ描いていない絵があっても、止まらずに書き出す**（とちゅうの見直しに使えるように）。そのカットと絵の名前を ⚠ で知らせる。次の絵が出るまで前の絵のまま写り、1 枚目の絵がないカットは、絵が出るまで背景だけになる。
   中割りは、下絵の紙（`--inbetween`）を作った間だけを数える。
@@ -1263,7 +1264,7 @@ Nano Banana 3 の 4K で描かせる（原画は紙のはしに貼って渡し�
   並べた画面に入るのは、はじめの 3 案まで。4 案目からは、案ごとの動画だけになる（そう知らせる）。
   組と案の名前は自由（`V1`・`notebook` なども使える）。ただし `note`・`memo`・`comment` と、`_` や `//` で始まる名前は覚え書きとみて、書き出さない。
   動画の名前では、空白と `:` や `/` などの記号が `_` になる。`warm 1` と `warm_1` のように、別の案が同じ名前の動画になる書き方は、書き出す前に止める。
-- 出力（`art/src/previz/edit/`）: `edit.mp4`（つないだ 1 本・音つき）、`sheet_<カット>.png`（露出の表）、`try_*.mp4`。`--dry` は決めるためのコマ（`still_*.png`）だけ。
+- 出力（`art/src/previz/edit/`）: `edit.mp4`（つないだ 1 本・音つき。`--only c2` なら `edit_c2.mp4` に書くので、つないだ 1 本は残る）、`sheet_<カット>.png`（露出の表）、`try_*.mp4`。`--dry` は決めるためのコマ（`still_*.png`）だけ。
 
 ## 描いた絵と背景だけで撮る（`celkit film`）
 
@@ -1286,7 +1287,7 @@ python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4�
 |---|---|
 | `python -m celkit film <場面> --dry` | カットごとの、はじめ・まん中・終わりと、効果のかかるコマだけを `build/film/still_*.png` に出す |
 | `python -m celkit film <場面>` | つないだ 1 本を `build/<場面の名前>.mp4` に書き出す（音つき） |
-| `python -m celkit film <場面> --only c2 --scale 0.5` | 1 カットだけ・半分の大きさで（決めるとき） |
+| `python -m celkit film <場面> --only c2 --scale 0.5` | 1 カットだけ・半分の大きさで（決めるとき）。`build/<場面の名前>_c2.mp4` に書く。`--only c1 c2` なら `<場面の名前>_c1+c2.mp4` |
 
 露出の表の帯の絵（`build/film/sheet_<カット>.png`）も出る。書くのは art.json の `"film"`。
 
@@ -1321,6 +1322,7 @@ python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4�
 ```
 
 - `size` は偶数 2 つ（mp4 は奇数の大きさでは書き出せない）、`fps` は 24 や 30 のような整数（29.97 のような小数は使えない）。`previz` も同じ。
+- カットの名前は、書き出すファイルの名前になる。`/` や `:` などの記号と、大文字と小文字だけがちがう 2 つの名前は使えない。`previz` も同じ。
 - 層の `name` は、1 つのカットの中で別々に付ける。`fx` の 1 つの `{ }` に書く効果は 1 つ。どちらも、重なっていると書き出す前に止まる。
 
 **カットと層に書ける物**（全部）:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .scene import Scene, check, few, lines_changed, mouth_from, read_lines
 from .sfx import need_voice
-from .util import drop, half, is_num, read_json, read_sound, swap_in
+from .util import drop, half, is_num, need_secs, read_json, read_sound, swap_in
 
 PLAYER = Path(__file__).resolve().parent / "player"  # 撮影台のページ（index.html・stage.js）
 
@@ -309,10 +309,9 @@ def need_made(scene: Path, data: dict, view: str = "") -> None:
     lipsync.run(str(scene))
 
 
-def _secs(name: str, *ts) -> None:
-    for t in ts:
-        if t is not None and not (is_num(t) and t >= 0):
-            raise SystemExit(f"{name} は、0 以上の秒数で書いてください（いまは {t:g}）")
+def _stamp(t: float) -> str:
+    """秒 → 動画の名前に入れる字（1.0 は 1）。けたを落とさない（1.062499 と 1.062501 では、はじめのコマがちがう）"""
+    return repr(float(t)).removesuffix(".0")
 
 
 def frame_range(t0: float | None, t1: float | None, fps: int, n: int) -> tuple[int, int]:
@@ -330,8 +329,8 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
 
-    _secs("--from", t0)
-    _secs("--to", t1)
+    need_secs("--from", t0)
+    need_secs("--to", t1)
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
@@ -345,7 +344,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     #   解説動画のナレーション役（右下・左下に小さく重ねる人物）のため
     alpha = bool({**data, **((data.get("views") or {}).get(view) or {})}.get("alpha"))
     # 一部だけ（--from・--to）のときは名前を分ける。同じ名前だと、書き出してあった本編を、短い動画で上書きしてしまう
-    part = "" if t0 is None and t1 is None else f"_{t0 or 0:g}-{'end' if t1 is None else format(t1, 'g')}"
+    part = "" if t0 is None and t1 is None else f"_{_stamp(t0 or 0)}-{'end' if t1 is None else _stamp(t1)}"
     outp = Path(out) if out else scene / "build" / f"{scene.name}{'_' + view if view else ''}{part}{'.mov' if alpha else '.mp4'}"
     tmp = half(outp)                                         # 書き終わってから、前の動画と入れかえる（とちゅうで止まっても、前の動画は残る）
 
@@ -405,7 +404,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
     from PIL import Image, ImageDraw
     import io
 
-    _secs("--at", *times)
+    need_secs("--at", *times)
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)

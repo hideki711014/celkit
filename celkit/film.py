@@ -75,7 +75,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, out_size, read_json, readable, save_made
+from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, out_size, picked, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -99,7 +99,8 @@ def load_cfg(scene: Path) -> dict:
     if not isinstance(cfg["cuts"], dict) or not all(isinstance(c, dict) for c in cfg["cuts"].values()):
         raise SystemExit('film の cuts は、[ ] の並びでなく、カットの名前を付けて書きます: "cuts": {"c1": {"frames": 24, "bg": ..., "layers": [...]}}\n'
                          '  出す順は "order": ["c1", "c2"]（なければ書いた順）。書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」')
-    order = [] if cfg.get("order") in (None, [], {}, "") else cfg["order"]
+    checks.file_names(cfg["cuts"], "film の cuts")
+    order = [] if cfg.get("order") in (None, [], "") else cfg["order"]
     if not isinstance(order, list) or not all(isinstance(n, str) for n in order):
         raise SystemExit('film の order には、cuts のカットの名前だけを並べます: "order": ["c1", "c2"]'
                          f"（いまは {json.dumps(order, ensure_ascii=False)}）。長さや効果は、cuts の中のそのカットに書きます")
@@ -687,7 +688,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             c.placed.clear()
             c.last = (None, None)
     E.print_flashes(lum, fps)
-    final = Path(out) if out else scene / "build" / (scene.name + ("" if not only else "_" + "_".join(made)) + ".mp4")
+    final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + ".mp4")
     final = _mux(tmp, events, total / fps, scene, final)
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")
     return final

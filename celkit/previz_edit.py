@@ -91,7 +91,7 @@ from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_num, load_made, must_have, must_know, once, open_image, print_of, read_kept,
+from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_num, load_made, must_have, must_know, once, open_image, picked, print_of, read_kept,
                    save_made, unmark, write_json)
 from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, tell_floor
 from .previz_keys import tell_sheets
@@ -1477,5 +1477,5 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             t0 += k / fps
             total += k
     EF.print_flashes(lum, fps)
-    final = _mux(tmp, events, total / fps, scene, ed / "edit.mp4")
+    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}.mp4")        # 選んだカットだけの動画で、つないだ 1 本を消さない
     print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

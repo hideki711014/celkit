@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .util import is_num
+from .util import need_secs
 
 
 def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str | None = None,
@@ -12,9 +12,8 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
     import cv2
     from PIL import Image, ImageDraw
 
-    for k, t in (("--from", t0), ("--to", t1)):
-        if t is not None and not is_num(t):
-            raise SystemExit(f"{k} は、秒数で書いてください（いまは {t}）")
+    need_secs("--from", t0)
+    need_secs("--to", t1)
     v = Path(video)
     outp = Path(out) if out else v.with_name(v.stem + "_contact.jpg")
     cap = cv2.VideoCapture(str(v))
@@ -22,7 +21,7 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
     fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
     if n <= 0:
         raise SystemExit(f"{v} のコマを読めませんでした")
-    a = 0 if t0 is None else max(0, round(t0 * fps))
+    a = 0 if t0 is None else round(t0 * fps)
     b = n if t1 is None else min(n, round(t1 * fps) + 1)
     if a >= b:
         raise SystemExit(f"--from と --to の間にコマがありません（動画は {n / fps:.2f} 秒）")

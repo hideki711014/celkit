@@ -32,7 +32,7 @@ from PIL import Image, ImageFilter
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
 from .previz_keys import tell_sheets, tell_undrawn
-from .util import Steps, hex_rgb, is_num, must_know, read_kept
+from .util import Steps, hex_rgb, is_num, must_know, picked, read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
        "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
@@ -319,7 +319,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
     tell_floor([look])
     cache = {}
-    with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:
+    mp4 = fin / f"finish{picked(c['name'] for c in cuts) if only else ''}.mp4"        # 選んだカットだけの動画で、全部の仕上げを消さない
+    with contextlib.nullcontext() if dry else Frames(mp4, W, H, fps) as proc:
         for cut in cuts:
             cn = cut["name"]
             n = shot_frames(cut, fps)
@@ -360,4 +361,4 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     proc.add(px)
                 step(i + 1)
             print(f"  {cn}: {'決めるためのコマ' if dry else str(n + hold) + ' コマ'}")
-    print(f"  決めるためのコマ → {fin / 'stills'}" if dry else f"  仕上げ → {fin / 'finish.mp4'}")
+    print(f"  決めるためのコマ → {fin / 'stills'}" if dry else f"  仕上げ → {mp4}")

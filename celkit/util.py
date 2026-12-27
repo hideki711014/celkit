@@ -47,6 +47,19 @@ def is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf")
 
 
+def need_secs(name: str, *ts) -> None:
+    """--from・--to・--at（name）の秒。0 以上の数でなければ、知らせて止まる"""
+    for t in ts:
+        if t is not None and not (is_num(t) and t >= 0):
+            raise SystemExit(f"{name} は、0 以上の秒数で書いてください（いまは {t:g}）")
+
+
+def picked(names) -> str:
+    """--only で選んだ名前 → 動画の名前の後ろに付ける字。c1 だけなら _c1、2 つ以上は _c1+c2（_ でつなぐと、A と B を選んだときと、
+    A_B という名前のときが同じ名前になり、先の動画が消える）。名前に入っている + と % は、つなぐ + と分かるように書きかえる"""
+    return "_" + "+".join(str(n).replace("%", "%25").replace("+", "%2B") for n in dict.fromkeys(names))
+
+
 def out_size(W, H, scale: float = 1.0) -> tuple[int, int]:
     """画面の大きさ × 倍率 → 書き出す幅と高さ（mp4 は偶数だけなので、近い偶数に）"""
     return tuple(int(v) if scale == 1.0 else max(2, int(round(v * scale / 2) * 2)) for v in (W, H))
@@ -512,9 +525,55 @@ def save_made(im, made: Path, srcs, before: Before | None = None, how=None) -> N
     (before.put if before else swap_in)(half(made), made)
 
 
+_JSON_BIT = re.compile(r'"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:"]+')
+
+
+def _slip(text: str) -> str:
+    """JSON として読める字 text の中の、同じ { } に 2 回書いた名前か、数でない数（NaN・無限）→ 知らせの文（なければ空）。
+    JSON は、2 回書くと後の方だけが残る。覚え書きの名前（note・//）は、2 回あってもよい"""
+    from .checks import memo_of
+    open_, last, name, line, at = [], ("", 0), "", 1, 0
+    for m in _JSON_BIT.finditer(text):
+        bit, line, at = m.group(), line + text.count("\n", at, m.start()), m.start()
+        if bit in "{[":
+            open_.append({})
+        elif bit in "}]":
+            open_.pop()
+        elif bit == ":":
+            k, n = last
+            name = k
+            was = open_[-1].setdefault(k, n)
+            if was is not n and not memo_of(k, None):
+                return (f"に、「{k}」が 2 回書かれています（{was[0]} 行目と {n[0]} 行目。同じ {{ }} の中）。"
+                        "このままでは後の方だけが残り、前の方は使われません。名前を変えるか、1 つにまとめてください")
+        elif bit[0] == '"':
+            last = (json.loads(bit), [line])
+        elif bit != "," and bit not in ("true", "false", "null") and not is_num(float(bit)):
+            return f"の {line} 行目の {name + ' の ' if name else ''}{bit} は、使えない数です。ふつうの数で書いてください"
+    return ""
+
+
+def _parse(text: str, p: Path):
+    odd = []
+
+    def pairs(ps):
+        d = dict(ps)
+        odd.append(len(d) < len(ps))
+        return d
+
+    def num(s):
+        v = float(s)
+        odd.append(not is_num(v))
+        return v
+    got = json.loads(text, object_pairs_hook=pairs, parse_float=num, parse_constant=num)
+    if any(odd) and (why := _slip(text)):
+        raise SystemExit(f"{p} {why}")
+    return got
+
+
 def read_json(path) -> dict:
     """人が書く設定のファイルを読む。説明書の例のように、// の説明が付いていてもよい。
-    読めないときは、どのファイルの何行目かを出して止まる。"""
+    読めないとき、同じ { } に同じ名前が 2 回あるとき、NaN などの使えない数があるときは、どのファイルの何行目かを出して止まる。"""
     p = Path(path)
     try:
         text = p.read_text(encoding="utf-8-sig")
@@ -523,11 +582,11 @@ def read_json(path) -> dict:
     except UnicodeDecodeError:
         raise SystemExit(f"{p} の文字が読めません（UTF-8 で保存してください）")
     try:
-        return json.loads(text)
+        return _parse(text, p)
     except json.JSONDecodeError:
         pass
     try:
-        return json.loads(strip_comments(text))
+        return _parse(strip_comments(text), p)
     except json.JSONDecodeError as e:
         lines = text.splitlines()
         line = lines[e.lineno - 1].strip() if e.lineno <= len(lines) else ""

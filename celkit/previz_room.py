@@ -55,6 +55,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from . import checks
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
 from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, must_know, off_by, read_kept, save_made, tell_small, unmark, write_json
@@ -93,6 +94,9 @@ def check(rooms: dict, S: dict, cuts: list) -> None:
     """書きまちがいを、Blender を動かす前に知らせる"""
     names = [it.get("name", f"{it['type']}{k}") for k, it in enumerate(S.get("items", []))]
     have, used = {c["name"] for c in cuts}, {}
+    checks.file_names(rooms, "previz.bg の rooms", "部屋の名前")
+    checks.file_names([f"{r}_{k}" for r, R in rooms.items() for k in ("room", "ceiling", "floor", *(p for p in R.get("parts") or {} if p not in ("room", "ceiling", "floor")))],
+                      "previz.bg の rooms", "絵の名前（<部屋>_<絵>）")
     for r, R in rooms.items():
         if not R.get("cuts"):
             raise SystemExit(f"rooms の {r} に \"cuts\"（この部屋を使うカット）がありません")

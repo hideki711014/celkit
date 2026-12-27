@@ -12,6 +12,7 @@ import difflib
 import json
 import math
 import re
+import unicodedata
 from pathlib import Path
 from typing import Callable, NamedTuple
 
@@ -221,6 +222,23 @@ def same_name(ls, key: str = "name") -> str | None:
     return next((n for n in ns if ns.count(n) > 1), None)
 
 
+_NOT_FILE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def file_names(names, where: str, what: str = "カットの名前") -> None:
+    """書き出すファイルやフォルダの名前になる名前（カットなど）の点検。空・ファイル名に使えない字・同じファイルになる 2 つの名前は、書き出す前に止める"""
+    seen = {}
+    for k, n in enumerate(names, 1):
+        if not _word(n):
+            raise SystemExit(f"{where} の {k} つ目に、{what} を文字で書いてください（空白だけの名前は使えません）" + _now(n))
+        if (bad := _NOT_FILE.search(n)) or n != n.strip() or n.endswith("."):
+            raise SystemExit(f"{where} の{what}「{n}」は、書き出すファイルの名前に使えません。" + (f"{bad[0]} を外してください" if bad else "はじめと終わりの空白と、終わりの . を外してください"))
+        was = seen.setdefault(unicodedata.normalize("NFC", n).casefold(), (k, n))
+        if was[0] != k:
+            raise SystemExit(f"{where} に、同じ名前の {n} が 2 つあります。写した絵や動画の名前になるので、別の名前にしてください" if was[1] == n else
+                             f"{where} の{what} {was[1]} と {n} は、大文字と小文字だけの違いなので、Windows と Mac では同じファイルになり、片方が消えます。別の名前にしてください")
+
+
 def _each(ok, how: str, blank: bool = True) -> Val:
     """{名前: 値} の形の設定。覚え書きの名前は見ない"""
     return Val(lambda v: isinstance(v, dict) and all(ok(x) for k, x in v.items() if not _memo(k)), how, blank)
@@ -244,6 +262,29 @@ EDIT_CUT_VALUES = {
 }
 OTHER_VALUES = {"name": Val(_word, "人の名前（絵のファイル名の頭）で"), "sheet": _SHEET, "keys": _PATH, "motion": _PATH, "book": EDIT_CUT_VALUES["book"],
                 "src": _each(is_num, '{"k01": 84} のように、絵の名前ごとに、描いたコマの番号を', False)}
+_SEC = Val(is_num, "動きの何秒目かを、0.5 のような数で")
+_CAM = Val(lambda v: isinstance(v, dict), '{"yaw": 0, "dist": 5.5, "height": 1.0, "aim": [0, 0, 0.9], "lens": 35} のように、{ } で')
+CAMERA_VALUES = {
+    "yaw": _num(), "dist": _num(above=0), "height": _num(), "lens": _num(above=0), "roll": _num(),
+    "aim": Val(lambda v: _nums(v, 3), "[0, 0, 0.9] のように、見る所（m）の数を 3 つ並べて"),
+    "oval": Val(lambda v: _nums(v, 2) and min(v) > 0, "[1.2, 0.8] のように、横と奥行きの倍率（0 より大きい数）を 2 つ並べて"),
+    "follow": Val(lambda v: isinstance(v, bool), "true か false で"),
+    "tb": Val(lambda v: isinstance(v, dict) and _nums(v.get("from"), 3) and v["from"][2] > 0, '{"from": [0, 0, 0.5]} のように、はじめの枠のまん中（横・縦）と横幅を', True)}
+PREVIZ_CUT_VALUES = {"from": _SEC, "to": _SEC, "camera": _CAM, "to_camera": _CAM._replace(blank=True), "camera_until": _SEC, "hold": _num(0)}
+
+
+def previz_cut(c: dict) -> None:
+    """previz.cuts の 1 カットの、秒とカメラの書きまちがい（Blender を動かす前に止める）"""
+    who = f"previz のカット {c['name']}"
+    values(c, PREVIZ_CUT_VALUES, who, need=("from", "to", "camera"))
+    for k in ("camera", "to_camera"):
+        values(c.get(k) or {}, CAMERA_VALUES, f"{who} の {k}")
+    if c["camera"].get("tb") and c.get("to_camera"):
+        raise SystemExit(f"{who} の camera の tb は、to_camera と一緒に使えません（tb はカメラを動かさず、枠だけを広げる）")
+    if c["to"] <= c["from"]:
+        raise SystemExit(f"{who}: to（{c['to']} 秒）を、from（{c['from']} 秒）より後にしてください")
+
+
 SHOW_VALUES = {"size": _SIZE, "fps": _WHOLE}        # film と previz の、画面の大きさと 1 秒のコマ数
 _ROLL = '（1 コマずつ替わる絵は、番号の所だけを "src/bg/{i:04d}.png" のように {i:04d} にして）'
 FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),

@@ -273,8 +273,14 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
     if not cfg.get("cuts") and not (bg and (cfg.get("bg") or {}).get("pans")):
         raise SystemExit("previz の cuts がありません" + ("（パン用の大判だけなら、bg の pans だけでも動きます）" if bg else ""))
     checks.values(cfg, checks.SHOW_VALUES, "previz")
-    if twin := checks.same_name(cfg.get("cuts")):
-        raise SystemExit(f"previz の cuts に、同じ名前のカット {twin} が 2 つあります。写した絵のフォルダの名前になるので、別の名前にしてください")
+    cuts, pans = cfg.get("cuts") or [], (cfg.get("bg") or {}).get("pans")
+    if not isinstance(cuts, list) or not all(isinstance(c, dict) for c in cuts):
+        raise SystemExit('previz の cuts は、[{"name": "c1", "from": 0, "to": 1, "camera": {"yaw": 0, "dist": 5}}] のように、{ } を [ ] に並べて書いてください'
+                         f"（いまは {json.dumps(cuts, ensure_ascii=False)[:80]}）")
+    checks.file_names([c.get("name") for c in cuts], "previz の cuts", "カットの name")
+    for c in cuts:
+        if not (bg and isinstance(pans, dict) and c["name"] in pans):       # 同じ名前の大判があれば、背景は大判で作る。カットは名前だけでよい
+            checks.previz_cut(c)
     ps = cfg.get("props") or []
     for p in ps if isinstance(ps, list) else [None]:
         if not isinstance(p, dict) or not isinstance(p.get("bone"), str) or not isinstance(p.get("say", "-"), str) or not p.get("say", "-").strip():
@@ -294,9 +300,6 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
                 raise wrong(k, f"{eg} のように、数で書いてください")
         if p.get("color") is not None:
             hex_rgb(p["color"], "previz の props（手に持つ棒）の color", "#d9b77a")
-    for c in cfg.get("cuts") or []:
-        if isinstance(c, dict) and is_num(c.get("from")) and is_num(c.get("to")) and c["to"] <= c["from"]:
-            raise SystemExit(f"previz のカット {c.get('name')}: to（{c['to']} 秒）を、from（{c['from']} 秒）より後にしてください")
     return cfg
 
 
