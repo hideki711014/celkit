@@ -231,6 +231,25 @@ def run_blender(job: dict, out: Path, name: str = "job.json", tool: Path = TOOL)
         raise SystemExit("Blender が途中で止まりました。最後の出力:\n  " + "\n  ".join(tail))
 
 
+NAMED = {     # 名前を付けて { } で書く所と、その例。[ ] の並びで書くと、とちゅうで Python のエラーになるか、書いた物が使われない
+    "keys": '{"c1": [0.0, 0.5]}', "inbetween": '{"step": 3}', "inbetween.frames": '{"c1k01-c1k02": [2, 4]}',
+    "draw": '{"name": "mio", "model": "src/model.png"}', "draw.notes": '{"c1k02": "..."}', "draw.trail_at": '{"c1k02": "..."}',
+    "draw.camera_words": '{"c1": "..."}', "set": '{"items": [...]}', "doll": '{"poses": [...]}', "bg": '{"rooms": {...}}',
+    "bg.rooms": '{"heya": {"cuts": ["c1"]}}', "bg.nest": '{"c1": [{"u": 0.0, "until": 0.5}]}', "bg.layers": '{"c1": {"far": "...", "near": "..."}}',
+    "bg.fg": '{"c1": {"items": ["tsukue"]}}', "bg.margins": '{"c1": 0.05}', "bg.paint": '{"c1": {"u": 1.0, "over": 1.2}}',
+    "edit": '{"cuts": {"c1": {"sheet": "A 8, B 4"}}}', "edit.cuts": '{"c1": {"sheet": "A 8, B 4"}}', "edit.try": '{"ma": {"cut": "c1"}}'}
+
+
+def check_named(cfg: dict) -> None:
+    for path, eg in NAMED.items():
+        v = cfg
+        for k in path.split("."):
+            v = v.get(k) if isinstance(v, dict) else None
+        if v is not None and not isinstance(v, dict):
+            raise SystemExit(f"previz の {path} は、[ ] の並びなどでなく、名前を付けて {{ }} で書きます: \"{path.split('.')[-1]}\": {eg}"
+                             f"（いまは {json.dumps(v, ensure_ascii=False)[:80]}）")
+
+
 def load_cfg(scene: Path, bg: bool = False) -> dict:
     """bg: 背景の下絵（--bg）のとき。パン用の大判だけの場面は、cuts がなくてよい"""
     cfg_path = Path(scene) / "art" / "art.json"
@@ -239,6 +258,7 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
     cfg = read_json(cfg_path).get("previz")
     if not cfg:
         raise SystemExit("art.json に \"previz\" がありません（書き方は celkit/previz.py の先頭か docs/reference.ja.md「Mixamo のプリビズ」）")
+    check_named(cfg)
     if not cfg.get("cuts") and not (bg and (cfg.get("bg") or {}).get("pans")):
         raise SystemExit("previz の cuts がありません" + ("（パン用の大判だけなら、bg の pans だけでも動きます）" if bg else ""))
     fps, size = cfg.get("fps", 24), cfg.get("size", [1920, 1080])

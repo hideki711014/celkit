@@ -33,6 +33,7 @@ from PIL import Image
 from scipy import ndimage
 
 from . import nb3
+from .art import own_alpha
 from .util import Before, read_json, read_kept, write_json
 
 CUTOUT_PROMPT = ("Remove the flat green background and isolate everything else on a transparent background. "
@@ -104,7 +105,7 @@ def _cutout_targets(art: Path, spec: dict) -> list[dict]:
             continue
         cels = pose_cels(art, P)[0]
         for pose, src in cels.items():
-            if Image.open(art / src).mode == "RGBA":  # もう透明な所を持つ絵は切り抜かない
+            if own_alpha(art / src):  # もう透明な所を持つ絵は切り抜かない
                 continue
             out.append({"name": f"{P['name']}_{pose}", "group": P["name"], "src": src, "note": P.get("cutoutNote")})
     seen, uniq = set(), []

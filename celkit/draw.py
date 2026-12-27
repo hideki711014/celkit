@@ -58,7 +58,7 @@ import numpy as np
 from PIL import Image
 
 from .checks import timing
-from .util import Before, half, in_order, is_num, open_image, print_of, read_json, save_image, swap_in, write_json
+from .util import Before, half, in_order, is_num, open_image, print_of, read_json, save_image, swap_in, tell_small, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -475,6 +475,23 @@ def register(new: np.ndarray, ref: np.ndarray, lock: np.ndarray | None = None) -
     return {"ok": True, "M": M, "matches": len(good), "inliers": int(inl.sum()), "scale": s, "size": size, "rot": rot}
 
 
+def _small(art: Path, raw: Path, s: float, each: str = "", **k) -> dict:
+    """描けた紙 raw を s 倍して台紙に置くとき、画面で大きく引きのばすなら {"small": 知らせ}。足りていれば {}。
+    台紙の 1 px が画面の何 px かは、scene.json の size と、art.json の view か frame で決まる"""
+    A, sc = (read_json(p) if p.is_file() else {} for p in (art / "art.json", art.parent / "scene.json"))
+    (W, H), V = sc.get("size") or [1920, 1080], A.get("view") or [0, 0, *(A.get("frame") or [0, 0])]
+    if V[2] and V[3]:
+        s *= H / V[3] if sc.get("frameFit") == "height" else W / V[2]
+    t = tell_small(raw, s, each, **k)
+    return {"small": t} if t else {}
+
+
+def _each(sizes: list) -> str:
+    """紙の中の 1 枚ぶんの大きさ（まん中の値）。sizes: [(横, 縦), ...]"""
+    w, h = (sorted(v)[len(v) // 2] for v in zip(*sizes))
+    return f"（1 枚ぶん 約 {w}×{h} px）"
+
+
 def _place(art: Path, P: dict, raw: Path, ref_in: Path, out: Path, head=None, head_from: str | None = None) -> dict:
     """描けた絵（raw）を、描かせた見本（ref_in。切り出して s 倍にしたもの）に重ね、台紙の大きさの絵にして out に置く。
     head（true か {"cut": 首の y}）を渡すと、頭を head_from のポーズ（省くと基準のポーズ）の頭に貼りかえる。"""
@@ -494,6 +511,7 @@ def _place(art: Path, P: dict, raw: Path, ref_in: Path, out: Path, head=None, he
     C = np.array([[1 / s, 0, box[0]], [0, 1 / s, box[1]], [0, 0, 1]])
     T = (C @ np.vstack([R["M"], [0, 0, 1]]))[:3]
     d = float(np.hypot(T[0, 0], T[1, 0]))
+    R.update(_small(art, raw, d))
     if d < 1:  # 縮めるときは、先に面積で縮めてから回す（細い線がちらつかないように）
         new = cv2.resize(new, (max(1, round(new.shape[1] * d)), max(1, round(new.shape[0] * d))), interpolation=cv2.INTER_AREA)
         T = T @ np.diag([1 / d, 1 / d, 1])
@@ -930,7 +948,8 @@ def place_sheet(art: Path, P: dict, C: dict, raw: Path, names: list[str]) -> dic
         for f, gh in zip(out, hs):
             f["want"] = round(gh / max(hs), 3)
             f["h_rel"] = round(f["h"] / top, 3)
-    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": [p[:2] for p in placed]}
+    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": [p[:2] for p in placed],
+            **_small(art, raw, s, _each([f[2:] for f in figs]), more="1 枚の紙の絵を減らしてください")}
 
 
 # ---------- 動きの紙（draw.moves） ----------
@@ -1392,7 +1411,8 @@ def place_moves(art: Path, P: dict, M: dict, raw: Path, ref_img: np.ndarray) -> 
                 hd = _lock_head(canvas, _imread(hf), True)
         F = _figure(_not_green(canvas) > 0)
         out.append({"name": name, "h": round(F["h"] / RF["h"], 3), "color": color, **({"head": hd} if hd else {})})
-    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": canv, **({"ends": checks} if E else {}), **({"lock": regs} if regs else {})}
+    return {"ok": True, "scale": round(s, 3), "figs": out, "ims": canv, **({"ends": checks} if E else {}), **({"lock": regs} if regs else {}),
+            **_small(art, raw, s, _each([tuple(int(np.ptp(np.nonzero(mm.any(a))[0])) + 1 for a in (0, 1)) for mm in masks]), more="1 枚の紙の絵を減らしてください")}
 
 
 def _with_edge(m: np.ndarray) -> np.ndarray:
@@ -2206,6 +2226,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                         print(f"  ✓ {key}: {len(R['figs'])} 枚に切り分けた（倍率 {R['scale']}）。背の高さ "
                               + " ".join(f"{f['name']} {f['h']:.3f}" for f in R["figs"])
                               + (f"  色の直し RGB {R['figs'][0]['color']}" if R["figs"][0]["color"] else ""))
+                        if R.get("small"):
+                            print(f"      {R['small']}")
                         for e in R.get("ends", []):   # 紙のはしの絵（描き直された原画）と、了承した原画の重なり
                             print(f"      はしの {e['name']}: 原画との重なり {e['iou']:.2f}、頭の横 {e['dx']:+.0f} px、"
                                   f"てっぺん {e['dtop']:+d} px、背 {e['h']:.3f} 倍"
@@ -2228,6 +2250,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                               + " ".join(f"{f['name']} {f['h']:.3f}" for f in R["figs"])
                               + (f"（1 回目は下絵とのずれ {R['first']}、描き直した）" if R.get("redrawn") else
                                  f"（描き直しも下絵とのずれ {R['first']} で、1 回目のほうがよかった）" if R.get("first") is not None else ""))
+                        if R.get("small"):
+                            print(f"      {R['small']}")
                         hd = [f for f in R["figs"] if f.get("head")]
                         if hd:  # 頭を基準のポーズの頭に貼りかえた: 描けた頭の大きさ（基準を 1）と、形の合わない所の割合
                             print("    頭を貼りかえた（描けた頭の大きさ・形の合わない割合）: " + "、".join(
@@ -2256,6 +2280,8 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                             f"、1 回目 {R['first']:.2f} から描き直した）" if R.get("first") is not None else "）")
                     print(f"  ✓ {key}: 大きさ {R['size']:.3f} 回転 {R['rot']:+.2f}° 合う点 {R['inliers']}{sp}"
                           + (f" 色の直し RGB {R['color']}" if R.get("color") else "") + (f"  ⚠ {w}" if w else ""))
+                    if R.get("small"):
+                        print(f"      {R['small']}")
                     if job.blink and "割りの位置" in w:
                         print(f"      {BLINK_NOTE}")
                 else:

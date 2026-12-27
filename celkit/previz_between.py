@@ -26,6 +26,7 @@ art.json の "previz" に足す:
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,9 +34,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .util import Before, in_order, is_num, lacking, must_have, open_image, read_kept, write_json
+from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs,
-                          draw_of, load_key_sheets, measure, misfit, name_tag, need_model, raw_sheet, same_doll, seq_movie, tell_film, tell_yet, trail_words, view_words)
+                          draw_of, drawn_at, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, old_times, raw_sheet, same_doll, seq_movie,
+                          sheet_trouble, tell_film, tell_up, tell_yet, trail_words, view_words)
 
 
 def step_of(v) -> int:
@@ -49,6 +51,9 @@ def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
     """原画の間ごとの、間の絵のコマ。previz.inbetween.frames に間の名前で書いた所は、そのコマにする"""
     step = step_of(step)
     fix = (cfg.get("inbetween") or {}).get("frames") or {}
+    if not isinstance(fix, dict):
+        raise SystemExit("previz.inbetween.frames は、[ ] の並びでなく、間の名前を付けて { } で書きます: "
+                         f'"frames": {{"c1k01-c1k02": [2, 4]}}（いまは {json.dumps(fix, ensure_ascii=False)[:80]}）')
     out, seen = [], set()
     for c in cfg["cuts"]:
         S = key_sheets.get(c["name"])
@@ -65,7 +70,7 @@ def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
                 if bad:
                     raise SystemExit(f"previz.inbetween.frames の {name}: コマ {bad} が原画の間（{A['i']} より後、{B['i']} より前）にない")
             else:
-                ib = [A["i"] + step * k for k in range(1, 1000) if B["i"] - (A["i"] + step * k) >= 2]
+                ib = list(range(A["i"] + step, B["i"] - 1, step))
             if ib:
                 out.append({"cut": c["name"], "name": name, "a": A, "b": B, "ib": ib})
     unknown = sorted(set(fix) - seen)
@@ -88,7 +93,7 @@ def hires_key(art: Path, out: Path, name: str, c: dict, box: list) -> np.ndarray
     raw = raw_sheet(art, name, f"{c['sheet']}_keys_4k")
     if not raw.exists():
         raw = raw_sheet(art, name, f"{c['sheet']}_keys")
-    S = read_kept(out / "keys" / f"{c['sheet']}_sheet.json")
+    S = key_sheet(out, c["sheet"])
     if not raw.exists() or misfit(S, raw):
         return np.array(open_image(art / "src" / "draw" / f"{name}_{c['name']}.png").convert("RGB").crop(tuple(box)))
     im = Image.open(raw).convert("RGB")
@@ -153,7 +158,8 @@ def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, D: dict) -
     sheet.save(ib_dir / f"{G['name']}_sheet.png")
     label.save(ib_dir / f"{G['name']}_sheet_label.png")
     S = {"cut": G["cut"], "gap": G["name"], "size": [SW, SH], "aspect": aspect, "scale": s, "box": [x0, y0, x1, y1], "over": [Wo, Ho],
-         "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cut, cfg, D), "cells": cells, "says": says}
+         "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cut, cfg, D), "cells": cells, "says": says,
+         "drawn": drawn_at([raw_sheet(art, name, f"{G['name']}_ib_4k")], read_kept(ib_dir / f"{G['name']}_sheet.json"), [c["i"] for c in cells])}
     (ib_dir / f"{G['name']}_sheet.json").write_text(json.dumps(S, ensure_ascii=False, indent=1), encoding="utf-8")
     return S
 
@@ -226,6 +232,26 @@ def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before
     return {"ends": checks, "figs": figs}
 
 
+def need_sheets(cfg: dict, out: Path, only=None) -> None:
+    """原画の下絵の紙が、いまの keys と合っているか。合わないまま中割りを作ると、前の時刻の間や、とちゅうの原画が抜けた間を描かせてしまう。
+    only（カットか、間の名前）があれば、そのカットだけを見る"""
+    named = lambda cut: not only or any(o == cut or re.fullmatch(f"{re.escape(cut)}k[0-9]+-{re.escape(cut)}k[0-9]+", o) for o in only)
+    bad = {k: v for k, v in sheet_trouble(cfg, out).items() if named(v[0])}
+    if not bad:
+        return
+    have = {k.partition("@")[0] for k in cfg["keys"] if (out / "keys" / f"{k}_sheet.json").exists()}
+    if not only:                                       # 1 枚もないカットは、まだ始めていない。ほかのカットを進める
+        for cut in dict.fromkeys(c for c, _ in bad.values() if c not in have):
+            print(f"  {cut}: 原画の下絵の紙がまだないので、中割りは作りません（作るなら、先に --keys --only {cut}）")
+        bad = {k: v for k, v in bad.items() if v[0] in have}
+    if bad:
+        cuts = " ".join(dict.fromkeys(c for c, _ in bad.values()))
+        raise SystemExit("原画の下絵の紙が、いまの設定（previz の keys の時刻）と合わないので、中割りに進めません:\n"
+                         + "".join(f"  {k}: {why or '下絵の紙がありません（まだ作っていないか、' + k + '_sheet.json がなくなっています）'}\n" for k, (_, why) in bad.items())
+                         + f"先に python -m celkit previz <場面> --keys --only {cuts} で下絵の紙を作り直してください。"
+                         "時刻を変えた原画は、新しい下絵で描き直して置いてから、もう一度 --inbetween を動かします")
+
+
 def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2, put: bool = False) -> None:
     """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
     from .previz import load_cfg, person, run_blender
@@ -243,12 +269,19 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     key_sheets = load_key_sheets(cfg, out)
     if not key_sheets:
         raise SystemExit("原画の紙がありません。先に --keys で下絵の紙を作り、原画を描かせて置いてください（--keys --nb3、か Google Flow で描かせて --keys --place）")
+    need_sheets(cfg, out, only)
     gaps = gaps_of(cfg, key_sheets, step)
     if only:
         gaps = [G for G in gaps if G["cut"] in only or G["name"] in only]
     missing = [k["name"] for G in gaps for k in (G["a"], G["b"]) if not (art / "src" / "draw" / f"{name}_{k['name']}.png").exists()]
     if missing:
         raise SystemExit(f"了承した原画の絵がありません: {', '.join(sorted(set(missing)))}（先に --keys --nb3 か、Google Flow で描かせて --keys --place で置く）")
+    for k in dict.fromkeys(q["sheet"] for G in gaps for q in (G["a"], G["b"])):      # 時刻を変えたあと、描き直していない原画
+        S = key_sheet(out, k)
+        src = next((p for p in (raw_sheet(art, name, f"{k}_keys_4k"), raw_sheet(art, name, f"{k}_keys")) if p.exists()), None)
+        why = old_times(S, src) if src else ""
+        if why:
+            print(f"  ⚠ {k}: 原画の{why}（このまま進めると、前の時刻のポーズのあいだを描くことになります）")
     print(f"[previz --inbetween] {step} コマ打ち（1 秒 {fps / step:.0f} 枚）、原画の間 {len(gaps)} か所、間の絵 {sum(len(G['ib']) for G in gaps)} 枚")
     ib_dir = out / "inbetween"
     ib_dir.mkdir(parents=True, exist_ok=True)
@@ -258,7 +291,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     mp = ib_dir / "keys.json"
     must_have([p for G in gaps for p in doll_files(out / "keys", G["cut"], (G["a"]["i"], G["b"]["i"]))], "原画の人形の写し",
               "先に python -m celkit previz <場面> --keys を動かしてください（足りないカットだけ、写し直します）")
-    meta = {"cuts": {}, **read_kept(mp)}
+    meta = {"cuts": {}, **read_kept(mp, need=("cuts", "over", "offset"))}
     sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     full = {}   # 写すときは、そのカットの間の絵を全部写す（--only で一部だけ写すと、次に別の間を描くとき写し直しになる）
     for G in gaps_of(cfg, key_sheets, step):
@@ -284,7 +317,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             write_json(mp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_inbetween.json")
         must_have([p for k, v in stale.items() for p in doll_files(ib_dir, k, v)], "中割りの人形の写し")
-        meta = read_kept(mp, "もう一度動かしてください")
+        meta = read_kept(mp, "もう一度動かしてください", need=("cuts", "over", "offset"))
         meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(mp, meta, indent=None)
     sheets = {G["name"]: build_sheet(art, out, cfg, meta, G, D) for G in gaps}
@@ -361,6 +394,13 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
                 print(f"  ⚠ {G['name']}: {why}")
                 wrong.append(G["name"])
                 continue
+            why = old_times(S, raw)
+            if why:
+                print(f"  ⚠ {G['name']}: {why}" + (f"（API で描かせるなら --inbetween --nb3 --redo {G['name']}）" if not put else ""))
+                if len(S["drawn"][print_of([raw])]) != len(S["cells"]):      # 枚数が違うと、ほかの絵がます目に入る
+                    print("    絵の枚数が違うので、置きませんでした（もう置いてある絵は、そのままです）")
+                    wrong.append(G["name"])
+                    continue
             R = place_ib(art, out, S, raw, name, before)
             report[G["name"]] = R
             bad = [f for f in R["figs"] if not f["ok"] or f["cover"] < 0.7 or abs(f["dx"]) > 0.08 or abs(f["dy"]) > 0.08]
@@ -369,6 +409,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             for f in bad:
                 print(f"    注意 {f['name']}: " + (f.get("why", "") if not f["ok"] else
                       f"人形との重なり {f['cover']:.2f}、ずれ 横 {f['dx']:+.2f} 縦 {f['dy']:+.2f}（背の高さに対して）"))
+            small = tell_up(S, raw, "間に原画を足して、1 枚の紙の絵を減らしてください")
+            if small:
+                print(f"    {small}")
             if any(e["iou"] < 0.8 for e in R["ends"]):
                 print("    注意: 紙の中で原画が描き変わった（はしの重なりが 0.8 より小さい）。間の絵が原画とつながらないことがある")
             check_sheet(art, out, S, name, ib_dir / f"{G['name']}_check.png")

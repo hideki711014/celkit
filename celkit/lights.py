@@ -46,7 +46,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, read_json, write_json
+from .util import is_num, read_json, tell_small, write_json
 
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
@@ -602,6 +602,39 @@ def pose_rims(art: Path, P: dict) -> None:
     print(f"[rims] {P['name']}: {len(cels)} 枚 × {len(P['rims'])}（{'、'.join(P['rims'])}）→ src/draw/rim/")
 
 
+def shown_wide(scene: Path, cfg: dict, name: str) -> float:
+    """灯りの組 name の絵の横幅が、いちばん寄る所で、画面の何 px になるか。scene.json にまだその層がなければ、画面の横幅とみる"""
+    from .bgguide import now_lights, scene_windows
+    from .scene import Scene
+    data = read_json(scene / "scene.json") if (scene / "scene.json").is_file() else {}
+    recs, wide = [], 0.0
+    if any(isinstance(L, dict) and L.get("type") == "lights" for L in data.get("layers") or []):
+        try:
+            recs = scene_windows(Scene(scene))[0]
+        except SystemExit:                             # scene.json が書きかけ。書き間違いは、撮るときに知らせる
+            pass
+    for r in recs:
+        L = r["layer"]
+        if L.get("type") == "lights" and (L.get("set") or L["id"]) == name and r["win"]:
+            p, _, _, up = now_lights(r, scene / "art", cfg, data.get("frameFit"))
+            with Image.open(p) as im:
+                wide = max(wide, up * im.width)
+    return wide or float((data.get("size") or [1920, 1080])[0])
+
+
+def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
+    """元の絵と灯りを消した絵が小さくて、画面で大きく引きのばすなら、知らせる（大きさごとに 1 行）"""
+    wide, by = shown_wide(scene, cfg, name), {}
+    for rel in dict.fromkeys([spec["base"], *spec["off"].values()]):
+        with Image.open(scene / "art" / rel) as im:
+            by.setdefault(im.width, []).append(scene / "art" / rel)
+    for w, ps in by.items():
+        small = tell_small(ps[0], wide / w, f"（ほか {len(ps) - 1} 枚も同じ大きさ）" if len(ps) > 1 else "",
+                           "下書きには使えますが、仕上げは <4K>で描き直してください（元の絵と、灯りを消した絵の全部を、同じ大きさで）")
+        if small:
+            print(f"  {small}")
+
+
 def run(scene_dir: str, only: list[str] | None = None) -> None:
     scene = Path(scene_dir).resolve()
     art = scene / "art"
@@ -620,6 +653,7 @@ def run(scene_dir: str, only: list[str] | None = None) -> None:
         print(f"[lights] {name}")
         check_spec(art, name, s)
         run_set(art, name, s)
+        tell_set(scene, A, name, s)
     for P in people:
         if only and P["name"] not in only and "rims" not in only:
             continue

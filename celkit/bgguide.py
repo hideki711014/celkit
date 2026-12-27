@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig, _same_file
-from .util import Before, in_order, is_num, read_json, write_json
+from .util import LONG_4K, Before, alpha_of, in_order, is_num, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -302,9 +302,11 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             num = cut_frames(C) or max([48] + [int(k[0]) + 1 for k in L["path"]])
             a0 = float(L.get("angle", 0.0))
             at = [(v + [w, a0][len(v) - 2:])[:4] for i in range(num) for v in [_keys(L["path"], i, base=(None, None, w, a0))]]     # [横, 縦, 幅, 角度]
-            w0 = at[0][2]
             if max(v[2] for v in at) < 1:
                 continue
+            grow = any(v[2] <= 0 for v in at)       # 幅 0 から広がる（0 へ縮む）絵: 画面より小さい間は、はしが見えるのが狙いなので、描く範囲に数えない
+            count = [i for i, v in enumerate(at) if not grow or v[2] >= 1]
+            w0 = at[count[0]][2]
             p = Path(scene) / "art" / f
             if not L.get("solid") and (not _whole_picture(p) if p.is_file() else Path(f).stem not in said):
                 if not p.is_file():
@@ -312,22 +314,29 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
                 continue
             rec = by.setdefault(f, {"file": f, "win": [], "size": (W, H), "fps": int(F.get("fps", 24)), "cuts": [], "uses": []})
             rec["cuts"] += [] if n in rec["cuts"] else [n]
-            rec["uses"].append((w0, (0.5, 0.5), len(rec["win"]), num))
-            rec.setdefault("layers", []).append((n, L["name"]))
+            rec["uses"].append((w0, (0.5, 0.5), len(rec["win"]), len(count)))
             zx, zy = C.get("zoom_at", [0.5, 0.5])
-            for i, (ax, ay, wi, ang) in enumerate(at):     # 層の絵の真ん中を 0 とした、映る枠。回した絵では、画面の四すみを絵の側へ戻した範囲
+            for i in count:     # 層の絵の真ん中を 0 とした、映る枠。回した絵では、画面の四すみを絵の側へ戻した範囲
+                ax, ay, wi, ang = at[i]
                 z, k = _keys(C["zoom"], i, ease=True)[0] if C.get("zoom") else 1.0, wi / w0
                 cx, cy = (zx + (0.5 - zx) / z - ax) * W, (zy + (0.5 - zy) / z - ay) * H
                 c, s = math.cos(math.radians(ang)), math.sin(math.radians(ang))
                 cx, cy, hw, hh = cx * c + cy * s, cy * c - cx * s, (W * abs(c) + H * abs(s)) / 2 / z, (H * abs(c) + W * abs(s)) / 2 / z
                 rec["win"].append(((cx - hw) / k, (cy - hh) / k, (cx + hw) / k, (cy + hh) / k, z * k))
+            clear = False
             if p.is_file():
-                with Image.open(p) as im:
-                    tall = im.height / im.width
-                    clear = im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getchannel("A").getextrema()[0] <= 250
+                try:                                      # 奥が見える所があるかは、撮る所が重ねるのと同じ絵で見る（透明度・決めた透明な色・抜いた緑）
+                    seen = pics.cel(f, bool(L.get("solid")))
+                    clear = seen.getchannel("A").getextrema()[0] <= 250
+                except SystemExit:                        # 抜く緑のない 1 枚の景色（下で、solid を書いてもらう）
+                    seen = pics.rgb(f)
+                tall = seen.height / seen.width
                 always = cut is None or all(x == "" or x in COVER for x in cut.shown(L["name"]))        # 反転で消える所があれば、そこは奥が見える
-                if always and not clear and not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-num:]):
+                if always and not clear and not grow and not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-len(count):]):
                     hidden.add(n)
+            rec.setdefault("layers", []).append((n, L["name"], not clear or bool(L.get("solid"))))      # 3 つ目: solid と書いてもらうか（緑の窓を抜いて奥を見せる絵には、書かない）
+            if grow:
+                notes.append(f"{n} の {L['name']}: 幅 0 から広がる（0 へ縮む）層です。画面より小さい間は、絵のはしが見えるのが狙いとみて、描く範囲に数えていません")
             if max(v[0] for v in at) - min(v[0] for v in at) > 0.1:
                 notes.append(f"{n} の {L['name']}: 横に流す背景は、真横から見た景色で描いてください。奥へ続く道や線路の絵を横に流すと、人の足もとと合いません")
             notes += _still_people(n, C, L, at, W, num, _keys, cut)
@@ -495,7 +504,7 @@ def now(rec: dict, art: Path, cfg: dict, frame_fit: str | None) -> tuple[Path, d
     with Image.open(p) as im:
         pw, ph = im.size
         touch = {"左": (0, 0, 1, ph), "右": (pw - 1, 0, pw, ph), "上": (0, 0, pw, 1), "下": (0, ph - 1, pw, ph)}
-        clear = im.mode in ("RGBA", "LA", "PA")
+        clear = im.mode in ("RGBA", "LA", "PA") or alpha_of(im) is not None
         edge = {k: np.asarray(im.crop(b).convert("RGBA")).reshape(-1, 4).astype(int) for k, b in touch.items()}
     ground = None
     if clear:
@@ -738,12 +747,12 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
                     wide = max(P["rect"][2], P["rect"][3] * im.width / im.height)
                 if len(r["uses"]) > len(r.get("layers") or []):
                     print(f'    {write}カットに書く: "bg": {{"file": "{r["file"]}", "width": {wide / r["size"][0]:.4f}}}')
-                for n, L in r.get("layers") or []:
-                    print(f'    {write}{n} の層 {L} に書く: "width": {wide / r["size"][0]:.4f}, "solid": true   （path は、いまのまま）')
+                for n, L, solid in r.get("layers") or []:
+                    print(f'    {write}{n} の層 {L} に書く: "width": {wide / r["size"][0]:.4f}{", " + chr(34) + "solid" + chr(34) + ": true" if solid else ""}   （path は、いまのまま）')
             else:
                 rel = img.relative_to(art).as_posix()
                 with Image.open(img) as im:           # 透明な地の絵は、色を抜かない
-                    clear = im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getchannel("A").getextrema()[0] < 255
+                    clear = alpha_of(im) is not None
                 if not cfg.get("frame"):
                     print(f'    art.json に書く:   "frame": [{r["size"][0]}, {r["size"][1]}]   （置き場所の基準の大きさ。まだないので、この大きさで計算しました）')
                 print(f"    {write}art.json に書く:   " + (f'"cels":   [{{"name": "{r["layer"]["cel"]}", "src": "{rel}"' + (', "key": "nb3"' if S["ground"] != "green" and not clear else "") + "}]"

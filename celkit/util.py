@@ -100,13 +100,14 @@ def broken(p: Path, kind: type = dict) -> bool:
         return True
 
 
-def read_kept(p: Path, again: str | None = None, kind: type = dict):
+def read_kept(p: Path, again: str | None = None, kind: type = dict, need: tuple = ()):
     """道具が書いた控え・一覧（JSON）を読む。again を書かなければ、ない・こわれているときは空（まだ作っていないのと同じに扱う）。
-    again（作り直し方）を書けば、それを知らせて止まる"""
+    again（作り直し方）を書けば、それを知らせて止まる。need: なければ、こわれているとみる名前（{} だけの控えなど）"""
     p = Path(p)
     try:
         v = json.loads(p.read_text(encoding="utf-8"))
-        why = None if isinstance(v, kind) else "読めません（中身の形がちがいます）"
+        lost = [k for k in need if k not in v] if isinstance(v, dict) else []
+        why = "読めません（中身の形がちがいます）" if not isinstance(v, kind) else f"読めません（{'・'.join(lost)} が書いてありません）" if lost else None
     except FileNotFoundError:
         why = "ありません"
     except ValueError:                                 # 書きかけ・空・文字がちがう
@@ -145,6 +146,42 @@ def readable(p: Path) -> bool:
         return True
     except (OSError, SyntaxError, ValueError):
         return False
+
+
+def alpha_of(im):
+    """絵の透明度（L）。透明な所のない絵は None。パレットの PNG の透明と、透明な色を 1 つ決めた PNG も見る。
+    ただし、決めた色が緑なら None（ふちに緑が残るので、緑の上の絵として抜く）"""
+    if "A" in im.getbands() or im.mode == "PA":
+        a = im.convert("RGBA").getchannel("A")
+    elif "transparency" in im.info:
+        t = im.info["transparency"]
+        if im.mode == "RGB" and t[1] - max(t[0], t[2]) > 40:
+            return None
+        a = im.convert("RGBA").getchannel("A")
+    else:
+        return None
+    return a if a.getextrema()[0] < 255 else None
+
+
+BLUR = 1.5         # 画面で、絵をこの倍より引きのばすと、ぼけて見えるとみて知らせる（仕上がった作品の 4K の紙は 1.1 倍まで、背景は 1.3 倍まで）
+LONG_4K = 4096 ** 2     # Nano Banana 3 の 4K の絵の広さ（px。縦横比が違っても、だいたい同じ）
+
+
+def tell_small(p: Path, up: float, each: str = "", fix: str = "下書きには使えますが、仕上げは <4K>で描き直してください", more: str = "",
+               where: str = "画面で") -> str:
+    """小さい絵 p を、画面で up 倍に引きのばすときの知らせ（足りていれば空）。止めない。
+    each: 1 枚ぶんの大きさなど、大きさに添える文。fix: 直し方（<4K> に大きさが入る）。more: 4K で描いても足りないときの、ほかの直し方"""
+    if up < BLUR:
+        return ""
+    from PIL import Image
+    with Image.open(p) as im:
+        w, h = im.size
+    w4 = round((LONG_4K * w / h) ** 0.5)
+    big = up * w / w4                                  # 同じ範囲を 4K で描いたとき
+    again = (fix.replace("<4K>", f"4K（横 約 {w4} px。これなら {big:.1f} 倍）") if big < BLUR else
+             f"4K（横 約 {w4} px）で描いても {big:.1f} 倍なので、{more or '寄りを小さくしてください'}" if w < 0.9 * w4 else
+             f"もう 4K の大きさなので、{more or '寄りを小さくしてください'}")
+    return f"⚠ {Path(p).name} は {w}×{h}{each or ' '}なので、{where} {up:.1f} 倍に引きのばします（ぼけて見えます）。{again}"
 
 
 def open_image(p: Path):

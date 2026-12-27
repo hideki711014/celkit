@@ -22,7 +22,7 @@ import os
 import shutil
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 G = None                                    # previz_bg_blender.py の名前の表（sc・CAM・cd・SET・say など）
@@ -116,7 +116,7 @@ def cast(room):
             bpy.context.view_layer.update()
             cam = G.CAM.matrix_world.translation.copy()
             fwd = -G.CAM.matrix_world.to_3x3().col[2]
-            cams.append({"cut": cut["name"], "i": i, "pos": cam, "lens": G.cd.lens})
+            cams.append({"cut": cut["name"], "i": i, "pos": cam, "lens": G.cd.lens, "fwd": fwd})
             for ab, a, d in G.screen_points(NX, NY):
                 h = tree.first(a, d)
                 if h is not None:
@@ -212,6 +212,20 @@ def choose(tree, views, o, poly):
     return best[1]
 
 
+def on_screen(lens, z):
+    """奥行き z の 1 m が、画面の何 px か"""
+    return lens / 36.0 * G.W / max(z, 1e-3)
+
+
+def near_px(rows, least=NX * NY // 100):
+    """絵の横幅（px）をかけると、画面の 1 px に絵の何 px か。いちばん細かい絵が要るコマの値（コマごとの真ん中の値の、いちばん小さい物）。
+    rows: [(カット, コマ, 値)]。写る所が least ますより少ないコマは数えない"""
+    by = {}
+    for c, i, v in rows:
+        by.setdefault((c, i), []).append(v)
+    return min((sorted(v)[len(v) // 2] for v in by.values() if len(v) >= max(1, least)), default=0.0)
+
+
 def plan(room):
     R = room.R
     hits, cams = cast(room)
@@ -282,12 +296,14 @@ def plan(room):
     P.update({"lon": [l0, l1], "h": [h0, h1], "aspect": a, "size": [W_, round(W_ * (h1 - h0) / span)]})
     for h in seen:
         d = h["p"] - at
-        ratio.append((1.0 / span / math.hypot(d.x, d.y)) / (h["lens"] / 36.0 * G.W / max(h["z"], 1e-3)))
+        h["px"] = (1.0 / span / math.hypot(d.x, d.y)) / on_screen(h["lens"], h["z"])
+        ratio.append(h["px"])
         h["ok"] = l0 <= wrap(h["lon"], l1) and h0 <= h["tan"] <= h1
         if not h["ok"]:
             h["by"] = None
     ratio.sort()
     P["per_px"] = ratio[len(ratio) // 2] if ratio else 0.0    # 絵の横幅（px）をかけると、画面の 1 px に絵の何 px か
+    P["near_px"] = near_px((h["cut"], h["i"], h["px"]) for h in seen)
     out = {"room": P}
 
     # ---- 天井・床の絵（真下から・真上から、遠近なし）
@@ -304,7 +320,8 @@ def plan(room):
         cx, cy, ww, dd = fix if fix else (c.x, c.y, w2, w2 / r)
         s = 1600
         out[k] = {"center": [cx, cy], "wide": [ww, dd], "z": lo.z - 0.4 if k == "ceiling" else hi.z + 0.4, "aspect": a,
-                  "size": [s, round(s * dd / ww)] if ww >= dd else [round(s * ww / dd), s]}
+                  "size": [s, round(s * dd / ww)] if ww >= dd else [round(s * ww / dd), s],
+                  "near_px": near_px((h["cut"], h["i"], 1.0 / ww / on_screen(h["lens"], h["z"])) for h in hits if h["src"] == k)}
 
     # ---- 物の絵を描く所
     out["parts"] = {}
@@ -326,6 +343,9 @@ def plan(room):
             v = fixed_view(Q, Q.get("aspect")) if Q.get("eye") else fit_view(eye, vs, Q.get("aspect"), aim=c)
             v["elev"] = math.degrees(e)
             V["views"], V["center"] = [v], list(c)
+            zs = [(x, (c - x["pos"]).dot(x["fwd"]), (c - x["pos"]).length) for x in cams]
+            v["near_px"] = near_px(((x["cut"], x["i"], v["lens"] / 36.0 / (Vector(v["eye"]) - c).length / on_screen(x["lens"], z))
+                                    for x, z, far_ in zs if z > 0 and z / far_ > math.cos(math.atan(18.0 / x["lens"]) * 1.1)), least=1)
             out["parts"][k] = V
             continue
         tr = Bvh(room.with_part(k))
@@ -372,6 +392,8 @@ def plan(room):
             V["views"] = [fit_view(e, vs, Q.get("aspect")) for e in eyes]
         out["parts"][k] = V
         if V["kind"] == "round":              # 器ごとに、自分の軸のまわりで絵を回す
+            v = V["views"][0]
+            v["near_px"] = near_px((h["cut"], h["i"], v["lens"] / 36.0 / (Vector(v["eye"]) - c).length / on_screen(h["lens"], h["z"])) for h in hits if h["src"] == k)
             continue
         memo = {}
         for h in hits:
@@ -380,7 +402,12 @@ def plan(room):
             key = (h["o"].name, h["k"])
             if key not in memo:
                 memo[key] = choose(tr, V["views"], h["o"], h["o"].data.polygons[h["k"]])
-            h["ok"], h["by"] = tr.sees(Vector(V["views"][memo[key]]["eye"]), h["p"], h["n"])
+            v = V["views"][memo[key]]
+            h["ok"], h["by"] = tr.sees(Vector(v["eye"]), h["p"], h["n"])
+            z = (h["p"] - Vector(v["eye"])).dot(-Euler(v["rot"]).to_matrix().col[2])
+            h["view"], h["px"] = memo[key], v["lens"] / 36.0 / max(z, 1e-3) / on_screen(h["lens"], h["z"])
+        for j, v in enumerate(V["views"]):
+            v["near_px"] = near_px((h["cut"], h["i"], h["px"]) for h in hits if h.get("view") == j and h["src"] == k)
 
     # ---- どの絵にも描けない所を、わけになっている物ごとに数える
     tot = NX * NY

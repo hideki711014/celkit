@@ -72,7 +72,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import cam_moves, load_cfg, run_blender, shot_frames
-from .util import Before, in_order, is_num, lacking, made_from, must_have, print_of, read_kept, save_image, save_made, unmark, write_json
+from .util import Before, in_order, is_num, lacking, made_from, must_have, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -426,7 +426,7 @@ def run_pans(scene: Path, cfg: dict, B: dict, bgd: Path, base: dict) -> None:
         if bk.exists():
             im.paste(Image.open(bk).convert("RGBA"), (0, 0), Image.open(bk).convert("RGBA"))
         dr = ImageDraw.Draw(im)
-        pj = read_kept(bgd / f"{name}_path.json", "もう一度動かしてください")
+        pj = read_kept(bgd / f"{name}_path.json", "もう一度動かしてください", need=("frame", "path"))
         fw, fh = pj["frame"]
         pts = pj["path"]
         lw = max(3, im.width // 700)
@@ -768,6 +768,19 @@ def paint_cam(P: dict) -> dict:
 PLATES_VER = 13   # 手前の層の映し方を変えたら上げる（12: コードのごまかしを外した。13: 受ける形を 1 mm 外に出す）（写しを作り直す。手前の層のあるカットだけ）
 
 
+def paint_up(P: dict, w: int, size: list, skip=()) -> float:
+    """paint カメラ P から描いた絵（横 w px）を、画面で何倍に引きのばすか。はじめと終わりのコマの、大きい方（skip: 数えないコマの番号）。
+    P の frames は、画面のふちの点（横 16・縦 9 に分けた目）が、絵のどこ（0〜1）に来るか"""
+    W, H = size
+    out = 0.0
+    for k, f in enumerate(P["frames"]):
+        at = {tuple(q): (x * w, y * w * H / W) for q, x, y in f["pts"]}
+        gaps = sorted(((x2 - x) ** 2 + (y2 - y) ** 2) ** 0.5 for (a, b), (x, y) in at.items() for x2, y2 in [at.get((a + 1, b), (None, None))] if x2 is not None)
+        if k not in skip and gaps and gaps[len(gaps) // 2] > 0:
+            out = max(out, W / 16 / gaps[len(gaps) // 2])
+    return out
+
+
 def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2) -> None:
     scene = Path(scene)
     art = scene / "art"
@@ -817,14 +830,14 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
                  **({"paint": B["paint"]} if B.get("paint") else {})})
     ssig = _sig(shape)   # 場所の形だけの印（描いた背景が古いかは、これと paint カメラで決める。カットを足しても古くならない）
     meta_p = bgd / "layout.json"
-    meta = read_kept(meta_p)
+    meta = read_kept(meta_p, need=("sig", "cuts"))
     keys = [c["name"] for c in cuts] + [f"{c['name']}_n{k}" for c in cuts for k in range(len(B.get("nest", {}).get(c["name"], [])))]
     if meta.get("sig") != lsig or lacking(bgd / f"{n}_layout.png" for n in keys):
         print(f"[previz --bg] 場所の形を Blender に組んで、カットごとの下絵を写す（{len(cuts)} カット）")
         unmark(meta_p)                                 # 写しているとちゅうで止まったら、次に写し直す
         run_blender({**base, "mode": "layout", "out": str(bgd), "only": None, "layout_size": lsize}, bgd, "job_bg_layout.json", TOOL)
         must_have([bgd / f"{n}_layout.png" for n in keys], "カットの下絵")
-        meta = {"sig": lsig, "cuts": {n: read_kept(bgd / f"{n}_paint.json", "もう一度動かしてください") for n in keys}}
+        meta = {"sig": lsig, "cuts": {n: read_kept(bgd / f"{n}_paint.json", "もう一度動かしてください", need=("over", "frames")) for n in keys}}
         write_json(meta_p, meta)
         for n in keys:
             frames_overlay(bgd / f"{n}_layout.png", meta["cuts"][n], bgd / f"{n}_layout_frames.png")
@@ -954,6 +967,14 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         if F and fimg and not Ly:
             paints[n]["fg"] = {**F, "image": str(fimg)}
             extra = {**extra, "fg": {**F, "img": _file_sig(fimg)}}
+        inset = nests if not Ly else []                # 入れ子の絵が受け持つコマは、もとの絵の引きのばしに数えない
+        skip = {k for k, u in ((0, 0.0), (len(P["frames"]) - 1, 1.0)) if any(float(x.get("from", 0.0)) <= u < float(x.get("until", 1.0)) or u == 1.0 == float(x.get("until", 1.0)) for x in inset)}
+        for f, cam, sk in [(bg_dir / f"{n}.png", P, skip), *((Path(x["image"]), x["cam"], ()) for x in inset)]:
+            with Image.open(f) as im:
+                up = paint_up(cam, im.width, [W, H], sk)
+            small = tell_small(f, up, more="寄る所だけを別に描くか（bg の nest）、カメラの寄りを小さくしてください")
+            if small:
+                print(f"  {small}")
         s = {"img": _file_sig(bg_dir / f"{n}.png"), "cam": P, "lsig": lsig, **extra, **({"ver": PLATES_VER} if extra.get("fg") else {})}
         want_front = bool(F and fimg and not Ly and F.get("front"))
         files[n] = plate_files(bgd, next(c for c in cuts if c["name"] == n), fps, want_front)
@@ -980,7 +1001,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     if not (out / "keys" / "keys.json").exists():
         print(f"  背景の写し → {bgd}\\<カット>\\0000.png …（原画がまだないので、重ねた下見は作らない）")
         return
-    from .previz_keys import seq_movie
+    from .previz_keys import seq_movie, tell_sheets
+    tell_sheets(cfg, out, only)
     name = (cfg.get("draw") or {}).get("name", "dancer")
     seq = douga_seq(cfg, out)
 

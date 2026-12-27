@@ -75,7 +75,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import is_num, load_made, read_json, readable, save_made
+from .util import alpha_of, is_num, load_made, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -180,7 +180,7 @@ class Pictures:
 
     @staticmethod
     def _has_alpha(im: Image.Image) -> bool:
-        return im.mode in ("RGBA", "LA", "PA") and im.getchannel("A").getextrema()[0] < 255
+        return alpha_of(im) is not None
 
     def rgb(self, f: str) -> Image.Image:
         p = self.path(f)
@@ -224,8 +224,8 @@ class Pictures:
 
         def make():
             im, cel = Image.open(p), self.cel(cel_f, solid)
-            if self._has_alpha(im):
-                m = im.getchannel("A")
+            m = alpha_of(im)
+            if m is not None:
                 m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
                 a = np.minimum(np.asarray(m), np.asarray(cel.getchannel("A")))
             else:

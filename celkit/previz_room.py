@@ -57,7 +57,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
-from .util import Before, broken, in_order, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
+from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, read_kept, save_made, tell_small, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -373,7 +373,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
         sigs[r] = _sig({"room": geo, "set": S, "size": base["size"], "fps": base["fps"], "ver": VER,
                         "cuts": [{k: v for k, v in by[c].items() if k != "hold"} for c in R["cuts"]]})
         sp = bgd / f"{r}_plan_sig.txt"
-        plan = read_kept(bgd / f"{r}_plan.json")
+        plan = read_kept(bgd / f"{r}_plan.json", need=("room", "parts"))
         lay = [bgd / f"{r}_{n}_layout{e}.png" for n, kind, _ in pictures(plan) for e in ("", "_cut")[: 1 + (kind == "card")]] if plan else []
         if not plan or lacking(lay) or not sp.exists() or sp.read_text(encoding="utf-8", errors="replace") != sigs[r]:
             stale[r] = R
@@ -383,7 +383,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             unmark(bgd / f"{r}_plan_sig.txt")
         run_blender({**base, "mode": "room_plan", "only": None, "rooms": stale}, bgd, "job_bg_room_plan.json", TOOL)
         for r, R_ in stale.items():
-            plan = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください")
+            plan = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください", need=("room", "parts"))
             must_have([bgd / f"{r}_{n}_layout.png" for n, _, _ in pictures(plan)], f"{r} の下絵")
             for n, kind, _ in pictures(plan):
                 soften(bgd / f"{r}_{n}_layout.png")
@@ -395,7 +395,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
             (bgd / f"{r}_plan_sig.txt").write_text(sigs[r], encoding="utf-8")
     plans = {}
     for r, R in use.items():
-        plans[r] = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください")
+        plans[r] = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください", need=("room", "parts"))
         for k, V in plans[r]["parts"].items():
             V["front"] = bool(R["parts"][k].get("front"))
         write_json(bgd / f"{r}_plan.json", plans[r])
@@ -431,8 +431,12 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
                 a, b = w / h, v["size"][0] / v["size"][1]
                 if abs(a / b - 1) > 0.015:
                     raise SystemExit(f"{p.name} の縦横比（{w}×{h}）が、下絵（{v['size'][0]}×{v['size'][1]}）と違います。切らずに、下絵と同じ {v['aspect']} で描き直す")
-                if kind == "card" and Image.open(p).mode not in ("RGBA", "LA"):
+                if kind == "card" and Image.open(p).mode not in ("RGBA", "LA") and alpha_of(Image.open(p)) is None:
                     raise SystemExit(f"{p.name} は、透明な地の PNG か、緑の地の絵（{r}_{n}_green.png。緑の物は _magenta.png）にする")
+                per = v.get("near_px") or v.get("per_px") or 0        # 絵の横幅（px）をかけると、画面の 1 px に絵の何 px か（前の版の控えには、部屋の絵にしかない）
+                small = tell_small(p, 1 / (per * w), more="カメラを離すか、寄って見せる物を parts に分けてください") if per else ""
+                if small:
+                    print(f"  {small}")
             pics[r][n] = str(p)
         old_ones = []                        # 描いたあとで、描く所や範囲が変わった絵（そのまま貼ると、ゆがむ・ずれる）
         for n, kind, v in pictures(plans[r]):

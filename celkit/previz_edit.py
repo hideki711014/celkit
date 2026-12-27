@@ -84,8 +84,9 @@ from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import drop, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
+from .util import alpha_of, drop, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
+from .previz_keys import tell_sheets
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
 
@@ -399,10 +400,10 @@ class CutEditor:
         self.fps = int(cfg.get("fps", 24))
         self.W, self.H = cfg.get("size", [1920, 1080])
         self.person = (cfg.get("draw") or {}).get("name", "dancer")
-        meta = read_kept(self.out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
+        meta = read_kept(self.out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください", need=("cuts", "over", "offset"))
         self.ox, self.oy = meta["offset"]
         mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
-        self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください")["joints"]
+        self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください", need=("joints",))["joints"]
         cn = cut["name"]
         self.n_prev = shot_frames(cut, self.fps)
         src = {nm: i for i, nm in seq.get(cn, [])}
@@ -588,8 +589,9 @@ class CutEditor:
     def _book_image(self, f: str) -> Image.Image:
         """手前の物の濃さ（L）。白黒の濃さの絵か透明度つきの絵はそのまま。1 色の地に「机だけ残して」描かせた絵は型にする"""
         im = open_image(self.art / f)
-        if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
-            return im.getchannel("A")
+        a = alpha_of(im)
+        if a is not None:
+            return a
         rgb = np.asarray(im.convert("RGB")).astype(int)
         if (rgb.max(-1) - rgb.min(-1)).max() < 24:      # 色がない = 濃さの絵
             return im.convert("L")
@@ -605,8 +607,8 @@ class CutEditor:
             if not p.exists():
                 raise SystemExit(f"腕の型がありません: {p}（腕が机にかからない絵なら、arms_for に型のある絵だけを書く）")
             im = open_image(p)
-            if im.mode in ("RGBA", "LA") and im.getchannel("A").getextrema()[0] < 255:
-                m = im.getchannel("A")
+            m = alpha_of(im)
+            if m is not None:
                 m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
             else:
                 m, sh, d = EF.part_mask(im, cel, what=f)
@@ -620,8 +622,8 @@ class CutEditor:
         frames = parse_sheet(o["sheet"], cn)
         if len(frames) != self.n:
             raise SystemExit(f"edit.cuts.{cn}.others の {o['name']} の露出の表は {len(frames)} コマ（主の表の {self.n} コマにそろえる）")
-        meta = read_kept(self.art / o["keys"], f"edit.cuts.{cn}.others の keys（人形の一覧）を確かめてください")
-        mot = read_kept(self.art / o["motion"], f"edit.cuts.{cn}.others の motion（人形の関節）を確かめてください")["joints"]
+        meta = read_kept(self.art / o["keys"], f"edit.cuts.{cn}.others の keys（人形の一覧）を確かめてください", need=("cuts", "over", "offset"))
+        mot = read_kept(self.art / o["motion"], f"edit.cuts.{cn}.others の motion（人形の関節）を確かめてください", need=("joints",))["joints"]
         src = {}
         for nm in {f for f, main in zip(frames, self.frames) if main not in COVER}:      # 画面ぜんぶが白・黒のコマの裏の絵は、要らない
             short = nm[len(cn):]
@@ -1127,6 +1129,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     ed.mkdir(parents=True, exist_ok=True)
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
+    tell_sheets(cfg, out, only)
     seq = douga_seq(cfg, out)
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
@@ -1153,7 +1156,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         sp = (E.get("cuts") or {}).get(name) or {}
         plan_p = out / "bg" / f"{sp['follow']}_follow.json"
         again = "先に python -m celkit previz <場面> --bg を動かしてください"
-        plan = read_kept(plan_p, again)
+        plan = read_kept(plan_p, again, need=("travel", "layers"))
         cdir = ed / f"_{name}_frames"
         cdir.mkdir(exist_ok=True)
         n = len(plan["travel"])

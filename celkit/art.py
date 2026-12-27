@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, read_json, read_kept, write_json
+from .util import alpha_of, is_num, read_json, read_kept, write_json
 
 
 _warned: set = set()   # 1 回だけ知らせる
@@ -61,6 +61,12 @@ def bare_alpha(im: Image.Image) -> bool:
         return False
     r, g, b = [a[..., i][clear].astype(np.int16) for i in range(3)]
     return float((g - np.maximum(r, b) > 40).mean()) < 0.5
+
+
+def own_alpha(p: Path) -> bool:
+    """もう透明度を持っている絵か（切り抜かずに、そのまま使う）"""
+    with Image.open(p) as im:
+        return im.mode == "RGBA" or alpha_of(im) is not None
 
 
 def cut(src: Path, key: str | None = "green", clean: bool = True) -> Image.Image:
@@ -1514,7 +1520,7 @@ def run(scene_dir: str) -> None:
 
     for c in spec.get("copies", []):
         im = Image.open(art / c["src"])
-        if im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getextrema()[3][0] < 255:
+        if alpha_of(im) is not None:
             print(f"  ⚠ {c['name']}: 透明な所のある絵が copies にあります。copies は透明を残さず、奥の層を隠します。"
                   f'cels に {{"name": "{c["name"]}", "src": "{c["src"]}", "key": "alpha"}} と書いてください')
         im = im.convert("RGB")
@@ -1576,7 +1582,7 @@ def run(scene_dir: str) -> None:
                 continue
             if C.get("puppet"):  # 部品を動かして描いた歩き: 地面の速さは、描いたときに決まっている（ずらさない）
                 pj = art / "src" / "draw" / f"{P['name']}_{C['name']}.json"
-                info = read_kept(pj, "python -m celkit puppet <場面> を動かしてください")
+                info = read_kept(pj, "python -m celkit puppet <場面> を動かしてください", need=("even",))
                 n = len(C["names"])
                 cycles[C["name"]] = {"poses": C["names"], "moves": [info["even"]] * n, "even": info["even"],
                                      "offsets": [0.0] * n, "step": C["step"], "facing": C["facing"]}
@@ -1635,7 +1641,7 @@ def run(scene_dir: str) -> None:
             fx, fy, fw, fh = P["faceBox"]
             tmpl = _gray(base_im)[fy : fy + fh, fx : fx + fw]
         for pose, src in cels.items():
-            im = cut_src(art, src, "alpha" if Image.open(art / src).mode == "RGBA" else pkey, P.get("rgb", "source"))
+            im = cut_src(art, src, "alpha" if own_alpha(art / src) else pkey, P.get("rgb", "source"))
             x, y, w, h = bbox(im)
             name = f"{P['name']}_{pose}"
             ic = im.crop((x, y, x + w, y + h))

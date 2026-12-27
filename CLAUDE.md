@@ -104,6 +104,8 @@ notes (story.md or similar).
      drawn image, or ask the user. It depends on the plan. Flow's 4K is the 2K drawing enlarged, not redrawn.
    - If only 2K, let the user choose: Flow up to 2K (each drawing on a multi-drawing in-between sheet comes out smaller),
      or NB3 through an API at 4K (may cost money).
+   - When a drawing is too small for the screen (enlarged 1.5 times or more), the placing commands print a ⚠ line with its size and factor.
+     They do not stop. A draft may stay as it is; before finishing, redraw at 4K. Pass the line on to the user, do not hide it.
 3. **Otherwise use NB3 through an API that suits the user's environment.** celkit's `--nb3` commands call the Gemini API
    (`GEMINI_API_KEY`). It may cost money: ask before using it.
 4. **If the user chooses a model other than NB3,** warn them first that the key drawings and in-betweens may not stay
@@ -137,6 +139,7 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    then either have it drawn in Google Flow, save it under the printed name in `src/draw/raw/` and run `--keys --place`, or
    `--keys --nb3` (paid draft). Both place each key back in the previz frame and write `<cut>_check.png` and `genga.mp4`.
    Set `previz.draw.pronoun` (`her`, `his`, `their`, `its`) to match the character.
+   After changing a key time, run `--keys` again and redraw that sheet; `--inbetween` stops until the guide sheets match `previz.keys`.
    After approval, `--keys --nb3 --clean` traces the draft sheets at 4K and re-places from the clean version (it compares draft and clean per key).
    Several key drawings are always drafted once with Nano Banana 3 first, and cleaned up at 4K only after approval.
 4. **中割り (in-betweens)**: one image per pair of neighbouring 原画 — only the drawings between key A and key B, in one

@@ -51,7 +51,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .previz import shot_frames
-from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, write_json
+from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, tell_small, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -129,18 +129,88 @@ def key_indices(cfg: dict, fps: int) -> dict:
     return out
 
 
+REMAKE = "python -m celkit previz <場面> --keys を動かすと、作り直します"
+KEYS_FIRST = "先に python -m celkit previz <場面> --keys を動かしてください"
+
+
+def key_sheet(out: Path, sheet: str) -> dict:
+    """原画の下絵の紙の控え（keys/<紙>_sheet.json）。読めなければ、作り直し方を知らせて止まる"""
+    return read_kept(out / "keys" / f"{sheet}_sheet.json", REMAKE, need=("size", "cells"))
+
+
+def sheet_trouble(cfg: dict, out: Path) -> dict:
+    """下絵の紙が、いまの keys（原画の時刻）と合わない紙: {紙: (カット, わけ)}。わけが空なら、紙がまだない。
+    ここを見ないと、時刻を変えても、中割りや撮影が前の時刻のまま、何も言わずにできてしまう"""
+    here = {c["name"] for c in cfg["cuts"]}
+    cfg = {**cfg, "keys": {k: v for k, v in (cfg.get("keys") or {}).items() if k.partition("@")[0] in here}}
+    frames = lambda v: "・".join(map(str, v))
+    bad = {}
+    for k, g in sheet_groups(cfg, int(cfg.get("fps", 24))).items():
+        if not (out / "keys" / f"{k}_sheet.json").exists():
+            bad[k] = (g["cut"], "")
+            continue
+        cells = sorted(key_sheet(out, k)["cells"], key=lambda c: c["i"])
+        got, names = [c["i"] for c in cells], [f"{g['cut']}k{g['first'] + j:02d}" for j in range(len(g["idx"]))]
+        if got != g["idx"]:
+            bad[k] = (g["cut"], f"下絵の紙はコマ {frames(got)}、いまの時刻はコマ {frames(g['idx'])}")
+        elif [c["name"] for c in cells] != names:
+            bad[k] = (g["cut"], f"下絵の紙の原画は {frames(c['name'] for c in cells)}、いまの設定は {frames(names)}")
+    return bad
+
+
+def tell_sheets(cfg: dict, out: Path, cuts=None) -> None:
+    """原画の時刻や中割りの設定を変えたのに、下絵の紙が前のままなら、1 行ずつ知らせる（作り直すまでは、前のままで続ける）"""
+    bad = sheet_trouble(cfg, out)
+    have = {k.partition("@")[0] for k in sheet_names(cfg) if (out / "keys" / f"{k}_sheet.json").exists()}
+    for k, (cut, why) in bad.items():
+        if (cuts is None or cut in cuts) and (why or cut in have):       # 1 枚もないカットは、まだ始めていない
+            print(f"  ⚠ {k}: {why or '下絵の紙がまだありません'}。いまの設定に合わせるなら、--keys で下絵の紙を作り直してください（それまでは、前のコマのままで続けます）")
+    from .previz_between import gaps_of
+    sheets, frames = load_key_sheets(cfg, out), lambda v: "・".join(map(str, v))
+    try:
+        gaps = gaps_of(cfg, sheets, (cfg.get("inbetween") or {}).get("step", 3)) if sheets else []
+    except SystemExit:                                 # 中割りの設定の書き間違いは、中割りを使う所で知らせて止まる
+        gaps = []
+    for G in gaps:                                     # 原画の紙だけを作り直して、中割りが前のままの間
+        p = out / "inbetween" / f"{G['name']}_sheet.json"
+        got, now = [c["i"] for c in read_kept(p).get("cells") or []], [G["a"]["i"], *G["ib"], G["b"]["i"]]
+        if got and got != now and (cuts is None or G["cut"] in cuts):
+            print(f"  ⚠ {G['name']}: 中割りの下絵の紙はコマ {frames(got)}、いまの設定はコマ {frames(now)}。描いてある中割りは、前のコマの物です。--inbetween で下絵の紙を作り直して、描き直してください")
+
+
+def drawn_at(raws: list, was: dict, idx: list) -> dict:
+    """描けた紙が、どのコマの下絵で描いた物か: {紙の印: [コマ, ...]}。was: 作り直す前の下絵の紙の控え。
+    はじめて見る紙は、作り直す前の下絵で描いた物とみる"""
+    got, old = was.get("drawn") or {}, [c["i"] for c in was.get("cells") or []] or idx
+    return {q: got.get(q, old) for q in (print_of([p]) for p in raws if p.exists())}
+
+
+def old_times(S: dict, raw: Path) -> str:
+    """描けた紙が、いまと違うコマの下絵で描いた物なら、わけの文"""
+    at, now = (S.get("drawn") or {}).get(print_of([raw])), [c["i"] for c in S["cells"]]
+    if not at or at == now:
+        return ""
+    return (f"描けた紙 {raw.name} は、前の時刻の下絵（コマ {'・'.join(map(str, at))}）で描いた物です。いまの下絵は、コマ {'・'.join(map(str, now))} です。"
+            "いまの下絵で描き直してください")
+
+
+def tell_up(S: dict, raw: Path, more: str, **k) -> str:
+    """描けた紙が小さくて、画面で大きく引きのばすなら、知らせの文"""
+    with Image.open(raw) as im:
+        rx, ry = im.width / S["size"][0], im.height / S["size"][1]
+    each = f"（1 枚ぶん 約 {round(S['cells'][0]['w'] * rx)}×{round(S['cells'][0]['h'] * ry)} px）"
+    return tell_small(raw, 1 / (rx * S["scale"]), each, more=more, **k)
+
+
 def load_key_sheets(cfg: dict, out: Path) -> dict:
     """カットごとの原画（足した紙 c3@2 などもまとめて、コマの順）: {カット: {"cut", "cells": [...（"sheet" つき）]}}。
     原画の並びを読む所（中割り・下見・原画撮）は、これを使う。keys から消した紙は、フォルダに残っていても使わない"""
-    kd = out / "keys"
     res = {}
     for c in cfg["cuts"]:
         cells = []
         for k in sheet_names(cfg):
-            p = kd / f"{k}_sheet.json"
-            if k.partition("@")[0] == c["name"] and p.exists():
-                S = read_kept(p, "python -m celkit previz <場面> --keys を動かすと、作り直します")
-                cells += [{**x, "sheet": k} for x in S["cells"]]
+            if k.partition("@")[0] == c["name"] and (out / "keys" / f"{k}_sheet.json").exists():
+                cells += [{**x, "sheet": k} for x in key_sheet(out, k)["cells"]]
         if cells:
             res[c["name"]] = {"cut": c["name"], "cells": sorted(cells, key=lambda x: x["i"])}
     return res
@@ -314,9 +384,10 @@ def build_sheets(out: Path, meta: dict, cfg: dict, beats: dict | None, only=None
             says.append(view_words(row.get("facing", 0.0), D) + " " + (ta or trail_words(row, fps, D)))
         sheet.save(kd / f"{sname}_sheet.png")
         label.save(kd / f"{sname}_sheet_label.png")
+        raws = [raw_sheet(out.parents[1], D["name"], f"{sname}_keys{e}") for e in ("", "_4k")]
         S = {"cut": cname, "sheet": sname, "size": [SW, SH], "aspect": aspect, "scale": s, "box": [x0, y0, x1, y1], "over": [Wo, Ho],
              "offset": meta["offset"], "frame": meta["size"], "per_row": per_row, "camera": camera_words(cuts[cname], cfg, D),
-             "cells": cells, "says": says, "cut_off": cut_off}
+             "cells": cells, "says": says, "cut_off": cut_off, "drawn": drawn_at(raws, read_kept(kd / f"{sname}_sheet.json"), grp["idx"])}
         (kd / f"{sname}_sheet.json").write_text(json.dumps(S, ensure_ascii=False, indent=1), encoding="utf-8")
         sheets[sname] = S
         print(f"  {sname}: 原画 {n} 枚（{cells[0]['name']}〜{cells[-1]['name']}）の下絵の紙 {SW}×{SH}（{aspect}、{len(per_row)} 段）→ {kd / (sname + '_sheet.png')}\n"
@@ -499,7 +570,7 @@ def tell_film(art: Path, out: Path, cfg: dict, name: str) -> None:
     if cfg.get("edit"):
         return
     seq = {k: [r for r in v if (art / "src" / "draw" / f"{name}_{r[1]}.png").exists()] for k, v in douga_seq(cfg, out).items()}
-    over = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")["over"]
+    over = read_kept(out / "keys" / "keys.json", KEYS_FIRST, need=("over",))["over"]
     p = out / "film_layer.json"
     got = film_layers(cfg, over, seq, f"src/draw/{name}_{{}}.png", name, p)
     if got:
@@ -642,8 +713,7 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     from .previz import _beat_times, _clicks
     from .render import write_movie
     fps = int(cfg.get("fps", 24))
-    meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
-    ox, oy = meta["offset"]
+    ox, oy = read_kept(out / "keys" / "keys.json", KEYS_FIRST, need=("offset",))["offset"]
     beats = read_kept(out / "beats.json")
     tmp = mp4.with_name("_" + mp4.stem)
     if tmp.exists():
@@ -772,7 +842,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         groups = {k: v for k, v in groups.items() if k in only or v["cut"] in only}
     idx = {k: v for k, v in key_indices(cfg, fps).items() if k in {g["cut"] for g in groups.values()}}
     kp = out / "keys" / "keys.json"
-    meta = {"cuts": {}, **read_kept(kp)}
+    meta = {"cuts": {}, **read_kept(kp, need=("cuts", "over", "offset"))}
     sig, had = doll_sigs(art, cfg), meta.get("sig") or {}
     stale = [k for k, v in idx.items()
              if [r["i"] for r in meta["cuts"].get(k, [])] != v or lacking(doll_files(kp.parent, k, v)) or not same_doll(had.get(k), sig[k], ("props",)) or meta.get("size") != [W, H]]
@@ -790,7 +860,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
             write_json(kp, {**meta, "sig": had}, indent=None)
         run_blender(job, out, "job_keys.json")
         must_have([p for k in stale for p in doll_files(kp.parent, k, idx[k])], "原画の人形の写し")
-        meta = read_kept(kp, "もう一度動かしてください")
+        meta = read_kept(kp, "もう一度動かしてください", need=("cuts", "over", "offset"))
         meta["sig"] = {**had, **{k: sig[k] for k in stale}}
         write_json(kp, meta, indent=None)
     beats = read_kept(out / "beats.json") or None
@@ -798,6 +868,11 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     D = draw_of(cfg)
     name, size = D["name"], D["size"]
     if not nb3 and not put:
+        for k, S in sheets.items():                    # 時刻を変えたあと、まだ描き直していない紙
+            src = next((p for p in (raw_sheet(art, name, f"{k}_keys_4k"), raw_sheet(art, name, f"{k}_keys")) if p.exists()), None)
+            why = old_times(S, src) if src else ""
+            if why:
+                print(f"  ⚠ {k}: {why}（--keys --nb3 --dry で、渡す絵と文が出ます。API で描かせるなら --keys --nb3 --redo {k}）")
         lp = out / "keys" / "film_layer.json"
         film_layers(cfg, meta["over"], {k: [(r["i"], f"{r['i']:04d}") for r in meta["cuts"].get(k, [])] for k in key_indices(cfg, fps)},
                     "src/previz/keys/<カット>_{}.png", name, lp)
@@ -872,6 +947,13 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
             print(f"  ⚠ {cname}: {why}")
             wrong.append(cname)
             continue
+        why = old_times(S, src)
+        if why:
+            print(f"  ⚠ {cname}: {why}" + (f"（API で描かせるなら --keys --nb3 --redo {cname}）" if not put else ""))
+            if len((S.get("drawn") or {})[print_of([src])]) != len(S["cells"]):      # 枚数が違うと、ほかの絵がます目に入る
+                print("    絵の枚数が違うので、置きませんでした（もう置いてある絵は、そのままです）")
+                wrong.append(cname)
+                continue
         if put and src == big:
             print(f"  {cname}: 4K の清書 {big.name} から切り分けます。描き直した {raw.name} を使うなら、{big.name} をほかの所へ移してから、もう一度 --place で動かしてください")
         res = place(art, out, S, src, name, before)
@@ -882,10 +964,15 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         for r in bad:
             print(f"    注意 {r['name']}: " + (r.get("why", "") if not r["ok"] else
                   f"人形との重なり {r['cover']:.2f}、ずれ 横 {r['dx']:+.2f} 縦 {r['dy']:+.2f}（背の高さに対して）"))
+        small = tell_up(S, src, f"原画を 2 枚の紙に分けて、1 枚の紙の絵を減らしてください（keys の \"{S['cut']}@2\"）",
+                        **({"fix": "動きを見る下書きなら、このままで構いません。仕上げまでに、<4K>で描き直すか、--keys --nb3 --clean で清書してください（清書は、お金がかかります）"} if src == raw else {}))
+        if small:
+            print(f"    {small}")
         print(f"    見直しの紙 → {check_sheet(art, out, S, name)}")
     if report:
         pj = out / "keys" / "placed.json"   # --only で一部だけ置いたときも、ほかの紙の記録は残す
         write_json(pj, {**read_kept(pj), **report})
+        tell_sheets(cfg, out)
         tell_film(art, out, cfg, name)
         mp4 = genga_movie(art, out, cfg, load_key_sheets(cfg, out), name)
         if mp4:

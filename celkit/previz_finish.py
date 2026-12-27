@@ -26,6 +26,7 @@ from PIL import Image, ImageFilter
 
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
+from .previz_keys import tell_sheets
 from .util import read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
@@ -218,12 +219,13 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     name = (cfg.get("draw") or {}).get("name", "dancer")
-    meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
+    meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください", need=("cuts", "over", "offset"))
     ox, oy = meta["offset"]
-    mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください")
+    mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください", need=("joints",))
     sunc = S.get("sun", {"azimuth": 150, "elevation": 16})
     sun = (float(sunc.get("azimuth", 150)), float(sunc.get("elevation", 16)))
     floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
+    tell_sheets(cfg, out, only)
     seq = douga_seq(cfg, out)
     light, shad = _rgb(Fz["tint"]["light"]), _rgb(Fz["tint"]["shadow"])
     scol = _rgb(Fz["shadow"]["color"])
