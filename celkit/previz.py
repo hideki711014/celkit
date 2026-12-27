@@ -21,7 +21,9 @@ Blender（4.2 以上。4.5 で確かめた）を裏で動かして、art/art.jso
                                                     （カメラは止めて枠だけを広げる。celkit/tools/previz_cam.py）
          "hold": 0.57}                               書けば、カットの最後の絵で、その秒数だけ止める（決めポーズ）
       ],
-      "props": [{"bone": "RightHand", "length": 0.40}],   手に持つ棒（ばち・傘の柄など）。書き方は tools/previz_blender.py の add_props
+      "props": [{"bone": "RightHand", "length": 0.40, "say": "a wooden drumstick"}],
+                                                    手に持つ棒（ばち・傘の柄など）。書き方は tools/previz_blender.py の add_props。
+                                                    say（英語）は何の棒か。原画と中割りを描かせる文に「右手の棒は〜」と入る（人形の写しは変わらない）
       "show_set": true, "floor": false              set（場所の形）を人形と一緒に灰色で写す。floor: false なら床の板と線を置かない
     }
 
@@ -275,10 +277,20 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
         raise SystemExit(f"previz の fps は、1 以上の数で書いてください（いまは {json.dumps(fps, ensure_ascii=False)}）")
     if not isinstance(size, list) or len(size) != 2 or not all(is_num(v) and v >= 1 for v in size):
         raise SystemExit(f"previz の size は、[1920, 1080] のように書いてください（いまは {json.dumps(size, ensure_ascii=False)}）")
+    ps = cfg.get("props") or []
+    for p in ps if isinstance(ps, list) else [None]:
+        if not isinstance(p, dict) or not isinstance(p.get("bone"), str) or not isinstance(p.get("say", "-"), str) or not p.get("say", "-").strip():
+            raise SystemExit('previz の props（手に持つ棒）は、[{"bone": "RightHand", "length": 0.4, "say": "a wooden drumstick"}] のように書いてください'
+                             f"（say は、何の棒かを英語で。いまは {json.dumps(p or ps, ensure_ascii=False)}）")
     for c in cfg.get("cuts") or []:
         if isinstance(c, dict) and is_num(c.get("from")) and is_num(c.get("to")) and c["to"] <= c["from"]:
             raise SystemExit(f"previz のカット {c.get('name')}: to（{c['to']} 秒）を、from（{c['from']} 秒）より後にしてください")
     return cfg
+
+
+def props_of(cfg: dict) -> list | None:
+    """手に持つ物の、人形に写すところ（say は描かせる文だけに使うので、書いても直しても、人形は写し直さない）"""
+    return [{k: v for k, v in p.items() if k != "say"} for p in cfg["props"]] if cfg.get("props") else cfg.get("props")
 
 
 def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -> None:
@@ -297,7 +309,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     job = {**person(art, cfg),
            "fps": cfg.get("fps", 24), "size": [W, H], "out": str(out), "only": only, "cuts": cuts,
            "grid": cfg.get("grid", 0.5), "motion_loop": bool(cfg.get("motion_loop")),
-           "floor": cfg.get("floor", True), "props": cfg.get("props"),
+           "floor": cfg.get("floor", True), "props": props_of(cfg),
            "set": cfg.get("set") if cfg.get("show_set") else None}
     print(f"[previz] {len(cuts)} カット、{W}×{H}、{job['fps']} コマ/秒 → {out}")
     for c in cuts:

@@ -504,6 +504,7 @@ if job.get("set"):
 #   握る所（手のひらの真ん中）は、手首から指の向きへ手の骨の長さの grip_at、手のひらの側へ palm。
 #   grip は、棒の後ろのはしから握る所までの、長さに対する割合（ばちは 0.23 で、親指と人差し指の支えが下から 3 分の 1）。
 #   指は曲げない（動きの FBX の指のまま。握らせるなら動きの方で指を曲げる）。
+#   say（何の棒か。英語）は、絵を描かせる文に使う（celkit/previz_keys.py の held_words）。ここには渡ってこない。
 def add_props(props):
     sc.frame_set(F0)
     bpy.context.view_layer.update()

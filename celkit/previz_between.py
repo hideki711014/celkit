@@ -37,7 +37,7 @@ from PIL import Image, ImageDraw
 from .util import Before, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
                           draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, no_redo, off_pitch, old_times, out_of_step,
-                          raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_up, tell_wide, tell_yet, trail_words, view_words)
+                          raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_held, tell_up, tell_wide, tell_yet, trail_words, view_words)
 
 
 def step_of(v) -> int:
@@ -187,6 +187,7 @@ def ib_prompt(D: dict, S: dict) -> str:
         f"How to read the mannequins: the skin-coloured front of the head is {their} FACE, the dark brown part is the back and the top of "
         f"{their} head. The RED arm is {their} RIGHT arm, the BLUE arm {their} LEFT arm, the ORANGE leg {their} RIGHT leg, the PURPLE leg {their} LEFT leg; "
         f"the grey torso is {their} body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
+        D.get("held", ""),
         "Each in-between has exactly the design of the two key drawings (the same head size, face, hair, clothes, shoes, line "
         f"weight and colours). {their.capitalize()} pose, {their} hair and {their} facial expression change gradually from the first key drawing to the last one, "
         "as the mannequins show.",
@@ -261,7 +262,7 @@ def need_sheets(cfg: dict, out: Path, only=None) -> None:
 
 def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2, put: bool = False) -> None:
     """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
-    from .previz import load_cfg, person, run_blender
+    from .previz import load_cfg, person, props_of, run_blender
     if put:
         nb3 = False
     scene = Path(scene)
@@ -327,7 +328,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         job = {**person(art, cfg), "fps": fps, "size": [W, H],
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5), "keys": stale,
                "keys_dir": "inbetween", "what": "間の絵の下絵", "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
-               "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物（ばちなど）は、原画の下絵と同じく中割りの人形にも写す
+               "props": props_of(cfg), "floor": cfg.get("floor", True)}   # 手に持つ物（ばちなど）は、原画の下絵と同じく中割りの人形にも写す
         print(f"  間の絵の人形を写す: " + "、".join(f"{k} {len(v)} 枚" for k, v in stale.items()))
         had = {k: v for k, v in had.items() if k not in stale}
         if mp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
@@ -352,6 +353,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
               "API で描かせるなら --inbetween --nb3（お金がかかる）")
         return
     model = need_model(art, D) if nb3 else None
+    if nb3:
+        tell_held(cfg)
     if dry:
         for G in gaps:
             S = sheets[G["name"]]

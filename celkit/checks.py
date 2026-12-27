@@ -56,6 +56,15 @@ KNOWN = {
     "previz.camera": _w("yaw dist height aim lens roll oval tb follow"),
     "previz.bg": _w("say style size rooms cuts set first layers layout_size margins nest fg paint pans"),
     "previz.draw": _w("""name who pronoun model trails prompt action notes trail_at camera_words size aspects clean_prompt"""),
+    "previz.props": _w("bone length radius grip tilt grip_at palm color axis say"),
+    "previz.edit": _w("film cuts try tried"),
+    "previz.edit.cut": _w("sheet src finish motion fx sfx book others mix_key follow push layer_files"),
+    "previz.edit.others": _w("name sheet src keys motion book"),
+    "previz.edit.book": _w("image at arms arms_for"),
+    "previz.edit.push": _w("at keys ease"),
+    "previz.edit.sfx": _w("at file gain gain_db start dur fade_in fade_out env lowpass align level loop"),
+    "previz.edit.try": _w("cut variants"),
+    "previz.edit.variant": _w("sheet src fx sfx finish shake amp"),
     "previz.finish": _w("tint rim shadow"),
     "previz.finish.tint": _w("light shadow amount"),
     "previz.finish.rim": _w("color width line strength"),
@@ -63,6 +72,13 @@ KNOWN = {
     "bgs": _w("say style margin layers"),
     "bgs.layer": _w("say rough ground aspect margin"),
 }
+
+# previz.edit の fx: 効果ごとに、{ } に並べて書く名前と、効果の値の { } の中に書く名前
+EDIT_FX = {"shake": _w("at amp frames seed"), "lines": _w("at frames every center spread"), "nudge": _w("at dx dy who"), "invert": _w("at frames"),
+           "sink": _w("at to low keep"), "lift": _w("raise"), "lanterns": _w(""),
+           "ring": _w("at frames count gap color gain width style n size spread seed occluders flash_at flash_px")}
+EDIT_FX_IN = {"ring": _w("center normal r"),
+              "lanterns": _w("center hits radius speed rest_after from_start extra only skip marks color glow glow_px")}
 
 # よくある思いちがい（場所 → 書いた名前 → 正しい名前）。つづりの近い名前は、difflib で探す
 MEANT = {
@@ -80,6 +96,8 @@ MEANT = {
     "previz.finish.tint": {"strength": "amount", "color": "light・shadow"},
     "previz.finish.rim": {"amount": "strength"},
     "previz.finish.shadow": {"blur": "soft"},
+    "previz.props": {"name": "say", "what": "say", "prompt": "say", "hand": "bone", "size": "length・radius"},
+    "previz.edit.cut": {"effects": "fx", "sound": "sfx", "frames": "sheet", "background": "book"},
     "previz.camera": {"distance": "dist", "fov": "lens", "target": "aim", "look": "aim", "focal": "lens"},
 }
 
@@ -110,6 +128,48 @@ def _maps(v):
 
 def _named(v):
     return [(n, x) for n, x in v.items() if isinstance(x, dict)] if isinstance(v, dict) else []
+
+
+def edit_fx(ls, where: str) -> list[str]:
+    """previz.edit の fx の並びのうち、読まない名前・書く所のちがう名前 → 知らせの文"""
+    out = []
+    for n, e in _maps(ls):
+        at, kinds = f"{where} の fx の {n} つ目", [k for k in EDIT_FX if k in e]
+        if not kinds:
+            out.append(f"{at}（{'・'.join(map(str, e)) or '空'}）に、効果の名前（{'・'.join(EDIT_FX)}）がありません")
+            continue
+        k = kinds[0]
+        v, inside = e[k], EDIT_FX_IN.get(k, frozenset())
+        for names, own, other, move in ((e, EDIT_FX[k] | {k}, inside, f"{k} の {{ }} の中に書きます"),
+                                        (v if inside and isinstance(v, dict) else {}, inside, EDIT_FX[k], f"{k} の {{ }} の外（{k} と同じ並び）に書きます")):
+            for a in names:
+                if a in own or _memo(a):
+                    continue
+                near = next(iter(difflib.get_close_matches(str(a), sorted(own), 1, 0.7)), "")
+                tip = (move if a in other else "1 つの { } に、効果は 1 つ。別の { } に分けます" if names is e and a in EDIT_FX
+                       else f"{near} のことですか？" if near else "")
+                out.append(f"{at}（{k}）の「{a}」" + (f"（{tip}）" if tip else ""))
+    return out
+
+
+def edit_names(E) -> list[str]:
+    """previz.edit（露出の表と撮影の効果）のうち、読まない名前"""
+    out = odd("previz.edit", E, "previz の edit")
+    if not isinstance(E, dict):
+        return out
+    specs = [("previz.edit.cut", f"previz の edit.cuts の {n}", C) for n, C in _named(E.get("cuts"))]
+    for g, G in _named(E.get("try")):
+        out += odd("previz.edit.try", G, f"previz の edit.try の {g}")
+        specs += [("previz.edit.variant", f"previz の edit.try の {g} の {n}", V) for n, V in _named(G.get("variants"))]
+    for kind, who, C in specs:
+        out += odd(kind, C, who) + edit_fx(C.get("fx"), who)
+        out += odd("previz.edit.push", C.get("push"), f"{who} の push") + odd("previz.edit.book", C.get("book"), f"{who} の book")
+        for m, S in _maps(C.get("sfx")):
+            out += odd("previz.edit.sfx", S, f"{who} の sfx の {m} つ目")
+        for m, O in _maps(C.get("others")):
+            out += odd("previz.edit.others", O, f"{who} の others の {O.get('name') or m}")
+            out += odd("previz.edit.book", O.get("book"), f"{who} の others の {O.get('name') or m} の book")
+    return out
 
 
 def scene_names(D) -> list[str]:
@@ -162,6 +222,9 @@ def art_names(D) -> list[str]:
                 out += odd("previz.camera", C.get(k), f"{who} の {k}")
         out += odd("previz.bg", Z.get("bg"), "previz の bg")
         out += odd("previz.draw", Z.get("draw"), "previz の draw")
+        for n, P in _maps(Z.get("props")):
+            out += odd("previz.props", P, f"previz の props の {n} つ目")
+        out += edit_names(Z.get("edit"))
         E = Z.get("edit") if isinstance(Z.get("edit"), dict) else {}
         looks = [("previz", Z), *((f"previz の edit.cuts の {n}", C) for n, C in _named(E.get("cuts")))]
         looks += [(f"previz の edit.try の {g} の {n}", V) for g, G in _named(E.get("try")) for n, V in _named(G.get("variants"))]

@@ -141,6 +141,8 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
    then either have it drawn in Google Flow, save it under the printed name in `src/draw/raw/` and run `--keys --place`, or
    `--keys --nb3` (paid draft). Both place each key back in the previz frame and write `<cut>_check.png` and `genga.mp4`.
    Set `previz.draw.pronoun` (`her`, `his`, `their`, `its`) to match the character.
+   If the character holds a stick-like thing, put it on the doll with `previz.props` and name it in English with `say`
+   (`{"bone": "RightHand", "length": 0.4, "say": "a wooden drumstick"}`): the name goes into every key and in-between prompt.
    After changing a key time, run `--keys` again and redraw that sheet; `--inbetween` stops until the guide sheets match `previz.keys`.
    After approval, `--keys --nb3 --clean` traces the draft sheets at 4K and re-places from the clean version (it compares draft and clean per key).
    Several key drawings are always drafted once with Nano Banana 3 first, and cleaned up at 4K only after approval.

@@ -1226,7 +1226,7 @@ async function main() {
     }
     const od = L.drawAt ?? d;   // 描く順の奥行き（ふつうは置いた奥行きと同じ）
     for (const m of Object.values(meshes)) { m.renderOrder = -od * 10; group.add(m); }
-    group.renderOrder = -od;
+    group.renderOrder = -od + i * 1e-6;   // 奥行きが同じ層は、layers に並べた順に重ねる（あとの層が手前）。斜めから撮っても、うしろの層が前に出ない
 
     // 部品（口・目・字など）
     //   at: セルの中の px（ふつうの層） / atFrame: 元の絵の中の px（ポーズの層。ポーズごとの顔のずれを足す）

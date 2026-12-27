@@ -77,7 +77,31 @@ def draw_of(cfg: dict) -> dict:
                          f"（いまは {json.dumps(al, ensure_ascii=False)}）")
     D["them"] = PRONOUNS[D["pronoun"]]
     D.setdefault("trails", f"{D['pronoun']} hair and clothes")
+    D["held"] = held_words(cfg, D)
     return D
+
+
+def held_words(cfg: dict, D: dict) -> str:
+    """手に持つ物（previz.props の say）を、描かせる文に入れる言葉。say のない棒は書かない"""
+    out, their = [], D["pronoun"]
+    for p in cfg.get("props") or []:
+        if not p.get("say"):
+            continue
+        side = next((s for s in ("Right", "Left") if p["bone"].startswith(s + "Hand")), "")
+        what = p["say"].strip().rstrip(".")
+        if side:
+            out.append(f"The thin stick in the hand of the {'RED' if side == 'Right' else 'BLUE'} arm is {what}: draw {D['them']} holding it in {their} {side.upper()} hand "
+                       "in every drawing, with the fingers closed around it, at exactly the angle, the length and the place of the stick. ")
+        else:
+            out.append(f"The thin stick attached to the mannequin ({p['bone']}) is {what}: draw it in every drawing at exactly the angle, the length and the place of the stick. ")
+    return "".join(out) + "Where the mannequin hides a part of the stick, hide the same part." if out else ""
+
+
+def tell_held(cfg: dict) -> None:
+    """手に持つ棒があるのに、何の棒かが書いていないときの知らせ"""
+    no = [p["bone"] for p in cfg.get("props") or [] if not p.get("say")]
+    if no:
+        print(f"  手に持つ棒（props の {'・'.join(no)}）に say がないので、何の棒かは、渡す文に入りません（例 \"say\": \"a wooden drumstick\"。draw の who か prompt に書いてあれば、そのままでよい）")
 
 
 def _font(size: int):
@@ -483,6 +507,7 @@ def key_prompt(D: dict, S: dict, earlier: bool = False) -> str:
         f"How to read the mannequins: the skin-coloured front of the head is {their} FACE, the dark brown part is the back and the top of {their} head. "
         f"The RED arm is {their} RIGHT arm, the BLUE arm {their} LEFT arm, the ORANGE leg {their} RIGHT leg, the PURPLE leg {their} LEFT leg; the grey "
         f"torso is {their} body. Never draw the mannequins themselves or their colours, and no lines, grid, frame, numbers or text.",
+        D.get("held", ""),
         "Every drawing is the same character with exactly the design of image 1 (the same face, hair, clothes, shoes and colours), "
         "with the same line weight: clean anime cel line art, flat colours with one shadow tone, simple clear anime hands.",
         D.get("prompt", ""),
@@ -951,13 +976,13 @@ def doll_files(kd: Path, cut: str, idx) -> list[Path]:
 
 def doll_sigs(art: Path, cfg: dict) -> dict:
     """人形の写しを決めるもの（カットごと。人と動きの FBX は中身も見る）。これが同じなら、前に写した人形を使う"""
-    from .previz import person
+    from .previz import person, props_of
     who = person(art, cfg)
     fbx = {k: print_of([who[k]]) for k in ("character", "motion") if who[k] and "doll" not in who}
     how = {k: cfg[k] for k in ("fps", "grid", "overscan", "motion_loop", "floor") if k in cfg}
     return {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
                         **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
-                        **({"fbx": fbx} if fbx else {}), **({"doll": who["doll"]} if "doll" in who else {}), **({"props": cfg["props"]} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
+                        **({"fbx": fbx} if fbx else {}), **({"doll": who["doll"]} if "doll" in who else {}), **({"props": props_of(cfg)} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
 
 
 def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:
@@ -969,7 +994,7 @@ def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:
 
 def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean: bool = False, put: bool = False) -> None:
     """put（--place）: 描かずに、描けた紙（src/draw/raw/）だけを切り分けて置く"""
-    from .previz import load_cfg, person, run_blender
+    from .previz import load_cfg, person, props_of, run_blender
     if put:
         nb3, clean = False, False
     scene = Path(scene)
@@ -1000,7 +1025,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         job = {**person(art, cfg), "fps": fps, "size": [W, H],
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5),
                "keys": {k: idx[k] for k in stale}, "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
-               "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物は原画の下絵にも写す
+               "props": props_of(cfg), "floor": cfg.get("floor", True)}   # 手に持つ物は原画の下絵にも写す
         had = {k: v for k, v in had.items() if k not in stale}
         if kp.exists():                            # 写しているとちゅうで止まったら、次に写し直す
             write_json(kp, {**meta, "sig": had}, indent=None)
@@ -1029,6 +1054,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         return
     if nb3:
         need_model(art, D)
+        tell_held(cfg)
     report, before, yet, wrong = {}, Before(art), [], []
     for cname, S in sheets.items():
         guide = out / "keys" / f"{cname}_sheet.png"

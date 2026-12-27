@@ -61,6 +61,8 @@ fx の at はカットの中のコマ番号か、露出の表の絵の名前（�
   {"ring": {"center": [x, y, z], "normal": [0, 1, 0], "r": [0.27, 1.4]}, "at": "k05", "frames": 9, "count": 2, "color": "#fff1cf"}
       光の輪: 場所の中の円（太鼓の面など）を写して広げ、消す。真ん中は数コマ光る。
       "style": "dust" で、線ではなく細かい光の粒を同じ速さで広げる（"n": 1 輪の粒の数、"size": [小, 大] px、"spread": 輪からの散らばり（半径の割合））。
+      ring の { } の中に書くのは center・normal・r だけ。style・n・size・spread なども、at と同じ並び（外）に書く:
+      {"ring": {"center": [x, y, z], "r": [0.27, 1.4]}, "at": "k05", "style": "dust", "n": 220, "size": [1, 2.6], "spread": 0.06}
       粒は、カメラから見て場所の形（"occluders": 名前のリスト、既定は太鼓と台）の陰になる所と、人物の絵より奥になる所では見せない
       "flash_at": [x, y] で、真ん中の光を、描いた絵の当たる所（画面の px、art.json の size の大きさで）に置く。カメラが止まったカットだけ。
       書かなければ輪の真ん中（3D）を写した所。3D の面の真ん中がカメラから太鼓の陰になるときや、描いた太鼓が 3D とずれるときに
@@ -79,6 +81,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -504,6 +507,9 @@ class CutEditor:
                 self.sinks.append((resolve_at(e["at"], self.frames, cn), resolve_at(e.get("to", e["at"]), self.frames, cn),
                                    sink_target(self.W, self.H, e["sink"], e.get("low")), float(e.get("keep", 0.0))))
             elif "ring" in e:
+                if not isinstance(e["ring"], dict) or "center" not in e["ring"]:
+                    raise SystemExit(f'{cn}: fx の ring は、{{"ring": {{"center": [0, 0, 0.9], "normal": [0, 1, 0], "r": [0.27, 1.4]}}, "at": "k05"}} のように、'
+                                     f"輪の真ん中 center（m）を書いてください（いまは {json.dumps(e['ring'], ensure_ascii=False)}）")
                 if e.get("style") == "dust":
                     e = {**e, "_parts": [dust_parts(int(e.get("n", 220)) if q == 0 else int(int(e.get("n", 220)) * 0.6), int(e.get("seed", 11)) + q,
                                                     tuple(e.get("size", (1.0, 2.6))), float(e.get("spread", 0.06)))
@@ -701,7 +707,7 @@ class CutEditor:
                 "arms": (o.get("book") or {}).get("arms"), "for": (o.get("book") or {}).get("arms_for")}
 
     def _ocel(self, O: dict, nm: str):
-        """緑を抜いた絵 (RGBA の台紙, 絵のある所の枠)。抜いた絵は edit/_cels/ に残す"""
+        """緑を抜いた絵 (RGBA の台紙, 絵のある所の枠。何も描いていなければ None)。抜いた絵は edit/_cels/ に残す"""
         if nm not in O["cels"]:
             from .greenkey import key_green, to_rgba
             src = self.art / "src" / "draw" / f"{O['name']}_{nm}.png"
@@ -714,8 +720,9 @@ class CutEditor:
                 im = to_rgba(fg, a)
                 save_made(im, cp, [src])
             im = im.convert("RGBA")
-            ys, xs = np.nonzero(np.asarray(im.getchannel("A")) > 0)
-            O["cels"][nm] = (im, (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+            O["cels"][nm] = (im, im.getchannel("A").getbbox())
+            if not O["cels"][nm][1]:
+                print(f"  {self.cut['name']}: {src.name} は緑だけで、何も描いてありません（このコマでは、{O['name']} を出しません）")
         return O["cels"][nm]
 
     def _osim(self, O: dict, j: int, k: int):
@@ -728,9 +735,12 @@ class CutEditor:
         return 1.0, np.zeros(2)
 
     def _otile(self, O: dict, i: int, k: int):
-        """コマ i（カメラのコマ k）に重ねる、その人の絵: (その人, 画面の枠, 色, 濃さ, その人より手前の背景（book）の濃さか None)。画面の外なら None"""
+        """コマ i（カメラのコマ k）に重ねる、その人の絵: (その人, 画面の枠, 色, 濃さ, その人より手前の背景（book）の濃さか None)。画面の外か、何も描いていない絵なら None"""
         nm = O["frames"][i]
-        full, (bx0, by0, bx1, by1) = self._ocel(O, nm)
+        full, box = self._ocel(O, nm)
+        if not box:
+            return None
+        bx0, by0, bx1, by1 = box
         full = self._tint(f"{O['name']}_{nm}", full)
         s, t = self._osim(O, O["src"][nm], k)
         t = t + np.asarray(self._nudge(O["name"], i), float)
@@ -1138,6 +1148,33 @@ def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
     return sp
 
 
+def file_word(s: str) -> str:
+    """見比べの組・案の名前 → ファイル名に使う形（ファイル名に使えない記号と空白は _ にする）"""
+    return re.sub(r"[\\/:*?\"<>| ]+", "_", s)
+
+
+def tries_of(E: dict, cuts, only=None) -> dict:
+    """見比べ（edit.try）の組。覚え書きの名前（note など）は除く。
+    形のまちがいと、ちがう組・案の動画が同じファイル名になって上書きされる書き方は、書き出す前に止める（--only で選んだ組が、ほかの組の動画を消すときも）"""
+    out, files = {}, {}
+    for g, G in (E.get("try") or {}).items():
+        if checks._memo(g):
+            continue
+        eg = f'"{g}": {{"cut": "c1", "variants": {{"A": {{}}, "B": {{"sheet": "..."}}}}}}'
+        V = {v: x for v, x in (G.get("variants") or {}).items() if not checks._memo(v)}
+        if G.get("cut") not in cuts:
+            raise SystemExit(f"previz の edit.try の「{g}」に、見比べるカット（cut）を、previz の cuts にある名前で書いてください（例 {eg}。いまは {json.dumps(G.get('cut'), ensure_ascii=False)}）")
+        if not V:
+            raise SystemExit(f"previz の edit.try の「{g}」に、案（variants）がありません。1 つ以上書いてください（例 {eg}）")
+        out[g], on = {**G, "variants": V}, not only or G["cut"] in only
+        for who, f in [(f"組「{g}」の並べた画面", f"try_{file_word(g)}.mp4"), *((f"組「{g}」の案「{v}」", f"try_{file_word(g)}_{file_word(v)}.mp4") for v in V)]:
+            was = files.setdefault(unicodedata.normalize("NFC", f).casefold(), (who, on))
+            if was[0] != who and (on or was[1]):
+                raise SystemExit(f"previz の edit.try: {was[0]}と、{who}は、動画の名前がどちらも {f} になり、片方が上書きされて消えます。どちらかの名前を変えてください"
+                                 "\n（動画の名前は try_<組>_<案>.mp4。空白と、: や / などの記号は _ になります。大文字と小文字の違いだけでは、分かれません）")
+    return out
+
+
 def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
     """人物の色・ふちの光・床の影（finish）を、どのカットに入れるかを知らせる。書きまちがいは、書き出す前に止める"""
     looks = {n: None if (sp := _spec_for(E, n)).get("follow") else look_of(cfg, sp, f"previz の edit.cuts.{n}.finish") for n in shown}
@@ -1220,6 +1257,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
     film = E.get("film") or [c["name"] for c in cfg["cuts"]]
+    E = {**E, "try": tries_of(E, cuts, only)}
     must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
     from . import sfx
     used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
@@ -1294,7 +1332,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         vs = list(G["variants"].items())
         eds = [(lab, editor(cn, v)) for lab, v in vs]
         n = max(e.n for _, e in eds)
-        safe = re.sub(r"[\\/:*?\"<>| ]+", "_", gname)
+        safe = file_word(gname)
         print(f"  見比べ「{gname}」: " + " / ".join(f"{lab}（{e.n} コマ）" for lab, e in eds))
         rows = [(lab, e.frames) for lab, e in eds]
         marks = []
@@ -1307,7 +1345,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         # 案ごとの等倍（音つき）。コマは並べた画面にも使うので、半分の大きさで取っておく
         small = {}
         for lab, e in eds:
-            sl = re.sub(r"[\\/:*?\"<>| ]+", "_", lab)
+            sl = file_word(lab)
             tmp = ed / f"_try_{safe}_{sl}.mp4"
             small[lab] = []
             step = Steps(f"{gname} の {lab}", e.n)
