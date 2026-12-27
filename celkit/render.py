@@ -309,10 +309,29 @@ def need_made(scene: Path, data: dict, view: str = "") -> None:
     lipsync.run(str(scene))
 
 
+def _secs(name: str, *ts) -> None:
+    for t in ts:
+        if t is not None and not (is_num(t) and t >= 0):
+            raise SystemExit(f"{name} は、0 以上の秒数で書いてください（いまは {t:g}）")
+
+
+def frame_range(t0: float | None, t1: float | None, fps: int, n: int) -> tuple[int, int]:
+    """--from・--to（秒）→ 書き出すコマ [はじめ, 終わり)。n: 場面のコマの数。1 コマもなければ、書き出す前に止まる
+    （絵が 0 枚でも、.mov は音だけで書けてしまい、前の動画と入れかわる）"""
+    f0, f1 = int(round((t0 or 0) * fps)), n if t1 is None else min(n, int(round(t1 * fps)))
+    if f0 >= f1:
+        span = "・".join(f"{k} {t:g}" for k, t in (("--from", t0), ("--to", t1)) if t is not None)
+        raise SystemExit(f"{span} の間に、書き出すコマがありません（場面は {n / fps:g} 秒、{n} コマ。1 コマは {1 / fps:.3f} 秒）。"
+                         + ("--to を、--from より後にしてください" if t0 is not None and t1 is not None and t1 <= t0 else "場面の長さの中で、1 コマより長く取ってください"))
+    return f0, f1
+
+
 def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
 
+    _secs("--from", t0)
+    _secs("--to", t1)
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
@@ -337,6 +356,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             browser, page = _open(p, url, W, H, scale)
             info = page.evaluate("({fps: stage.fps, frames: stage.frames, duration: stage.duration, baseDur: stage.baseDur, events: stage.events, after: stage.after})")
             fps = info["fps"]
+            f0, f1 = frame_range(t0, t1, fps, info["frames"])
             from . import sfx
             sfx.check([e.get("file") for e in info["events"]] + [A["file"] for A in info.get("after") or [] if A.get("file")], scene, "scene.json の ")
             audio = sfx.mix(scene, info["events"], scene / "build" / f"mix{'_' + view if view else ''}.wav")
@@ -344,9 +364,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
                 print(f"  効果音 {len(info['events'])} 個を混ぜた → {audio.name}")
             if info.get("after"):
                 audio = extend_audio(audio, info, scene)
-            f0 = int(round((t0 or 0) * fps))
-            f1 = min(info["frames"], int(round(t1 * fps)) if t1 is not None else info["frames"])
-            ow, oh = int(W * scale) // 2 * 2, int(H * scale) // 2 * 2
+            ow, oh = (max(2, int(v * scale) // 2 * 2) for v in (W, H))
             span = ["-ss", f"{f0 / fps:.6f}", "-t", f"{(f1 - f0) / fps:.6f}"]
             cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-i", "-", *span, "-i", str(audio),
                    "-vf", f"scale={ow}:{oh}", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
@@ -387,6 +405,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
     from PIL import Image, ImageDraw
     import io
 
+    _secs("--at", *times)
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
@@ -401,6 +420,9 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
         with sync_playwright() as p:
             browser, page = _open(p, url, W, H, scale)
             frame = page.locator("#frame")
+            end = page.evaluate("stage.duration")
+            if late := [f"{t:g}" for t in times if t > end]:
+                print(f"  ⚠ --at の {'・'.join(late)} 秒は、場面の終わり（{end:g} 秒）より後です。終わりの絵が並びます")
             for t in times:
                 page.evaluate(f"stage.seek({t})")
                 shots.append(Image.open(io.BytesIO(frame.screenshot(type="png"))).convert("RGB"))

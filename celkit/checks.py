@@ -201,7 +201,24 @@ _WHO = Val(lambda v: _word(v) or _NAMES.ok(v), '"名前" か ["名前", "名前"
 _STEPS = Val(_nums, "[0, 3, 5, 6] のように、1 コマごとの数（px）を [ ] に並べて", True)
 _PATH = Val(_word, "絵の場所（art/ からの場所）を文字で")
 _SHEET = Val(_word, '"k01 6, k02 6" のように、「絵の名前 コマ数」を , でつないで')
+_WHOLE = Val(lambda v: is_num(v) and v >= 1 and v == int(v), "24 のような 1 以上の整数で（29.97 のような小数の fps では書き出せません）")
+_SIZE = Val(lambda v: isinstance(v, list) and len(v) == 2 and all(type(x) is int and x >= 2 and x % 2 == 0 for x in v),
+            "[1920, 1080] のように、画面の幅と高さ（px）を偶数 2 つで（mp4 は、奇数の大きさでは書き出せません）")
 _XY = Val(lambda v: _nums(v, 2), "[0.5, 0.5] のように、画面の横と縦（0〜1）の数を 2 つ並べて")
+
+
+def _numbered(v) -> bool:
+    """絵の場所。1 コマずつ替わる絵の { } は、コマの番号 {i}・{i:04d} だけ"""
+    try:
+        return _word(v) and ("{" not in v or _word(v.format(i=0)))
+    except Exception:
+        return False
+
+
+def same_name(ls, key: str = "name") -> str | None:
+    """[{"name": ...}, ...] の中で、2 つ以上に付いている名前（なければ None）"""
+    ns = [x.get(key) for x in ls or [] if isinstance(x, dict) and isinstance(x.get(key), str)]
+    return next((n for n in ns if ns.count(n) > 1), None)
 
 
 def _each(ok, how: str, blank: bool = True) -> Val:
@@ -227,11 +244,12 @@ EDIT_CUT_VALUES = {
 }
 OTHER_VALUES = {"name": Val(_word, "人の名前（絵のファイル名の頭）で"), "sheet": _SHEET, "keys": _PATH, "motion": _PATH, "book": EDIT_CUT_VALUES["book"],
                 "src": _each(is_num, '{"k01": 84} のように、絵の名前ごとに、描いたコマの番号を', False)}
-FILM_VALUES = {"size": Val(lambda v: _nums(v, 2) and all(x >= 2 and x == int(x) for x in v), "[1920, 1080] のように、画面の幅と高さ（px）を整数 2 つで"), "fps": _num(1)}
+SHOW_VALUES = {"size": _SIZE, "fps": _WHOLE}        # film と previz の、画面の大きさと 1 秒のコマ数
+_ROLL = '（1 コマずつ替わる絵は、番号の所だけを "src/bg/{i:04d}.png" のように {i:04d} にして）'
 FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),
-                   "bg": Val(lambda v: _word(v) or isinstance(v, dict) and _word(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
-                             '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で', True)}
-FILM_LAYER_VALUES = {"file": _PATH, "book": _PATH, "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY, "angle": _num(),
+                   "bg": Val(lambda v: _numbered(v) or isinstance(v, dict) and _numbered(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
+                             '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で' + _ROLL, True)}
+FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY, "angle": _num(),
                      "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
 
 # 効果 → 設定 → 値の決まり。新しい設定を足したら、上の EDIT_FX と、ここにも足す（lines の絵と every は effects.lines_of が見る）
@@ -310,9 +328,12 @@ def fx_list(fx, where: str) -> list:
 def fx_values(e: dict, where: str, film: bool = False) -> None:
     """撮影の効果 1 つの、値の書きまちがいを、写す前に、設定の名前と書き方で知らせて止まる"""
     table = FILM_FX_VALUES if film else FX_VALUES
-    kind = next((k for k in table if k in e), None)
-    if kind is None:
+    kinds = [k for k in table if k in e]
+    if len(kinds) > 1:
+        raise SystemExit(f"{where}: fx の {'・'.join(kinds)} は、別の {{ }} に分けて書いてください。1 つの {{ }} に、効果は 1 つです" + _now(e))
+    if not kinds:
         return
+    kind = kinds[0]
     inside, need = {} if film else FX_VALUES_IN.get(kind, {}), () if film else FX_NEED.get(kind, ())
     if inside and (not isinstance(e[kind], dict) or any(k not in e[kind] for k in need)):
         raise SystemExit(f"{where}: fx の {kind} は、{FX_FORM[kind]} の形で書いてください" + (f"（{'・'.join(need)} は必ず書きます）" if need else "") + _now(e[kind]))

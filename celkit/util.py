@@ -43,8 +43,13 @@ def strip_comments(text: str) -> str:
 
 
 def is_num(v) -> bool:
-    """数か（true・false は数にしない）"""
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+    """数か（true・false と、NaN・無限は数にしない）"""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf")
+
+
+def out_size(W, H, scale: float = 1.0) -> tuple[int, int]:
+    """画面の大きさ × 倍率 → 書き出す幅と高さ（mp4 は偶数だけなので、近い偶数に）"""
+    return tuple(int(v) if scale == 1.0 else max(2, int(round(v * scale / 2) * 2)) for v in (W, H))
 
 
 def in_order(kit: Path) -> str:

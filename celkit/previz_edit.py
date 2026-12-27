@@ -124,7 +124,7 @@ def parse_sheet(text: str, cut: str) -> list[str]:
     out = []
     for tok in [t.strip() for t in re.split(r"[,、\n]", text) if t.strip()]:
         p = tok.split()
-        if not all(x.isdecimal() for x in p[1:]) or len(p) > (3 if "/" in p[0] else 2) or "/" in p[0] and (len(p) < 2 or int(p[1]) < 1):
+        if not all(x.isdecimal() for x in p[1:]) or len(p) > (3 if "/" in p[0] else 2) or "/" in p[0] and (len(p) < 2 or int(p[1]) < 1 or "" in p[0].split("/")):
             raise SystemExit(f'{cut + ": " if cut else ""}露出の表の「{tok}」が読めません。"k01 6"（絵の名前とコマ数）か、"k01/k02 2 12"（2 コマずつ交互に、合わせて 12 コマ）のように書いてください')
         if "/" in p[0]:
             names = [_full(x, cut) for x in p[0].split("/")]
@@ -1286,7 +1286,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     seq = douga_seq(cfg, out, only)
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
-    film = E.get("film") or [c["name"] for c in cfg["cuts"]]
+    film = [c["name"] for c in cfg["cuts"]] if E.get("film") in (None, [], "") else E["film"]
+    if not isinstance(film, list):
+        raise SystemExit(f'previz の edit.film は、["c1", "c2"] のように、つなぐカットの名前を [ ] に並べて書いてください（いまは {json.dumps(film, ensure_ascii=False)}）')
     E = {**E, "try": tries_of(E, cuts, only)}
     lost = [n for n in film if not isinstance(n, str) or n not in cuts and not _spec_for(E, n).get("follow")]
     if lost:

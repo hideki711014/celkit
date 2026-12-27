@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from .checks import same_name
 from .util import is_num, read_json, read_kept, write_json
 
 TAG = re.compile(r"<[^>]*>")
@@ -48,6 +49,8 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
         ls, an = V.get("layers"), V.get("anim")
         blank = unset(ls) and not (shown and V is D and unset(((D.get("views") or {}).get(view) or {}).get("layers")))      # 書いていなくてもよい
         need(blank or isinstance(ls, list), 'layers は、[{"id": "層の名前", "cel": "絵の名前", "depth": 8}, ...] の並び', ls)
+        twin = same_name([] if unset(ls) else ls, "id")
+        need(not twin, "layers の id は、層ごとに別の名前（同じ id が 2 つあると、anim などが片方にしか効きません）", {"id": twin})
         for n, L in enumerate([] if unset(ls) else ls, 1):
             need(isinstance(L, dict) and text(L.get("id")), f'layers の {n} つ目は、{{"id": "層の名前", "cel": "絵の名前", "depth": 8}} のような形', L)
             need(pos(L.get("depth")), f"層 {L['id']} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))

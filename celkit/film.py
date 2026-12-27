@@ -75,7 +75,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, read_json, readable, save_made
+from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, out_size, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -99,16 +99,18 @@ def load_cfg(scene: Path) -> dict:
     if not isinstance(cfg["cuts"], dict) or not all(isinstance(c, dict) for c in cfg["cuts"].values()):
         raise SystemExit('film の cuts は、[ ] の並びでなく、カットの名前を付けて書きます: "cuts": {"c1": {"frames": 24, "bg": ..., "layers": [...]}}\n'
                          '  出す順は "order": ["c1", "c2"]（なければ書いた順）。書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」')
-    order = cfg.get("order") or []
+    order = [] if cfg.get("order") in (None, [], {}, "") else cfg["order"]
     if not isinstance(order, list) or not all(isinstance(n, str) for n in order):
         raise SystemExit('film の order には、cuts のカットの名前だけを並べます: "order": ["c1", "c2"]'
                          f"（いまは {json.dumps(order, ensure_ascii=False)}）。長さや効果は、cuts の中のそのカットに書きます")
     for n in order:
         if n not in cfg["cuts"]:
             raise SystemExit(f"film の order のカット {n} が cuts にありません")
-    checks.values(cfg, checks.FILM_VALUES, "film")
+    checks.values(cfg, checks.SHOW_VALUES, "film")
     for n, c in cfg["cuts"].items():
         checks.values(c, checks.FILM_CUT_VALUES, f"film の {n}")
+        if twin := checks.same_name(c.get("layers")):
+            raise SystemExit(f"film の {n} に、同じ名前の層 {twin} が 2 つあります。露出の表や効果は名前で決めるので、別の名前にしてください")
         for m, L in enumerate(c.get("layers") or [], 1):
             checks.values(L, checks.FILM_LAYER_VALUES, f"film の {n} の層 {L.get('name') or m}")
         for k in ("zoom", "bg_gain"):
@@ -594,9 +596,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     scene = Path(scene).resolve()
     cfg = load_cfg(scene)
     fps = int(cfg.get("fps", 24))
-    W, H = map(int, cfg.get("size", [1920, 1080]))
-    if scale != 1.0:
-        W, H = int(round(W * scale / 2) * 2), int(round(H * scale / 2) * 2)
+    W, H = out_size(*cfg.get("size", [1920, 1080]), scale)
     full = cfg.get("order") or list(cfg["cuts"])
     # カットの並び（名前, 何回目か）。同じカットを何度並べてもよいので、始まりの時刻は、名前でなく並びの順で持つ
     must_know(only, full, what="film のカットの並び")

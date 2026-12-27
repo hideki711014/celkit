@@ -53,7 +53,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .util import hex_rgb, is_num, must_know, read_json, write_json
+from . import checks
+from .util import hex_rgb, is_num, must_know, out_size, read_json, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_blender.py"
 
@@ -249,12 +250,11 @@ NAMED = {     # 名前を付けて { } で書く所と、その例。[ ] の並�
 
 
 def check_named(cfg: dict) -> None:
-    from .checks import memo_of
     for path, eg in NAMED.items():
         at = [("", cfg)]
         for k in path.split("."):                      # * は、どの名前でも（覚え書きの名前は見ない）
             at = [(f"{w}.{n}" if w else n, v) for w, d in at if isinstance(d, dict)
-                  for n, v in ([(n, v) for n, v in d.items() if not memo_of(n, v)] if k == "*" else [(k, d.get(k))])]
+                  for n, v in ([(n, v) for n, v in d.items() if not checks.memo_of(n, v)] if k == "*" else [(k, d.get(k))])]
         for w, v in at:
             if v is not None and not isinstance(v, dict):
                 raise SystemExit(f"previz の {w} は、[ ] の並びや、値 1 つでなく、名前を付けて {{ }} で書きます: \"{w.split('.')[-1]}\": {eg}"
@@ -272,11 +272,9 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
     check_named(cfg)
     if not cfg.get("cuts") and not (bg and (cfg.get("bg") or {}).get("pans")):
         raise SystemExit("previz の cuts がありません" + ("（パン用の大判だけなら、bg の pans だけでも動きます）" if bg else ""))
-    fps, size = cfg.get("fps", 24), cfg.get("size", [1920, 1080])
-    if not is_num(fps) or fps < 1:
-        raise SystemExit(f"previz の fps は、1 以上の数で書いてください（いまは {json.dumps(fps, ensure_ascii=False)}）")
-    if not isinstance(size, list) or len(size) != 2 or not all(is_num(v) and v >= 1 for v in size):
-        raise SystemExit(f"previz の size は、[1920, 1080] のように書いてください（いまは {json.dumps(size, ensure_ascii=False)}）")
+    checks.values(cfg, checks.SHOW_VALUES, "previz")
+    if twin := checks.same_name(cfg.get("cuts")):
+        raise SystemExit(f"previz の cuts に、同じ名前のカット {twin} が 2 つあります。写した絵のフォルダの名前になるので、別の名前にしてください")
     ps = cfg.get("props") or []
     for p in ps if isinstance(ps, list) else [None]:
         if not isinstance(p, dict) or not isinstance(p.get("bone"), str) or not isinstance(p.get("say", "-"), str) or not p.get("say", "-").strip():
@@ -313,9 +311,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     cfg = load_cfg(scene)
     out = art / "src" / "previz"
     out.mkdir(parents=True, exist_ok=True)
-    W, H = cfg.get("size", [1920, 1080])
-    if scale:
-        W, H = int(round(W * scale / 2) * 2), int(round(H * scale / 2) * 2)
+    W, H = out_size(*cfg.get("size", [1920, 1080]), scale or 1.0)
     cuts = cfg.get("cuts", [])
     if not cuts:
         raise SystemExit("previz の cuts がありません")

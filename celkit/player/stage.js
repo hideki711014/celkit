@@ -979,6 +979,7 @@ async function main() {
   need(Array.isArray(LAYERS), 'layers は、[{"id": "層の名前", "cel": "絵の名前", "depth": 8}, ...] の並び', LAYERS);
   for (const [i, L] of LAYERS.entries()) {
     need(isMap(L) && isText(L.id), `layers の ${i + 1} つ目は、{"id": "層の名前", "cel": "絵の名前", "depth": 8} のような形`, L);
+    need(LAYERS.findIndex((o) => o && o.id === L.id) === i, "layers の id は、層ごとに別の名前（同じ id が 2 つあると、anim などが片方にしか効きません）", { id: L.id });
     const d = L.depth;
     need(typeof d === "number" && d > 0, `層 ${L.id} の depth（カメラからの距離）は、0 より大きい数`, d);
     need(unset(L.scaleAt) || Array.isArray(L.scaleAt) && L.scaleAt.length === 2 && L.scaleAt.every(Number.isFinite), `層 ${L.id} の scaleAt（scale の中心）は、元の絵の px の [横, 縦]`, L.scaleAt);

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .util import is_num
+
 
 def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str | None = None,
         t0: float | None = None, t1: float | None = None) -> Path:
@@ -10,6 +12,9 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
     import cv2
     from PIL import Image, ImageDraw
 
+    for k, t in (("--from", t0), ("--to", t1)):
+        if t is not None and not is_num(t):
+            raise SystemExit(f"{k} は、秒数で書いてください（いまは {t}）")
     v = Path(video)
     outp = Path(out) if out else v.with_name(v.stem + "_contact.jpg")
     cap = cv2.VideoCapture(str(v))

@@ -77,6 +77,9 @@ def main(argv=None):
     p.add_argument("--gap", type=float, default=0.1, help="voicecut: 間がこれ（秒）より短い所は、1 つの台詞とみる（既定 0.1。早口の掛け合いは 0.05）")
     p.add_argument("--src", nargs="+", default=None, help="vowels: 見本にする台詞のある場面（書かなければ、live のフォルダと同じ所にある場面の全部）")
     a = p.parse_args(argv)
+    from .util import is_num
+    if a.scale is not None and not (is_num(a.scale) and a.scale > 0):
+        raise SystemExit(f"--scale は、0.5 のように、0 より大きい数で書いてください（いまは {a.scale:g}）")
 
     if a.cmd == "doctor":
         from . import doctor
