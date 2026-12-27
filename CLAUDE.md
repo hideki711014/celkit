@@ -104,12 +104,14 @@ notes (story.md or similar).
      drawn image, or ask the user. It depends on the plan. Flow's 4K is the 2K drawing enlarged, not redrawn.
    - If only 2K, let the user choose: Flow up to 2K (each drawing on a multi-drawing in-between sheet comes out smaller),
      or NB3 through an API at 4K (may cost money).
-   - When a drawing is too small for the screen (enlarged 1.5 times or more), the placing commands print a ⚠ line with its size and factor.
+   - When a drawing is too small for the screen (enlarged 1.35 times or more), the placing commands print a ⚠ line with its size and factor.
      They do not stop. A draft may stay as it is; before finishing, redraw at 4K. Pass the line on to the user, do not hide it.
 3. **Otherwise use NB3 through an API that suits the user's environment.** celkit's `--nb3` commands call the Gemini API
    (`GEMINI_API_KEY`). It may cost money: ask before using it.
 4. **If the user chooses a model other than NB3,** warn them first that the key drawings and in-betweens may not stay
    consistent ("原画や中割りが安定しない恐れがある"), then go on with their choice. gpt-image is not for in-betweens (below).
+   If that tool cannot draw 21:9, list the ratios it can draw in `previz.draw.aspects` (for example `["1:1", "4:3", "3:2", "16:9"]`)
+   before making the guide sheets. Never pad a drawn sheet to fit the ratio: the figures leave their cells.
 5. **If NB3 stops working midway** (no balance, an error), stop and ask. Do not switch to another tool on your own.
 
 ## Making a character move (drawn motion) — follow this flow and stop where it says

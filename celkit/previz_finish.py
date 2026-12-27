@@ -18,6 +18,7 @@ stills/ に出す（色や影を決めるとき）。
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 from pathlib import Path
 
@@ -27,16 +28,41 @@ from PIL import Image, ImageFilter
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
 from .previz_keys import tell_sheets
-from .util import read_kept
+from .util import hex_rgb, is_num, read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
        "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
        "shadow": {"color": "#aba8ca", "soft": 1.0}}
 
 
+def finish_of(cfg: dict) -> dict:
+    """仕上げの設定（previz.finish）。書いていない所は既定にして、色と数の書きまちがいを知らせて止まる"""
+    F = cfg.get("finish") or {}
+    out = {k: {**d, **{a: v for a, v in (F.get(k) or {}).items() if v is not None}} for k, d in DEF.items()}
+    for k, d in DEF.items():
+        for a, eg in d.items():
+            where, v = f"previz の finish.{k}.{a}", out[k][a]
+            if isinstance(eg, str):
+                hex_rgb(v, where, eg)
+            elif not is_num(v) or v < 0:
+                raise SystemExit(f"{where} は、{eg} のように、0 以上の数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+    return out
+
+
+def sun_of(cfg: dict) -> tuple:
+    """日の向き（previz.set.sun の azimuth・elevation。度）"""
+    S = (cfg.get("set") or {}).get("sun") or {}
+    out = []
+    for k, d in (("azimuth", 150), ("elevation", 16)):
+        v = d if S.get(k) is None else S[k]
+        if not is_num(v):
+            raise SystemExit(f"previz の set.sun の {k} は、{d} のように、度の数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+        out.append(float(v))
+    return tuple(out)
+
+
 def _rgb(h: str) -> np.ndarray:
-    h = h.lstrip("#")
-    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
+    return np.array(hex_rgb(h), np.float32) / 255
 
 
 def _lin(c):
@@ -211,7 +237,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     art = scene / "art"
     cfg = load_cfg(scene)
     S = cfg.get("set") or {}
-    Fz = {k: {**DEF[k], **((cfg.get("finish") or {}).get(k) or {})} for k in DEF}
+    Fz, sun = finish_of(cfg), sun_of(cfg)
     out = art / "src" / "previz"
     bgd = out / "bg"
     fin = out / "finish"
@@ -222,11 +248,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください", need=("cuts", "over", "offset"))
     ox, oy = meta["offset"]
     mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください", need=("joints",))
-    sunc = S.get("sun", {"azimuth": 150, "elevation": 16})
-    sun = (float(sunc.get("azimuth", 150)), float(sunc.get("elevation", 16)))
     floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
     tell_sheets(cfg, out, only)
-    seq = douga_seq(cfg, out)
+    seq = douga_seq(cfg, out, only)
     light, shad = _rgb(Fz["tint"]["light"]), _rgb(Fz["tint"]["shadow"])
     scol = _rgb(Fz["shadow"]["color"])
     cuts = [c for c in cfg["cuts"] if not only or c["name"] in only]

@@ -18,6 +18,8 @@ art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（
              "trail_at": {"c3k05": "..."},              その原画の「後から追う物」の文を、頭の動きからの文の代わりに書く（英語）。
                                                         頭がほとんど動かない強い動き（太鼓の一打など）で、髪や鉢巻きの端の残しを決めるとき
              "camera_words": {"c4@2": "..."},           その紙のカメラの言い方を替える（英語。カメラが大きく動くカットで、紙ごとに違うとき）
+             "aspects": ["1:1", "4:3", "3:2", "16:9"],  描かせる道具で選べる縦横比。下絵の紙（原画・中割り）を、この中で組む（既定は 21:9 まで。
+                                                        21:9 を選べない道具なら書く。描いたあとで変えると、紙の並びが変わって、描き直しになる）
              "size": "2K"}                              下書きの大きさ（清書は 4K）
 
 手順（決まり: 原画を複数枚描くときも、Nano Banana 3 で 1 回出してから作る。OK なら 4K で清書する）:
@@ -69,6 +71,10 @@ def draw_of(cfg: dict) -> dict:
          "action": "a character acting on the spot" if cfg.get("character") == BUILTIN else "a dance", **(cfg.get("draw") or {})}
     if D["pronoun"] not in PRONOUNS:
         raise SystemExit(f"previz の draw.pronoun は、{' / '.join(PRONOUNS)} のどれかで書いてください（いまは {json.dumps(D['pronoun'], ensure_ascii=False)}）")
+    al = D.get("aspects")
+    if al is not None and not (isinstance(al, list) and al and all(isinstance(a, str) and re.fullmatch("[1-9][0-9]*:[1-9][0-9]*", a) for a in al)):
+        raise SystemExit("previz の draw.aspects（描かせる道具で選べる縦横比）は、[\"1:1\", \"4:3\", \"3:2\", \"16:9\"] のように並べて書いてください"
+                         f"（いまは {json.dumps(al, ensure_ascii=False)}）")
     D["them"] = PRONOUNS[D["pronoun"]]
     D.setdefault("trails", f"{D['pronoun']} hair and clothes")
     return D
@@ -133,15 +139,54 @@ REMAKE = "python -m celkit previz <場面> --keys を動かすと、作り直し
 KEYS_FIRST = "先に python -m celkit previz <場面> --keys を動かしてください"
 
 
-def key_sheet(out: Path, sheet: str) -> dict:
-    """原画の下絵の紙の控え（keys/<紙>_sheet.json）。読めなければ、作り直し方を知らせて止まる"""
-    return read_kept(out / "keys" / f"{sheet}_sheet.json", REMAKE, need=("size", "cells"))
+def key_sheet(out: Path, sheet: str, box: bool = False) -> dict:
+    """原画の下絵の紙の控え（keys/<紙>_sheet.json）。読めないか、中の 1 枚ごとの記録が欠けていれば、作り直し方を知らせて止まる。
+    box: 紙の中の場所（x・y・w・h）も使うとき"""
+    p = out / "keys" / f"{sheet}_sheet.json"
+    S = read_kept(p, REMAKE, need=("size", "cells"))
+    whole = lambda c: isinstance(c, dict) and is_num(c.get("i")) and isinstance(c.get("name"), str) and (not box or all(is_num(c.get(k)) for k in "xywh"))
+    if not isinstance(S["cells"], list) or not all(map(whole, S["cells"])) or box and not (isinstance(S["size"], list) and len(S["size"]) == 2 and all(map(is_num, S["size"]))):
+        raise SystemExit(f"{p} が読めません（絵 1 枚ごとの記録が欠けています）。{REMAKE}")
+    return S
 
 
-def sheet_trouble(cfg: dict, out: Path) -> dict:
+def cell_frames(S: dict) -> list:
+    """紙の控え S の、絵のコマの並び。作り直す前の控えはこわれていることもあるので、読める分だけ"""
+    cells = S.get("cells")
+    return [c["i"] for c in cells if isinstance(c, dict) and is_num(c.get("i"))] if isinstance(cells, list) else []
+
+
+def cuts_of(cfg: dict, only) -> set | None:
+    """--only に書いたカットか、原画の間の名前（c1k01-c1k02）が指すカット。--only がなければ None（全部）"""
+    if not only:
+        return None
+    return {c["name"] for c in cfg["cuts"] if any(o == c["name"] or gap_in(o, c["name"]) for o in only)}
+
+
+def gap_in(gap: str, cut: str) -> bool:
+    """gap が、カット cut の原画の間の名前（<カット>k01-<カット>k02）か"""
+    return bool(re.fullmatch(f"{re.escape(cut)}k[0-9]+-{re.escape(cut)}k[0-9]+", gap))
+
+
+def each_cut(cfg: dict, read, only=None) -> tuple:
+    """カットごとに read({カット}) → {カット: …} を読んで合わせる → (設定, 合わせた物)。
+    only（名指ししたカット）があるとき、ほかのカットの控えがこわれていても止めず、1 行知らせて、下見から外す"""
+    got, lost = {}, []
+    for c in cfg["cuts"]:
+        try:
+            got.update(read({c["name"]}))
+        except SystemExit as e:
+            if only is None or c["name"] in only:
+                raise
+            lost.append(c["name"])
+            print(f"  {c['name']}: 下見に入れません（{str(e).splitlines()[0]}）")
+    return {**cfg, "cuts": [c for c in cfg["cuts"] if c["name"] not in lost]} if lost else cfg, got
+
+
+def sheet_trouble(cfg: dict, out: Path, cuts=None) -> dict:
     """下絵の紙が、いまの keys（原画の時刻）と合わない紙: {紙: (カット, わけ)}。わけが空なら、紙がまだない。
-    ここを見ないと、時刻を変えても、中割りや撮影が前の時刻のまま、何も言わずにできてしまう"""
-    here = {c["name"] for c in cfg["cuts"]}
+    ここを見ないと、時刻を変えても、中割りや撮影が前の時刻のまま、何も言わずにできてしまう。cuts があれば、そのカットの紙だけを読む"""
+    here = {c["name"] for c in cfg["cuts"] if cuts is None or c["name"] in cuts}
     cfg = {**cfg, "keys": {k: v for k, v in (cfg.get("keys") or {}).items() if k.partition("@")[0] in here}}
     frames = lambda v: "・".join(map(str, v))
     bad = {}
@@ -160,28 +205,29 @@ def sheet_trouble(cfg: dict, out: Path) -> dict:
 
 def tell_sheets(cfg: dict, out: Path, cuts=None) -> None:
     """原画の時刻や中割りの設定を変えたのに、下絵の紙が前のままなら、1 行ずつ知らせる（作り直すまでは、前のままで続ける）"""
-    bad = sheet_trouble(cfg, out)
+    bad = sheet_trouble(cfg, out, cuts)
     have = {k.partition("@")[0] for k in sheet_names(cfg) if (out / "keys" / f"{k}_sheet.json").exists()}
     for k, (cut, why) in bad.items():
-        if (cuts is None or cut in cuts) and (why or cut in have):       # 1 枚もないカットは、まだ始めていない
+        if why or cut in have:                         # 1 枚もないカットは、まだ始めていない
             print(f"  ⚠ {k}: {why or '下絵の紙がまだありません'}。いまの設定に合わせるなら、--keys で下絵の紙を作り直してください（それまでは、前のコマのままで続けます）")
     from .previz_between import gaps_of
-    sheets, frames = load_key_sheets(cfg, out), lambda v: "・".join(map(str, v))
+    sheets, frames = load_key_sheets(cfg, out, cuts), lambda v: "・".join(map(str, v))
     try:
         gaps = gaps_of(cfg, sheets, (cfg.get("inbetween") or {}).get("step", 3)) if sheets else []
     except SystemExit:                                 # 中割りの設定の書き間違いは、中割りを使う所で知らせて止まる
         gaps = []
     for G in gaps:                                     # 原画の紙だけを作り直して、中割りが前のままの間
         p = out / "inbetween" / f"{G['name']}_sheet.json"
-        got, now = [c["i"] for c in read_kept(p).get("cells") or []], [G["a"]["i"], *G["ib"], G["b"]["i"]]
-        if got and got != now and (cuts is None or G["cut"] in cuts):
+        got, now = cell_frames(read_kept(p)), [G["a"]["i"], *G["ib"], G["b"]["i"]]
+        if got and got != now:
             print(f"  ⚠ {G['name']}: 中割りの下絵の紙はコマ {frames(got)}、いまの設定はコマ {frames(now)}。描いてある中割りは、前のコマの物です。--inbetween で下絵の紙を作り直して、描き直してください")
 
 
 def drawn_at(raws: list, was: dict, idx: list) -> dict:
     """描けた紙が、どのコマの下絵で描いた物か: {紙の印: [コマ, ...]}。was: 作り直す前の下絵の紙の控え。
     はじめて見る紙は、作り直す前の下絵で描いた物とみる"""
-    got, old = was.get("drawn") or {}, [c["i"] for c in was.get("cells") or []] or idx
+    got, old = was.get("drawn"), cell_frames(was) or idx
+    got = got if isinstance(got, dict) else {}
     return {q: got.get(q, old) for q in (print_of([p]) for p in raws if p.exists())}
 
 
@@ -202,13 +248,14 @@ def tell_up(S: dict, raw: Path, more: str, **k) -> str:
     return tell_small(raw, 1 / (rx * S["scale"]), each, more=more, **k)
 
 
-def load_key_sheets(cfg: dict, out: Path) -> dict:
+def load_key_sheets(cfg: dict, out: Path, cuts=None) -> dict:
     """カットごとの原画（足した紙 c3@2 などもまとめて、コマの順）: {カット: {"cut", "cells": [...（"sheet" つき）]}}。
-    原画の並びを読む所（中割り・下見・原画撮）は、これを使う。keys から消した紙は、フォルダに残っていても使わない"""
+    原画の並びを読む所（中割り・下見・原画撮）は、これを使う。keys から消した紙は、フォルダに残っていても使わない。
+    cuts があれば、そのカットの紙だけを読む（--only のとき、関係のないカットのこわれた控えで止まらないように）"""
     res = {}
     for c in cfg["cuts"]:
         cells = []
-        for k in sheet_names(cfg):
+        for k in sheet_names(cfg) if cuts is None or c["name"] in cuts else ():
             if k.partition("@")[0] == c["name"] and (out / "keys" / f"{k}_sheet.json").exists():
                 cells += [{**x, "sheet": k} for x in key_sheet(out, k)["cells"]]
         if cells:
@@ -216,8 +263,8 @@ def load_key_sheets(cfg: dict, out: Path) -> dict:
     return res
 
 
-def _layout(n: int, cw: float, ch: float):
-    """紙の並び: 渡せる縦横比のうち、すき間を足した紙がいちばん小さくなる（＝描ける絵がいちばん大きい）段の数"""
+def _layout(n: int, cw: float, ch: float, aspects: list | None = None):
+    """紙の並び: 渡せる縦横比（draw の aspects）のうち、すき間を足した紙がいちばん小さくなる（＝描ける絵がいちばん大きい）段の数"""
     best = None
     for r in range(1, min(n, 4) + 1):
         c = math.ceil(n / r)
@@ -225,7 +272,7 @@ def _layout(n: int, cw: float, ch: float):
             continue
         g = GUTTER * cw
         w, h = c * cw + (c + 1) * g, r * ch + (r + 1) * g
-        for a in SHEET_ASPECTS:
+        for a in aspects or SHEET_ASPECTS:
             aw, ah = map(int, a.split(":"))
             W2, H2 = (w, w * ah / aw) if w / h > aw / ah else (h * aw / ah, h)
             if best is None or W2 * H2 < best[0]:
@@ -349,7 +396,7 @@ def build_sheets(out: Path, meta: dict, cfg: dict, beats: dict | None, only=None
         x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(Wo, x1 + pad), min(Ho, y1 + pad)
         cw, ch = x1 - x0, y1 - y0
         n = len(rows)
-        r, c, aspect, W2, H2, w, h, g = _layout(n, cw, ch)
+        r, c, aspect, W2, H2, w, h, g = _layout(n, cw, ch, D.get("aspects"))
         s = SHEET_LONG / max(W2, H2)
         SW, SH = round(W2 * s), round(H2 * s)
         sheet = Image.new("RGB", (SW, SH), "white")
@@ -532,7 +579,52 @@ def misfit(S: dict, raw: Path) -> str:
     return (f"描けた紙 {raw} は {w}×{h} で、いまの下絵の紙（{S['aspect']}）と縦横比が違うので、置きませんでした"
             "（のばして合わせると、絵がゆがみます。もう置いてある絵は、そのままです）。\n"
             "    描いたあとでカメラや人形を変えて、下絵の紙の並びが変わったときも、こうなります。"
-            f"置き直すなら、いまの下絵の紙を渡して、縦横比 {S['aspect']} で描き直してください")
+            f"置き直すなら、いまの下絵の紙を渡して、縦横比 {S['aspect']} で描き直してください。\n"
+            f"    {S['aspect']} を選べない道具なら、{OTHER_ASPECTS}て、下絵の紙から作り直します（描けた紙に余白を足して縦横比だけを合わせると、ます目からずれます）")
+
+
+OTHER_ASPECTS = 'previz の draw に、選べる比を "aspects": ["1:1", "4:3", "3:2", "16:9"] のように書い'
+
+
+def tell_wide(sheets: dict, D: dict) -> None:
+    """21:9 の下絵の紙ができたとき、選べない道具のための書き方を 1 行"""
+    wide = [k for k, S in sheets.items() if S["aspect"] == "21:9"]
+    if wide and not D.get("aspects"):
+        print(f"  {'・'.join(wide)} の紙は 21:9 です。描かせる道具で 21:9 を選べないときは、{OTHER_ASPECTS}て、もう一度動かすと、その中で組み直します")
+
+
+STRETCH = 0.06         # 絵と絵の間の幅が、下絵の紙とこれより違えば、並びがずれた紙とみる（仕上がった作品の 71 枚は、どれも 0.015 まで）
+
+
+def out_of_step(S: dict, info: dict) -> str:
+    """描けた紙の絵の並びが下絵の紙とずれて、1 つのます目に 2 人入り、ほかのます目が空か（そうなら、わけの文）。
+    余白を足して縦横比だけを合わせた紙や、絵の数・間の幅が違う紙。そのまま置くと、1 コマに 2 人写る。info: cut_cells の返した物"""
+    if not info["two"] or not info["none"]:
+        return ""
+    return (f"描けた紙の絵の並びが、下絵の紙とずれています（2 人ぶん入ったます目: {'・'.join(info['two'])}、空のます目: {'・'.join(info['none'])}）。"
+            "置くと 1 コマに 2 人写るので、置きませんでした（もう置いてある絵は、そのままです）。\n" + _step_why(S))
+
+
+def off_pitch(out: Path, S: dict, got: list) -> str:
+    """はしのます目へ行くほど、絵が人形から横へずれていくか（そうなら、知らせの文。置くのは止めない）。got: cut_cells の返した物"""
+    P = []
+    for c, canvas, drawn in got:
+        if canvas is not None:
+            ax, bx = np.nonzero(doll_mask(out, S, c))[1], np.nonzero(drawn)[1]
+            P.append((c["x"], (bx.mean() - ax.mean()) * S["scale"]))
+    at, off = np.array(P, float).reshape(-1, 2).T
+    cols = len(set(at))                                # 1 列では分からない。2 列なら、どの段でも同じ向きにずれているかで見る
+    if cols < 2 or len(P) < (3 if cols > 2 else 4):
+        return ""
+    k = float(np.polyfit(at, off, 1)[0])
+    if abs(k) <= STRETCH or np.ptp(off) < 0.2 * S["cells"][0]["w"] or abs(np.corrcoef(at, off)[0, 1]) < 0.9:
+        return ""
+    return f"描けた紙の絵の並びが、下絵の紙とずれています（絵と絵の間の幅が {1 + k:.2f} 倍）。置いた絵は、はしのます目ほど人形から横へずれています。\n" + _step_why(S)
+
+
+def _step_why(S: dict) -> str:
+    return ("    まわりに余白を足して縦横比だけを合わせた紙や、絵の数・間の幅が下絵と違う紙は、こうなります。"
+            f"いまの下絵の紙と同じ並びで、縦横比 {S['aspect']} で描き直してください。{S['aspect']} を選べない道具なら、{OTHER_ASPECTS}て、下絵の紙から作り直します")
 
 
 def tell_yet(yet: list, how: str) -> None:
@@ -564,12 +656,12 @@ def film_layers(cfg: dict, over: list, seq: dict, file: str, name: str, path: Pa
     return res
 
 
-def tell_film(art: Path, out: Path, cfg: dict, name: str) -> None:
-    """描いて置いた絵（原画と中割り）を film で重ねる層を書いて、知らせる（previz --edit でつなぐ場面では、要らない）"""
+def tell_film(art: Path, out: Path, cfg: dict, name: str, seq: dict | None = None) -> None:
+    """描いて置いた絵（原画と中割り。seq は douga_seq の並び）を film で重ねる層を書いて、知らせる（previz --edit でつなぐ場面では、要らない）"""
     from .previz_bg import douga_seq
     if cfg.get("edit"):
         return
-    seq = {k: [r for r in v if (art / "src" / "draw" / f"{name}_{r[1]}.png").exists()] for k, v in douga_seq(cfg, out).items()}
+    seq = {k: [r for r in v if (art / "src" / "draw" / f"{name}_{r[1]}.png").exists()] for k, v in (douga_seq(cfg, out) if seq is None else seq).items()}
     over = read_kept(out / "keys" / "keys.json", KEYS_FIRST, need=("over",))["over"]
     p = out / "film_layer.json"
     got = film_layers(cfg, over, seq, f"src/draw/{name}_{{}}.png", name, p)
@@ -579,8 +671,9 @@ def tell_film(art: Path, out: Path, cfg: dict, name: str) -> None:
             print(f"    {k}（{v['frames']} コマ）: {json.dumps(v['layers'][0], ensure_ascii=False)}")
 
 
-def cut_cells(S: dict, raw: Path) -> list:
-    """描けた紙を 1 枚ずつ切り分け、プリビズの枠（まわりを広げた台紙）の窓の位置に戻す。[(ます目, 台紙の絵 か None, 描けた所)]"""
+def cut_cells(S: dict, raw: Path, info: dict | None = None) -> list:
+    """描けた紙を 1 枚ずつ切り分け、プリビズの枠（まわりを広げた台紙）の窓の位置に戻す。[(ます目, 台紙の絵 か None, 描けた所)]。
+    info に、2 人ぶん入ったます目（two）と、空のます目（none）の名前を入れて返す"""
     import cv2
     from .draw import _not_green
     img = np.array(open_image(raw).convert("RGB"))
@@ -598,6 +691,10 @@ def cut_cells(S: dict, raw: Path) -> list:
         x, y = cen[L]
         inside = [k for k, (a, b, c2, d) in enumerate(rects) if a <= x < c2 and b <= y < d]
         owner[L] = inside[0] if inside else int(np.argmin([math.hypot(x - (a + c2) / 2, y - (b + d) / 2) for a, b, c2, d in rects]))
+    if info is not None:                               # 人ひとりぶんの大きさのかたまりが、ます目ごとにいくつあるか
+        area = [sorted((int(st[L, cv2.CC_STAT_AREA]) for L in np.nonzero(owner == k)[0]), reverse=True) for k in range(len(cells))]
+        one = float(np.median([a[0] for a in area if a] or [0]))
+        info.update(two=[c["name"] for c, a in zip(cells, area) if sum(v >= 0.4 * one for v in a) >= 2], none=[c["name"] for c, a in zip(cells, area) if not a])
     # 開いたときに消えた細い所（ひも・髪の先・ふち）と、ごみとして外した小さなかけら。絵につながっていれば戻す
     thin = (m0 > 0) & ~np.isin(lab, np.nonzero(owner >= 0)[0])
     Wo, Ho = S["over"]
@@ -653,13 +750,17 @@ def measure(doll: np.ndarray, drawn: np.ndarray) -> dict:
             "h": round(float((py.max() - py.min()) / dh), 3)}
 
 
-def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> list[dict]:
-    """描けた原画の紙を切り分けて、art/src/draw/<name>_<ます目>.png に置き、人形との重なりを測る"""
-    before = before or Before(art)
+def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> list[dict] | str:
+    """描けた原画の紙を切り分けて、art/src/draw/<name>_<ます目>.png に置き、人形との重なりを測る。並びがずれた紙は置かずに、わけの文を返す"""
+    before, info = before or Before(art), {}
+    got = cut_cells(S, raw, info)
+    why = out_of_step(S, info)
+    if why:
+        return why
     dd = art / "src" / "draw"
     dd.mkdir(parents=True, exist_ok=True)
     res = []
-    for c, canvas, drawn in cut_cells(S, raw):
+    for c, canvas, drawn in got:
         if canvas is None:
             res.append({"name": c["name"], "ok": False, "why": "描けていない"})
             continue
@@ -668,6 +769,9 @@ def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | 
         before.image(Image.fromarray(shift_canvas(canvas, dx, dy, (0, 255, 0))), f)
         res.append({"name": c["name"], "ok": True, "file": f.name, **({"fix": [dx, dy]} if dx or dy else {}),
                     **measure(doll_mask(out, S, c), drawn)})
+    slide = off_pitch(out, S, got)
+    if slide:
+        print(f"  ⚠ {S.get('sheet', S['cut'])}: {slide}")
     return res
 
 
@@ -867,6 +971,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     sheets = build_sheets(out, meta, cfg, beats, only=set(groups))
     D = draw_of(cfg)
     name, size = D["name"], D["size"]
+    if not put:
+        tell_wide(sheets, D)
     if not nb3 and not put:
         for k, S in sheets.items():                    # 時刻を変えたあと、まだ描き直していない紙
             src = next((p for p in (raw_sheet(art, name, f"{k}_keys_4k"), raw_sheet(art, name, f"{k}_keys")) if p.exists()), None)
@@ -957,6 +1063,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         if put and src == big:
             print(f"  {cname}: 4K の清書 {big.name} から切り分けます。描き直した {raw.name} を使うなら、{big.name} をほかの所へ移してから、もう一度 --place で動かしてください")
         res = place(art, out, S, src, name, before)
+        if isinstance(res, str):
+            print(f"  ⚠ {cname}: {res}")
+            wrong.append(cname)
+            continue
         report[cname] = res
         bad = [r for r in res if not r["ok"] or r["cover"] < 0.7 or abs(r["dx"]) > 0.08 or abs(r["dy"]) > 0.08]
         print(f"  {cname}: {'清書' if src == big else '下書き'}から置いた {sum(r['ok'] for r in res)} / {len(res)} 枚。人形との重なり "
@@ -972,8 +1082,11 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     if report:
         pj = out / "keys" / "placed.json"   # --only で一部だけ置いたときも、ほかの紙の記録は残す
         write_json(pj, {**read_kept(pj), **report})
-        tell_sheets(cfg, out)
-        tell_film(art, out, cfg, name)
+        from .previz_bg import douga_seq
+        mine = {g["cut"] for g in groups.values()} if only else None
+        tell_sheets(cfg, out, mine)
+        cfg, seq = each_cut(cfg, lambda c: douga_seq(cfg, out, c), mine)
+        tell_film(art, out, cfg, name, seq)
         mp4 = genga_movie(art, out, cfg, load_key_sheets(cfg, out), name)
         if mp4:
             print(f"  原画撮（原画だけで動かした下見）→ {mp4}")

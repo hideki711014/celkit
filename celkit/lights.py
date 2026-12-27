@@ -602,12 +602,13 @@ def pose_rims(art: Path, P: dict) -> None:
     print(f"[rims] {P['name']}: {len(cels)} 枚 × {len(P['rims'])}（{'、'.join(P['rims'])}）→ src/draw/rim/")
 
 
-def shown_wide(scene: Path, cfg: dict, name: str) -> float:
-    """灯りの組 name の絵の横幅が、いちばん寄る所で、画面の何 px になるか。scene.json にまだその層がなければ、画面の横幅とみる"""
+def shown_wide(scene: Path, cfg: dict, name: str) -> tuple:
+    """灯りの組 name の絵が、画面にどう写るか → (いちばん寄る所での絵の横幅（画面の px）, はしが黒く見える側と px, scene.json に層があるか)。
+    scene.json にまだその層がなければ、横幅は画面いっぱいとみる"""
     from .bgguide import now_lights, scene_windows
     from .scene import Scene
     data = read_json(scene / "scene.json") if (scene / "scene.json").is_file() else {}
-    recs, wide = [], 0.0
+    recs, wide, dark = [], 0.0, {}
     if any(isinstance(L, dict) and L.get("type") == "lights" for L in data.get("layers") or []):
         try:
             recs = scene_windows(Scene(scene))[0]
@@ -616,21 +617,36 @@ def shown_wide(scene: Path, cfg: dict, name: str) -> float:
     for r in recs:
         L = r["layer"]
         if L.get("type") == "lights" and (L.get("set") or L["id"]) == name and r["win"]:
-            p, _, _, up = now_lights(r, scene / "art", cfg, data.get("frameFit"))
+            p, over, _, up = now_lights(r, scene / "art", cfg, data.get("frameFit"))
             with Image.open(p) as im:
                 wide = max(wide, up * im.width)
-    return wide or float((data.get("size") or [1920, 1080])[0])
+            dark = {k: max(v, dark.get(k, 0)) for k, v in {**dark, **over}.items()}
+    return wide or float((data.get("size") or [1920, 1080])[0]), dark, bool(wide)
 
 
 def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
-    """元の絵と灯りを消した絵が小さくて、画面で大きく引きのばすなら、知らせる（大きさごとに 1 行）"""
-    wide, by = shown_wide(scene, cfg, name), {}
+    """元の絵と灯りを消した絵が小さくて、画面のはしが黒くなるか、大きく引きのばすなら、知らせる（大きさごとに 1 行）"""
+    data = read_json(scene / "scene.json") if (scene / "scene.json").is_file() else {}
+    page = [round(v) for v in (cfg["view"][2:] if cfg.get("view") else cfg.get("frame") or data.get("size") or [1920, 1080])]
+    with Image.open(scene / "art" / spec["base"]) as im:
+        w, h = spec.get("size") or im.size
+    (wide, dark, placed), by, where = shown_wide(scene, cfg, name), {}, "画面で"
+    if (w < page[0] or h < page[1]) and (dark or not placed):      # 画面の台紙より小さく書き出した絵は、のばされずに、左上に寄せて置かれる
+        same = abs(w / h * page[1] / page[0] - 1) <= 0.03
+        px = [k for k in ("at", "foot", "camera", "split", "props") if spec.get(k)]
+        print(f"  ⚠ {name}: 灯りの組は {w}×{h} で、画面の台紙（{page[0]}×{page[1]}）より小さいので、まわりが黒く見えます"
+              + (f"（{'・'.join(f'{k}に {v:.0f} px' for k, v in dark.items())}）" if dark else "") + "。"
+              + (f"lights の {name} に \"size\": [{page[0]}, {page[1]}] と書いて、もう一度動かすと、台紙いっぱいに書き出します"
+                 + (f"（{'・'.join(px)} の px も、その大きさで書き直す）" if px else "")
+                 if same else f"縦横比が違うので、台紙と同じ {page[0]}:{page[1]} で描き直してください"))
+        if same:                                       # size を書いたあと、どれだけ引きのばすか
+            wide, where = shown_wide(scene, {**cfg, "lights": {**cfg["lights"], name: {**spec, "size": page}}}, name)[0], "台紙いっぱいに書き出すと、画面で"
     for rel in dict.fromkeys([spec["base"], *spec["off"].values()]):
         with Image.open(scene / "art" / rel) as im:
             by.setdefault(im.width, []).append(scene / "art" / rel)
     for w, ps in by.items():
         small = tell_small(ps[0], wide / w, f"（ほか {len(ps) - 1} 枚も同じ大きさ）" if len(ps) > 1 else "",
-                           "下書きには使えますが、仕上げは <4K>で描き直してください（元の絵と、灯りを消した絵の全部を、同じ大きさで）")
+                           "下書きには使えますが、仕上げは <4K>で描き直してください（元の絵と、灯りを消した絵の全部を、同じ大きさで）", where=where)
         if small:
             print(f"  {small}")
 

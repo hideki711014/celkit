@@ -106,7 +106,7 @@ def read_kept(p: Path, again: str | None = None, kind: type = dict, need: tuple 
     p = Path(p)
     try:
         v = json.loads(p.read_text(encoding="utf-8"))
-        lost = [k for k in need if k not in v] if isinstance(v, dict) else []
+        lost = [k for k in need if v.get(k) is None] if isinstance(v, dict) else []
         why = "読めません（中身の形がちがいます）" if not isinstance(v, kind) else f"読めません（{'・'.join(lost)} が書いてありません）" if lost else None
     except FileNotFoundError:
         why = "ありません"
@@ -163,7 +163,7 @@ def alpha_of(im):
     return a if a.getextrema()[0] < 255 else None
 
 
-BLUR = 1.5         # 画面で、絵をこの倍より引きのばすと、ぼけて見えるとみて知らせる（仕上がった作品の 4K の紙は 1.1 倍まで、背景は 1.3 倍まで）
+BLUR = 1.35        # 画面で、絵をこの倍より引きのばすと、ぼけて見えるとみて知らせる（仕上がった作品の 4K の紙は 1.1 倍まで、背景は 1.3 倍まで。1K の横長の絵を 1920 の画面に広げると、およそ 1.4 倍）
 LONG_4K = 4096 ** 2     # Nano Banana 3 の 4K の絵の広さ（px。縦横比が違っても、だいたい同じ）
 
 
@@ -182,6 +182,14 @@ def tell_small(p: Path, up: float, each: str = "", fix: str = "下書きには�
              f"4K（横 約 {w4} px）で描いても {big:.1f} 倍なので、{more or '寄りを小さくしてください'}" if w < 0.9 * w4 else
              f"もう 4K の大きさなので、{more or '寄りを小さくしてください'}")
     return f"⚠ {Path(p).name} は {w}×{h}{each or ' '}なので、{where} {up:.1f} 倍に引きのばします（ぼけて見えます）。{again}"
+
+
+def hex_rgb(v, where: str = "色", eg: str = "#ffe4c8") -> tuple:
+    """"#ffe4c8" の形の色 → (赤, 緑, 青)。0〜255"""
+    s = v.lstrip("#") if isinstance(v, str) else ""
+    if not re.fullmatch("[0-9a-fA-F]{6}", s):
+        raise SystemExit(f"{where} は、\"{eg}\" のように、# と 6 桁で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+    return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def open_image(p: Path):

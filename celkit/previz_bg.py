@@ -190,12 +190,12 @@ def compose_far(far: Path, dst: Path, sh: dict) -> None:
     save_image(Image.fromarray(out), dst)
 
 
-def douga_seq(cfg: dict, out: Path) -> dict:
-    """カットごとの、描いた絵（原画と中割り）の並び: {カット: [(カットの中のコマ, 絵の名前), …]}（コマの順）"""
+def douga_seq(cfg: dict, out: Path, cuts=None) -> dict:
+    """カットごとの、描いた絵（原画と中割り）の並び: {カット: [(カットの中のコマ, 絵の名前), …]}（コマの順）。cuts があれば、そのカットだけ"""
     from .previz_between import gaps_of
     from .previz_keys import load_key_sheets
     step = (cfg.get("inbetween") or {}).get("step", 3)
-    key_sheets = load_key_sheets(cfg, out)
+    key_sheets = load_key_sheets(cfg, out, cuts)
     seq = {}
     for c in cfg["cuts"]:
         S_ = key_sheets.get(c["name"])
@@ -1001,17 +1001,17 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     if not (out / "keys" / "keys.json").exists():
         print(f"  背景の写し → {bgd}\\<カット>\\0000.png …（原画がまだないので、重ねた下見は作らない）")
         return
-    from .previz_keys import seq_movie, tell_sheets
+    from .previz_keys import each_cut, seq_movie, tell_sheets
     tell_sheets(cfg, out, only)
     name = (cfg.get("draw") or {}).get("name", "dancer")
-    seq = douga_seq(cfg, out)
+    shown, seq = each_cut(cfg, lambda c: douga_seq(cfg, out, c), only)
 
     def plate(cut, i):
         return plate_path(bgd, cut, i)
 
     def front(cut, i):
         return front_path(bgd, cut, i)
-    mp4 = seq_movie(art, out, cfg, seq, name, bgd / "bg_douga.mp4", scale=1.0,
+    mp4 = seq_movie(art, out, shown, seq, name, bgd / "bg_douga.mp4", scale=1.0,
                     bg=plate, fg=front, labels=False, clicks_on=False)
     if mp4:
         print(f"  描いた絵と背景を重ねた下見 → {mp4}")

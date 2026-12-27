@@ -197,13 +197,17 @@ def report(name: str, plan: dict, R: dict) -> None:
         if k in plan:
             print(f"  {name}: {'天井' if k == 'ceiling' else '床'}の絵は、{'真下から見上げた' if k == 'ceiling' else '真上から見下ろした'} "
                   f"{plan[k]['wide'][0]:.2f} × {plan[k]['wide'][1]:.2f} m（{plan[k]['aspect']}）")
+    unseen = set()                                     # "only": "back" の部品のうち、裏側がどのコマにも写らない物
     for k, V in plan["parts"].items():
         for j, v in enumerate(V["views"]):
             e = ", ".join(f"{x:.2f}" for x in v["eye"])
             print(f"  {name}: {k}{f' の {j + 1} 枚目' if len(V['views']) > 1 else ''} は、({e}) から見た絵（{v['aspect']}）"
                   + ("。いつもカメラへ向けて立てる" if V["kind"] == "card" else "。カメラと一緒に回して使う" if V["kind"] == "round" else ""))
         if V["kind"] != "card" and V.get("shown") == 0:
-            print(f"    注意: {k} は、このカットには写らない")
+            if ((R.get("parts") or {}).get(k) or {}).get("only") == "back":
+                unseen.add(k)
+            else:
+                print(f"    注意: {k} は、このカットには写らない")
     out = {}
     for x in plan.get("outside", []):
         out.setdefault((x["cut"], x["item"]), []).append(x["i"])
@@ -214,6 +218,10 @@ def report(name: str, plan: dict, R: dict) -> None:
     parts = R.get("parts") or {}
     pre = sorted(prefixes(R), key=lambda x: -len(x[0]))
     big = {}
+    held = {own for x in plan["report"] if x["src"] == "room" for own in [next((k for p, k in pre if x["item"].startswith(p)), None)] if own in unseen}
+    for k in sorted(unseen):
+        print(f"    注意: {k} の裏側（部屋の絵を描く所から見えない面。\"only\": \"back\" の絵に描く所）は、どのコマにも写りません。"
+              + ("写るのは、部屋の絵に描く側だけです。その中に、部屋の絵でも描けない所があります（下の行）" if k in held else "この絵は描かなくて構いません（parts から外せます）"))
     for x in plan["report"]:
         g = big.setdefault((x["item"], x["src"]), {"why": {}, "by": {}, "lump": x["lump"]})
         for c, i, v in x["by"]:
@@ -237,7 +245,7 @@ def report(name: str, plan: dict, R: dict) -> None:
         elif why == "slant":
             tip = "斜めから描かれて伸びる所。\"floor\"・\"ceiling\" か parts に入れて、別の絵にする"
         elif own in parts:
-            tip = f"parts の {own} の \"only\": \"back\" を外して、部屋の絵から外す"
+            tip = f"parts の {own} の \"only\": \"back\" を外す（裏側だけでなく、{own} の全部を別の絵にして、部屋の絵からは抜く）"
         elif why == "behind" or g["why"].get("behind", 0.0) > 0.25 * g["why"].get("self", 0.0):
             tip = f"壁や床から出ているので、見えない面と、後ろに隠れた所が写る。parts に \"{it}\": {{\"items\": [\"{it}\"]}} を足す"
         else:

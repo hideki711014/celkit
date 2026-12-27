@@ -84,7 +84,7 @@ from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import alpha_of, drop, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
+from .util import alpha_of, drop, hex_rgb, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
 from .previz_keys import tell_sheets
 
@@ -100,8 +100,7 @@ def _font(size: int):
 
 
 def _rgb(h: str) -> np.ndarray:
-    h = h.lstrip("#")
-    return np.array([int(h[i:i + 2], 16) for i in (0, 2, 4)], np.float32) / 255
+    return np.array(hex_rgb(h, "previz.edit の色"), np.float32) / 255
 
 
 def _smooth(u):
@@ -1130,7 +1129,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     tell_sheets(cfg, out, only)
-    seq = douga_seq(cfg, out)
+    seq = douga_seq(cfg, out, only)
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
     film = E.get("film") or [c["name"] for c in cfg["cuts"]]

@@ -55,6 +55,11 @@ KNOWN = {
     "previz.cut": _w("name from to camera to_camera camera_until hold"),
     "previz.camera": _w("yaw dist height aim lens roll oval tb follow"),
     "previz.bg": _w("say style size rooms cuts set first layers layout_size margins nest fg paint pans"),
+    "previz.draw": _w("""name who pronoun model trails prompt action notes trail_at camera_words size aspects clean_prompt"""),
+    "previz.finish": _w("tint rim shadow"),
+    "previz.finish.tint": _w("light shadow amount"),
+    "previz.finish.rim": _w("color width line strength"),
+    "previz.finish.shadow": _w("color soft"),
     "bgs": _w("say style margin layers"),
     "bgs.layer": _w("say rough ground aspect margin"),
 }
@@ -71,6 +76,10 @@ MEANT = {
     "film.layer": {"size": "width", "scale": "width", "pos": "at", "position": "at", "x": "at", "y": "at", "image": "file", "src": "file", "cel": "file",
                    "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path"},
     "film": {"scenes": "cuts", "frame": "size"},
+    "previz.draw": {"max_aspect": "aspects（選べる縦横比を並べる）", "aspect": "aspects（選べる縦横比を並べる）", "ratio": "aspects（選べる縦横比を並べる）"},
+    "previz.finish.tint": {"strength": "amount", "color": "light・shadow"},
+    "previz.finish.rim": {"amount": "strength"},
+    "previz.finish.shadow": {"blur": "soft"},
     "previz.camera": {"distance": "dist", "fov": "lens", "target": "aim", "look": "aim", "focal": "lens"},
 }
 
@@ -152,6 +161,11 @@ def art_names(D) -> list[str]:
             for k in ("camera", "to_camera"):
                 out += odd("previz.camera", C.get(k), f"{who} の {k}")
         out += odd("previz.bg", Z.get("bg"), "previz の bg")
+        out += odd("previz.draw", Z.get("draw"), "previz の draw")
+        out += odd("previz.finish", Z.get("finish"), "previz の finish")
+        for n, F in _named(Z.get("finish")):
+            if f"previz.finish.{n}" in KNOWN:
+                out += odd(f"previz.finish.{n}", F, f"previz の finish の {n}")
     B = D.get("bgs")
     out += odd("bgs", B, "bgs")
     for n, S in _named((B or {}).get("layers") if isinstance(B, dict) else None):

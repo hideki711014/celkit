@@ -56,6 +56,7 @@ class _Server(http.server.ThreadingHTTPServer):
     # Windows では付けず、ほかにも取られないようにする（ほかの OS では、止めた直後に同じ番号で立て直せるよう付ける）
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
+    request_queue_size = 128                           # 待たせておける数。既定の 5 だと、絵の多い場面を開いたとき、あふれた分が断られて「絵が読めません」になる
 
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

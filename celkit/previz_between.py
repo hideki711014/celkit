@@ -35,9 +35,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, write_json
-from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs,
-                          draw_of, drawn_at, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, old_times, raw_sheet, same_doll, seq_movie,
-                          sheet_trouble, tell_film, tell_up, tell_yet, trail_words, view_words)
+from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
+                          draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, off_pitch, old_times, out_of_step,
+                          raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_up, tell_wide, tell_yet, trail_words, view_words)
 
 
 def step_of(v) -> int:
@@ -73,7 +73,8 @@ def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
                 ib = list(range(A["i"] + step, B["i"] - 1, step))
             if ib:
                 out.append({"cut": c["name"], "name": name, "a": A, "b": B, "ib": ib})
-    unknown = sorted(set(fix) - seen)
+    unread = [c["name"] for c in cfg["cuts"] if c["name"] not in key_sheets]        # --only で読んでいない・まだ作っていないカットの間は、ここでは分からない
+    unknown = sorted(k for k in set(fix) - seen if not any(gap_in(k, c) for c in unread))
     if unknown and key_sheets:
         raise SystemExit(f"previz.inbetween.frames に、ない原画の間の名前: {', '.join(unknown)}（となりあう原画を <原画>-<原画> で書く）")
     return out
@@ -93,7 +94,7 @@ def hires_key(art: Path, out: Path, name: str, c: dict, box: list) -> np.ndarray
     raw = raw_sheet(art, name, f"{c['sheet']}_keys_4k")
     if not raw.exists():
         raw = raw_sheet(art, name, f"{c['sheet']}_keys")
-    S = key_sheet(out, c["sheet"])
+    S = key_sheet(out, c["sheet"], box=True)
     if not raw.exists() or misfit(S, raw):
         return np.array(open_image(art / "src" / "draw" / f"{name}_{c['name']}.png").convert("RGB").crop(tuple(box)))
     im = Image.open(raw).convert("RGB")
@@ -117,7 +118,7 @@ def build_sheet(art: Path, out: Path, cfg: dict, meta: dict, G: dict, D: dict) -
     x0, y0, x1, y1 = max(0, x0 - pad), max(0, y0 - pad), min(Wo, x1 + pad), min(Ho, y1 + pad)
     cw, ch = x1 - x0, y1 - y0
     n = len(ims)
-    r, c, aspect, W2, H2, w, h, g = _layout(n, cw, ch)
+    r, c, aspect, W2, H2, w, h, g = _layout(n, cw, ch, D.get("aspects"))
     s = SHEET_LONG / max(W2, H2)
     SW, SH = round(W2 * s), round(H2 * s)
     sheet = Image.new("RGB", (SW, SH), "white")
@@ -203,12 +204,16 @@ def ib_prompt(D: dict, S: dict) -> str:
     return " ".join(x for x in parts if x)
 
 
-def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> dict:
-    """描けた紙を切り分けて、間の絵だけを置く（はしの原画は置かない）。はしの原画の描き直しと、了承した原画の差で色を直す"""
+def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> dict | str:
+    """描けた紙を切り分けて、間の絵だけを置く（はしの原画は置かない）。はしの原画の描き直しと、了承した原画の差で色を直す。
+    並びがずれた紙は置かずに、わけの文を返す"""
     from .draw import _apply_fix, _color_fix, _not_green
-    before = before or Before(art)
+    before, info = before or Before(art), {}
     dd = art / "src" / "draw"
-    got = cut_cells(S, raw)
+    got = cut_cells(S, raw, info)
+    why = out_of_step(S, info)
+    if why:
+        return why
     ends, keys, checks = [], [], []
     for c, canvas, drawn in (got[0], got[-1]):
         k = np.array(Image.open(dd / f"{name}_{c['name']}.png").convert("RGB"))
@@ -229,14 +234,16 @@ def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before
         f = dd / f"{name}_{c['name']}.png"
         before.image(Image.fromarray(canvas), f)
         figs.append({"name": c["name"], "ok": True, "file": f.name, "color": color, **measure(doll_mask(out, S, c), drawn)})
+    slide = off_pitch(out, S, got)
+    if slide:
+        print(f"  ⚠ {S['gap']}: {slide}")
     return {"ends": checks, "figs": figs}
 
 
 def need_sheets(cfg: dict, out: Path, only=None) -> None:
     """原画の下絵の紙が、いまの keys と合っているか。合わないまま中割りを作ると、前の時刻の間や、とちゅうの原画が抜けた間を描かせてしまう。
     only（カットか、間の名前）があれば、そのカットだけを見る"""
-    named = lambda cut: not only or any(o == cut or re.fullmatch(f"{re.escape(cut)}k[0-9]+-{re.escape(cut)}k[0-9]+", o) for o in only)
-    bad = {k: v for k, v in sheet_trouble(cfg, out).items() if named(v[0])}
+    bad = sheet_trouble(cfg, out, cuts_of(cfg, only))
     if not bad:
         return
     have = {k.partition("@")[0] for k in cfg["keys"] if (out / "keys" / f"{k}_sheet.json").exists()}
@@ -266,12 +273,20 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     step = step_of((cfg.get("inbetween") or {}).get("step", 3))
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
-    key_sheets = load_key_sheets(cfg, out)
-    if not key_sheets:
+    mine = cuts_of(cfg, only)                          # --only のとき、ほかのカットの紙は読まない（こわれていても、関係がない）
+    lost = [o for o in only or [] if not any(o == c or gap_in(o, c) for c in mine)]
+    if lost:
+        raise SystemExit(f"--only の {'・'.join(lost)} は、previz のカットにも、原画の間（<原画>-<原画>）にもありません（カット: {'・'.join(c['name'] for c in cfg['cuts'])}）")
+    key_sheets = load_key_sheets(cfg, out, mine)
+    if not key_sheets and (not only or not sheet_trouble(cfg, out, mine)):
         raise SystemExit("原画の紙がありません。先に --keys で下絵の紙を作り、原画を描かせて置いてください（--keys --nb3、か Google Flow で描かせて --keys --place）")
     need_sheets(cfg, out, only)
     gaps = gaps_of(cfg, key_sheets, step)
     if only:
+        names = [f"{a['name']}-{b['name']}" for S in key_sheets.values() for a, b in zip(S["cells"], S["cells"][1:])]
+        lost = [o for o in only if o not in mine and o not in names]
+        if lost:
+            raise SystemExit(f"--only の {'・'.join(lost)} という原画の間はありません（ある間: {'・'.join(names)}）")
         gaps = [G for G in gaps if G["cut"] in only or G["name"] in only]
     missing = [k["name"] for G in gaps for k in (G["a"], G["b"]) if not (art / "src" / "draw" / f"{name}_{k['name']}.png").exists()]
     if missing:
@@ -327,6 +342,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         most = max(abs((b - a + 180) % 360 - 180) for a, b in zip(turn, turn[1:]))
         print(f"  {G['name']}: 間の絵 {len(G['ib'])} 枚（コマ {', '.join(str(i) for i in G['ib'])}）の紙 {S['size'][0]}×{S['size'][1]}（{S['aspect']}、{len(S['per_row'])} 段）。体の向きは、1 枚ごとにいちばん大きくて {most:.0f} 度変わる"
               + ("（大きい。急に向きが変わって見えやすいので、step を小さくするか、間に原画を足す）" if most >= 20 else ""))
+    if not put:
+        tell_wide(sheets, D)
     if not nb3 and not put:
         print(f"  下絵の紙 → {ib_dir}（_sheet_label.png に名前と時刻）\n"
               "  次は、渡す絵と文を出す（--inbetween --nb3 --dry。お金はかからない）→ Google Flow の Nano Banana 3 で描かせて --inbetween --place。"
@@ -402,6 +419,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
                     wrong.append(G["name"])
                     continue
             R = place_ib(art, out, S, raw, name, before)
+            if isinstance(R, str):
+                print(f"  ⚠ {G['name']}: {R}")
+                wrong.append(G["name"])
+                continue
             report[G["name"]] = R
             bad = [f for f in R["figs"] if not f["ok"] or f["cover"] < 0.7 or abs(f["dx"]) > 0.08 or abs(f["dy"]) > 0.08]
             print(f"    はしの原画の描き直しと了承した原画の重なり " + " ".join(f"{e['name']} {e['iou']:.2f}" for e in R["ends"])
@@ -421,12 +442,10 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
         write_json(ib_dir / "placed.json", {**read_kept(ib_dir / "placed.json"), **report})
-        tell_film(art, out, cfg, name)
-        seq = {}
-        for G in gaps_of(cfg, key_sheets, step):
-            seq.setdefault(G["cut"], set()).update({(G["a"]["i"], G["a"]["name"]), (G["b"]["i"], G["b"]["name"])}
-                                                   | {(i, f"{G['cut']}f{i:03d}") for i in G["ib"]})
-        mp4 = seq_movie(art, out, cfg, {k: sorted(v) for k, v in seq.items()}, name, ib_dir / "douga.mp4")
+        from .previz_bg import douga_seq
+        cfg, seq = each_cut(cfg, lambda c: douga_seq(cfg, out, c), mine)      # 原画は全部入れる（描く間が [] の所の原画も、消えないように）
+        tell_film(art, out, cfg, name, seq)
+        mp4 = seq_movie(art, out, cfg, seq, name, ib_dir / "douga.mp4")
         if mp4:
             print(f"  原画と中割りで動かした下見 → {mp4}")
     tell_yet(sorted(yet), "--inbetween")

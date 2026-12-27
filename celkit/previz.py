@@ -237,17 +237,26 @@ NAMED = {     # 名前を付けて { } で書く所と、その例。[ ] の並�
     "draw.camera_words": '{"c1": "..."}', "set": '{"items": [...]}', "doll": '{"poses": [...]}', "bg": '{"rooms": {...}}',
     "bg.rooms": '{"heya": {"cuts": ["c1"]}}', "bg.nest": '{"c1": [{"u": 0.0, "until": 0.5}]}', "bg.layers": '{"c1": {"far": "...", "near": "..."}}',
     "bg.fg": '{"c1": {"items": ["tsukue"]}}', "bg.margins": '{"c1": 0.05}', "bg.paint": '{"c1": {"u": 1.0, "over": 1.2}}',
-    "edit": '{"cuts": {"c1": {"sheet": "A 8, B 4"}}}', "edit.cuts": '{"c1": {"sheet": "A 8, B 4"}}', "edit.try": '{"ma": {"cut": "c1"}}'}
+    "edit": '{"cuts": {"c1": {"sheet": "A 8, B 4"}}}', "edit.cuts": '{"c1": {"sheet": "A 8, B 4"}}', "edit.try": '{"ma": {"cut": "c1"}}',
+    "edit.cuts.*": '{"sheet": "A 8, B 4"}', "edit.try.*": '{"cut": "c1", "variants": {"A": {}}}', "edit.try.*.variants": '{"A": {}, "B": {"sheet": "A 8, B 4"}}',
+    "edit.try.*.variants.*": '{"sheet": "A 8, B 4"}', "bg.rooms.*": '{"cuts": ["c1"]}', "bg.rooms.*.parts": '{"tsukue": {"items": ["tsukue"]}}',
+    "bg.rooms.*.parts.*": '{"items": ["tsukue"]}', "bg.fg.*": '{"items": ["tsukue"]}', "set.sun": '{"azimuth": 150, "elevation": 16}',
+    "finish": '{"tint": {"amount": 0.7}, "rim": {"strength": 0.85}, "shadow": {"soft": 1.0}}',
+    "finish.tint": '{"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7}',
+    "finish.rim": '{"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85}', "finish.shadow": '{"color": "#aba8ca", "soft": 1.0}'}
 
 
 def check_named(cfg: dict) -> None:
+    from .checks import _memo
     for path, eg in NAMED.items():
-        v = cfg
-        for k in path.split("."):
-            v = v.get(k) if isinstance(v, dict) else None
-        if v is not None and not isinstance(v, dict):
-            raise SystemExit(f"previz の {path} は、[ ] の並びなどでなく、名前を付けて {{ }} で書きます: \"{path.split('.')[-1]}\": {eg}"
-                             f"（いまは {json.dumps(v, ensure_ascii=False)[:80]}）")
+        at = [("", cfg)]
+        for k in path.split("."):                      # * は、どの名前でも（覚え書きの名前は見ない）
+            at = [(f"{w}.{n}" if w else n, v) for w, d in at if isinstance(d, dict)
+                  for n, v in ([(n, v) for n, v in d.items() if not _memo(n)] if k == "*" else [(k, d.get(k))])]
+        for w, v in at:
+            if v is not None and not isinstance(v, dict):
+                raise SystemExit(f"previz の {w} は、[ ] の並びや、値 1 つでなく、名前を付けて {{ }} で書きます: \"{w.split('.')[-1]}\": {eg}"
+                                 f"（いまは {json.dumps(v, ensure_ascii=False)[:80]}）")
 
 
 def load_cfg(scene: Path, bg: bool = False) -> dict:
