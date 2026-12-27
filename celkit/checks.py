@@ -13,8 +13,9 @@ import json
 import math
 import re
 from pathlib import Path
+from typing import Callable, NamedTuple
 
-from .util import strip_comments
+from .util import is_num, strip_comments
 
 HOLD = 0.5            # 秒。同じ絵がこれより長く続けば「止め」とみる（24 コマなら 12 コマ）
 ROUGH = 4 / 24        # 秒。動く間の 1 枚の平均がこれより長ければ粗い（24 コマなら 4 コマ打ちより粗い）
@@ -158,6 +159,165 @@ def edit_fx(ls, where: str) -> list[str]:
                        else f"{near} のことですか？" if near else "")
                 out.append(f"{at}（{k}）の「{a}」" + (f"（{tip}）" if tip else ""))
     return out
+
+
+# ---------------------------------------------------------------- 値の書き方（previz.edit のカットと fx、film）
+class Val(NamedTuple):
+    """設定 1 つの値の決まり。ok: 値 → 合っているか、how: 「〜書いてください」につながる書き方、blank: 空（null・[]・""）なら書いていないのと同じとみる"""
+    ok: Callable
+    how: str
+    blank: bool = False
+
+
+def _num(lo=None, above=None, whole=False) -> Val:
+    how = f"{above} より大きい数で" if above is not None else f"{lo} 以上の{'整数' if whole else '数'}で" if lo is not None else "数で"
+    return Val(lambda v: is_num(v) and (lo is None or v >= lo) and (above is None or v > above) and (not whole or v == int(v)), how)
+
+
+def _nums(v, n=None) -> bool:
+    return isinstance(v, list) and (n is None or len(v) == n) and all(map(is_num, v))
+
+
+def _word(v) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
+def _when(v) -> bool:
+    return is_num(v) or _word(v)
+
+
+def _mark(v) -> bool:
+    """lanterns の marks の 1 つ: [cx, cy, rx, ry] か、{"keys": [[コマ, cx, cy, rx, ry], ...], "p": 4}"""
+    if isinstance(v, dict):
+        ks = v.get("keys")
+        return isinstance(ks, list) and bool(ks) and all(_nums(k) and len(k) >= 5 and min(k[3:5]) > 0 for k in ks) and is_num(v.get("p", 2)) and v.get("p", 2) > 0
+    return _nums(v) and len(v) >= 4 and min(v[2:4]) > 0
+
+
+_AT = Val(_when, 'コマ番号か、絵の名前（"k05"・"k05+2"）で')
+_COLOR = Val(lambda v: isinstance(v, str) and bool(re.fullmatch("#?[0-9a-fA-F]{6}", v)), '"#ffe4c8" のように、# と 6 桁で')
+_NAMES = Val(lambda v: isinstance(v, list) and all(map(_word, v)), '["名前", "名前"] のように、名前を [ ] に並べて')
+_WHO = Val(lambda v: _word(v) or _NAMES.ok(v), '"名前" か ["名前", "名前"] の形で')
+_STEPS = Val(_nums, "[0, 3, 5, 6] のように、1 コマごとの数（px）を [ ] に並べて", True)
+_PATH = Val(_word, "絵の場所（art/ からの場所）を文字で")
+_SHEET = Val(_word, '"k01 6, k02 6" のように、「絵の名前 コマ数」を , でつないで')
+_XY = Val(lambda v: _nums(v, 2), "[0.5, 0.5] のように、画面の横と縦（0〜1）の数を 2 つ並べて")
+
+
+def _each(ok, how: str, blank: bool = True) -> Val:
+    """{名前: 値} の形の設定。覚え書きの名前は見ない"""
+    return Val(lambda v: isinstance(v, dict) and all(ok(x) for k, x in v.items() if not _memo(k)), how, blank)
+
+
+def _maps_of(how: str) -> Val:
+    return Val(lambda v: isinstance(v, list) and all(isinstance(x, dict) for x in v), how, True)
+
+
+def _push(v) -> bool:
+    return isinstance(v, dict) and _nums(v.get("at"), 2) and isinstance(v.get("keys"), list) and bool(v["keys"]) and all(_nums(r, 2) for r in v["keys"]) and is_num(v.get("ease", 1))
+
+
+BOOK_VALUES = {"image": _PATH, "at": _AT, "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
+EDIT_CUT_VALUES = {
+    "sheet": _SHEET._replace(blank=True), "motion": _PATH._replace(blank=True), "layer_files": _each(_word, '{"層の名前": "絵のファイル"} の形で'),
+    "src": _each(_when, '{"obake": 12} のように、絵の名前ごとに、描いたコマ（番号か絵の名前）を'), "mix_key": _each(lambda x: _COLOR.ok(x), '{"obake": "#e1c38c"} のように、絵の名前ごとに、物の色を'),
+    "book": Val(lambda v: isinstance(v, dict), '{"image": "src/draw/c3_desk.png", "at": 0} の形で', True),
+    "others": _maps_of('[{"name": "adult", "sheet": "k01 6", "src": {"k01": 0}, "keys": "...", "motion": "..."}] のように、{ } を [ ] に並べて'),
+    "push": Val(_push, '{"at": [960, 340], "keys": [[80, 0], [107, 6.0]], "ease": 1.5} の形で', True),
+}
+OTHER_VALUES = {"name": Val(_word, "人の名前（絵のファイル名の頭）で"), "sheet": _SHEET, "keys": _PATH, "motion": _PATH, "book": EDIT_CUT_VALUES["book"],
+                "src": _each(is_num, '{"k01": 84} のように、絵の名前ごとに、描いたコマの番号を', False)}
+FILM_VALUES = {"size": Val(lambda v: _nums(v, 2) and all(x >= 2 and x == int(x) for x in v), "[1920, 1080] のように、画面の幅と高さ（px）を整数 2 つで"), "fps": _num(1)}
+FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),
+                   "bg": Val(lambda v: _word(v) or isinstance(v, dict) and _word(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
+                             '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で', True)}
+FILM_LAYER_VALUES = {"file": _PATH, "book": _PATH, "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY, "angle": _num(),
+                     "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
+
+# 効果 → 設定 → 値の決まり。新しい設定を足したら、上の EDIT_FX と、ここにも足す（lines の絵と every は effects.lines_of が見る）
+FX_VALUES = {
+    "shake": {"at": _AT, "shake": Val(lambda v: v in ("v", "vh", "hand"), '"v"（縦）・"vh"（縦と横）・"hand"（手ブレ）のどれかで'),
+              "amp": _num(), "frames": _num(0), "seed": _num(0, whole=True)},
+    "lines": {"at": _AT, "frames": _num(), "spread": _num(above=0),
+              "center": _XY},
+    "nudge": {"at": _AT, "dx": _STEPS, "dy": _STEPS, "who": _WHO._replace(blank=True)},
+    "invert": {"at": _AT, "frames": _num()},
+    "sink": {"at": _AT, "to": _AT, "sink": _COLOR, "low": _COLOR._replace(blank=True), "keep": _num()},
+    "lift": {"lift": _NAMES, "raise": Val(lambda v: isinstance(v, list) and all(isinstance(r, list) and len(r) == 2 and _when(r[0]) and is_num(r[1]) for r in v),
+                                          "[[0, 0.18], [48, 0]] のように、[コマ, 上げる高さ（m）] を並べて", True)},
+    "ring": {"at": _AT, "color": _COLOR, "frames": _num(), "count": _num(), "gap": _num(), "gain": _num(), "width": _num(), "n": _num(0), "seed": _num(0, whole=True),
+             "spread": _num(0), "occluders": _NAMES, "flash_px": _num(above=0),
+             "size": Val(lambda v: _nums(v, 2) and 0 <= v[0] <= v[1], "粒の小さい方と大きい方の px を、[1, 2.6] のように数 2 つで"),
+             "flash_at": Val(lambda v: _nums(v, 2), "真ん中の光を置く画面の px を、[960, 540] のように数 2 つで", True)},
+    "lanterns": {},
+}
+FX_VALUES_IN = {                                   # 効果の { } の中
+    "ring": {"center": Val(lambda v: _nums(v, 3), "輪の真ん中の場所（m）を、[0, 0, 0.9] のように数 3 つで"),
+             "normal": Val(lambda v: _nums(v, 3) and any(v), "輪の面の向きを、数 3 つで（床の上の輪は [0, 0, 1]、こちらを向いた輪は [0, 1, 0]。[0, 0, 0] では向きが決まりません）"),
+             "r": Val(lambda v: _nums(v, 2), "はじめと終わりの半径（m）を、[0.27, 1.4] のように数 2 つで")},
+    "lanterns": {"center": Val(lambda v: _nums(v, 2), "ともし始める真ん中を、床の [x, y]（m）の数 2 つで"),
+                 "hits": Val(lambda v: isinstance(v, list) and all(map(_when, v)), '["k02", "k05"] のように、ともすコマ（番号か絵の名前）を [ ] に並べて'),
+                 "radius": Val(_nums, "[2.5, 4.0] のように、hits の 1 回ごとに、ともす広さ（m）を [ ] に並べて"),
+                 "speed": _num(above=0), "rest_after": _num(), "extra": _NAMES, "only": _NAMES, "skip": _NAMES._replace(blank=True), "color": _COLOR, "glow": _num(), "glow_px": _num(),
+                 "marks": Val(lambda v: isinstance(v, list) and all(map(_mark, v)),
+                              '[[cx, cy, rx, ry], {"keys": [[コマ, cx, cy, rx, ry], ...], "p": 4}] のように、描いた提灯の場所と大きさ（px。rx・ry は 0 より大きい数）を並べて')},
+}
+FX_FORM = {"ring": '{"ring": {"center": [0, 0, 0.9], "normal": [0, 1, 0], "r": [0.27, 1.4]}, "at": "k05"}', "lanterns": '{"lanterns": {"center": [0, 0], "hits": ["k02"], "radius": [2.5]}}'}
+FX_NEED = {"ring": ("center",)}                    # { } の中に、必ず書く物
+FX_WHEN = ("shake", "lines", "nudge", "invert", "sink", "ring")          # at を必ず書く効果
+FILM_FX_VALUES = {                                 # celkit film の fx（at を書かなければ、カットの頭から）
+    "white": {"at": _AT, "white": _num(0)}, "black": {"at": _AT, "black": _num(0)}, "lines": FX_VALUES["lines"],
+    "nudge": {"at": _AT, "nudge": _WHO, "dx": _STEPS, "dy": _STEPS},
+    "over": {"at": _AT, "over": Val(_word, "重なる相手の層の名前で"), "by": Val(_word, "手前に出す層の名前で"), "frames": _num()},
+    "invert": {"at": _AT, "frames": _num(), "bg": _PATH._replace(blank=True), "hide": _NAMES}, "shake": FX_VALUES["shake"],
+}
+
+
+def _now(v) -> str:
+    return f"（いまは {json.dumps(v, ensure_ascii=False)}）"
+
+
+def values(d, rules: dict, where: str, need=()) -> None:
+    """設定 d の値が、決まり rules（名前 → Val）どおりか。ちがえば、名前と書き方を知らせて止まる。need: 必ず書く名前"""
+    for k in need:
+        if k not in d:
+            raise SystemExit(f"{where} に {k} がありません。{rules[k].how}書いてください" + _now(d))
+    for k, rule in rules.items():
+        if k in d and not (rule.blank and d[k] in (None, [], {}, "") or rule.ok(d[k])):
+            raise SystemExit(f"{where} の {k} は、{rule.how}書いてください" + _now(d[k]))
+
+
+def cut_values(spec: dict, cut: str) -> None:
+    """previz.edit の 1 カット（か見比べの案）の、fx のほかの値の書きまちがい"""
+    who = f"previz の edit.cuts.{cut}"
+    values(spec, EDIT_CUT_VALUES, who)
+    values(spec.get("book") or {}, BOOK_VALUES, f"{who} の book", need=("image",) if spec.get("book") else ())
+    for o in spec.get("others") or []:
+        values(o, OTHER_VALUES, f"{who} の others", need=("name", "sheet", "src", "keys", "motion"))
+        if o.get("book"):
+            values(o["book"], {**BOOK_VALUES, "at": _num()._replace(how="コマ番号で")}, f"{who} の others の {o['name']} の book", need=("image", "at"))
+
+
+def fx_list(fx, where: str) -> list:
+    """fx の並び（書いていなければ空）。{ } を並べた形でなければ、知らせて止まる"""
+    if fx is None:
+        return []
+    if not isinstance(fx, list) or not all(isinstance(e, dict) for e in fx):
+        raise SystemExit(f'{where}: fx は、[{{"shake": "vh", "at": "k05"}}] のように、{{ }} を [ ] に並べて書いてください' + _now(fx))
+    return fx
+
+
+def fx_values(e: dict, where: str, film: bool = False) -> None:
+    """撮影の効果 1 つの、値の書きまちがいを、写す前に、設定の名前と書き方で知らせて止まる"""
+    table = FILM_FX_VALUES if film else FX_VALUES
+    kind = next((k for k in table if k in e), None)
+    if kind is None:
+        return
+    inside, need = {} if film else FX_VALUES_IN.get(kind, {}), () if film else FX_NEED.get(kind, ())
+    if inside and (not isinstance(e[kind], dict) or any(k not in e[kind] for k in need)):
+        raise SystemExit(f"{where}: fx の {kind} は、{FX_FORM[kind]} の形で書いてください" + (f"（{'・'.join(need)} は必ず書きます）" if need else "") + _now(e[kind]))
+    values(e, table[kind], f"{where}: fx の {kind}", need=("by",) if film and kind == "over" else ("at",) if not film and kind in FX_WHEN else ())
+    values(e[kind] if inside else {}, inside, f"{where}: fx の {kind}")
 
 
 def edit_names(E) -> list[str]:

@@ -94,7 +94,7 @@ def load_cfg(scene: Path) -> dict:
     if not p.is_file():
         raise SystemExit(f"{p} がありません")
     cfg = read_json(p).get("film")
-    if not cfg or not cfg.get("cuts"):
+    if not isinstance(cfg, dict) or not cfg.get("cuts"):
         raise SystemExit("art.json に \"film\"（cuts）がありません（書き方は docs/reference.ja.md「描いた絵と背景だけで撮る」）")
     if not isinstance(cfg["cuts"], dict) or not all(isinstance(c, dict) for c in cfg["cuts"].values()):
         raise SystemExit('film の cuts は、[ ] の並びでなく、カットの名前を付けて書きます: "cuts": {"c1": {"frames": 24, "bg": ..., "layers": [...]}}\n'
@@ -106,7 +106,11 @@ def load_cfg(scene: Path) -> dict:
     for n in order:
         if n not in cfg["cuts"]:
             raise SystemExit(f"film の order のカット {n} が cuts にありません")
+    checks.values(cfg, checks.FILM_VALUES, "film")
     for n, c in cfg["cuts"].items():
+        checks.values(c, checks.FILM_CUT_VALUES, f"film の {n}")
+        for m, L in enumerate(c.get("layers") or [], 1):
+            checks.values(L, checks.FILM_LAYER_VALUES, f"film の {n} の層 {L.get('name') or m}")
         for k in ("zoom", "bg_gain"):
             if c.get(k) is not None:
                 c[k] = _rows(f"{n} の {k}", c[k], 2, "[[コマ, 倍], ...]")
@@ -281,9 +285,9 @@ class Cut:
     def __init__(self, pics: Pictures, name: str, spec: dict, W: int, H: int, fps: int):
         self.p, self.name, self.spec, self.W, self.H, self.fps = pics, name, spec, W, H, fps
         from .previz_edit import parse_sheet
-        self.layers, self.sheets = spec.get("layers", []), {}
+        self.layers, self.sheets = spec.get("layers") or [], {}
         for L in self.layers:
-            if not L.get("name"):
+            if not isinstance(L.get("name"), str) or not L["name"]:
                 raise SystemExit(f"{name}: layers に name のない層があります")
             if L.get("sheet"):
                 self.sheets[L["name"]] = parse_sheet(L["sheet"], "")
@@ -299,11 +303,12 @@ class Cut:
         names = {L["name"] for L in self.layers}
         self.lines, self.nudges, self.overs, self.inverts, self.shake = [], [], [], [], {}
         from .previz_edit import shake_offsets
-        for e in spec.get("fx", []):
+        for e in checks.fx_list(spec.get("fx"), name):
+            checks.fx_values(e, name, film=True)
             a = self.at(e.get("at", 0))
             who = []
             if "white" in e or "black" in e:
-                for k in range(int(e.get("white") or e.get("black"))):
+                for k in range(int(e["white"] if "white" in e else e["black"])):
                     self.cover[a + k] = "白" if "white" in e else "黒"
             elif "lines" in e:
                 fs, every = E.lines_of(e, name)
@@ -589,7 +594,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     scene = Path(scene).resolve()
     cfg = load_cfg(scene)
     fps = int(cfg.get("fps", 24))
-    W, H = cfg.get("size", [1920, 1080])
+    W, H = map(int, cfg.get("size", [1920, 1080]))
     if scale != 1.0:
         W, H = int(round(W * scale / 2) * 2), int(round(H * scale / 2) * 2)
     full = cfg.get("order") or list(cfg["cuts"])
@@ -663,7 +668,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
         sheet_chart(c.rows(), "", 1920, 160 + 130 * len(c.rows())).save(work / f"sheet_{c.name}.png")
     if dry:
         for c in made.values():
-            ks = {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx", [])}
+            ks = {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []}
             for i in sorted(q for q in ks if 0 <= q < c.n):
                 Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}.png")
         print(f"  確かめるためのコマと露出の表 → {work}")

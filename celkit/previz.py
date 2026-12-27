@@ -211,7 +211,7 @@ def _clicks(path: Path, times: list[float], dur: float, sr=48000):
         i = int(round(t * sr))
         if 0 <= i < len(y) - n:
             y[i:i + n] += tone
-    sf.write(str(path), y, sr)
+    sf.write(str(path), y[:int(round(dur * sr))], sr)      # 動画の長さちょうどに
 
 
 def run_blender(job: dict, out: Path, name: str = "job.json", tool: Path = TOOL) -> None:
@@ -393,7 +393,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     _clicks(wav, clicks, t0)
     mp4 = out / "previz.mp4"
     write_movie(["-framerate", fps, "-i", tmp / "%05d.png", "-i", wav, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
-                 "-c:a", "aac", "-shortest"], mp4)
+                 "-c:a", "aac"], mp4)
     shutil.rmtree(tmp)
     wav.unlink(missing_ok=True)
     print(f"  ✓ {mp4}（{t0:.2f} 秒）と、カットごとの紙 <カット>_sheet.png")

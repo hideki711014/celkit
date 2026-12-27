@@ -235,6 +235,13 @@ def in_turn(make, items, n: int):
 _ONCE = threading.Lock()
 
 
+def _trim(had: dict, n: int | None) -> None:
+    """once の控えを、古い順に n 個まで減らす。作っている途中の物は捨てない（捨てると、同じ物をもう 1 回作り始める）"""
+    if n and len(had) > n:
+        for k in [k for k, f in had.items() if f.done()][:len(had) - n]:
+            had.pop(k)
+
+
 def once(had: dict, key, make, n: int | None = None):
     """had に key の物があればそれを、なければ make() で作って取っておく。いくつかのコマから同時に頼まれても、作るのは 1 回だけ。
     n: 新しく使った順に、いくつまで取っておくか（書かなければ全部）"""
@@ -243,8 +250,7 @@ def once(had: dict, key, make, n: int | None = None):
         f = had.pop(key, None)
         new = f is None
         f = had[key] = Future() if new else f
-        while n and len(had) > n:
-            had.pop(next(iter(had)))
+        _trim(had, n)
     if new:
         try:
             f.set_result(make())
@@ -254,6 +260,8 @@ def once(had: dict, key, make, n: int | None = None):
                     had.pop(key)
             f.set_exception(e)
             raise
+        with _ONCE:
+            _trim(had, n)
     return f.result()
 
 

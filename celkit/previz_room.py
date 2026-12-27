@@ -161,7 +161,7 @@ def find(bg_dir: Path, stem: str) -> Path | None:
     return None
 
 
-def prompt(B: dict, R: dict, name: str, kind: str, n_style: int | None, n_room: int | None) -> str:
+def prompt(B: dict, R: dict, name: str, kind: str, n_style: int | None, n_room: int | None, S: dict | None = None) -> str:
     P = (R.get("parts") or {}).get(name if name in (R.get("parts") or {}) else name.rsplit("_", 1)[0], {})
     g = P.get("ground", "green")
     s = CARD.format(g=g, hex="#%02X%02X%02X" % GROUND[g]) if kind == "card" else HEAD.format(first=FIRST["fix" if kind == "round" else kind])
@@ -174,7 +174,7 @@ def prompt(B: dict, R: dict, name: str, kind: str, n_style: int | None, n_room: 
     for q in (B, R, P):
         if q.get("say"):
             s += q["say"].strip() + " "
-    if kind in ("room", "ceiling", "floor") and R.get("parts"):
+    if kind in ("room", "ceiling", "floor") and R.get("parts") and (S is None or leaves_shadow(R, S)):
         s += SHADOW
     return s + TAIL
 
@@ -188,20 +188,42 @@ def soften(p: Path) -> None:
         b.unlink()
 
 
+def owner(R: dict, item: str) -> str | None:
+    """物 item をどの絵に描くか: "ceiling"・"floor"・parts の名前。部屋の絵なら None（名前の頭がいちばん長く合う物。previz_room_blender.py と同じ決め方）"""
+    return next((k for p, k in sorted(prefixes(R), key=lambda x: -len(x[0])) if item.startswith(p)), None)
+
+
+def split_items(R: dict, S: dict) -> list[tuple[dict, str]]:
+    """部屋の絵から外して、別の絵に描く物と、その parts の名前（"only": "back" の物は、表側を部屋の絵に描くので入らない）"""
+    split = {k for k, P in (R.get("parts") or {}).items() if P.get("only") != "back"}
+    return [(it, own) for k, it in enumerate(S.get("items") or []) if (own := owner(R, it.get("name", f"{it['type']}{k}"))) in split]
+
+
+def leaves_shadow(R: dict, S: dict) -> bool:
+    """部屋の下絵に、別の絵に描く物の影だけが残るか。宙の綱（rope）と、カメラへ向けて立てる絵（card）は、影を落とさない"""
+    return any(it["type"] != "rope" and not R["parts"][own].get("card") for it, own in split_items(R, S))
+
+
 def baked_ropes(plan: dict, R: dict, S: dict) -> dict:
-    """部屋の絵に描き込まれて、二重に見える提灯の綱（rope の beads）: {綱の名前: 二重に見えるカット}。
-    綱は壁から離れているので、部屋の絵を描く所と違う所から見ると、壁に描かれた提灯と、3D の玉に貼られた提灯がずれる"""
+    """部屋の絵（天井・床の絵も）に描き込まれて、二重に見える提灯の綱（rope の beads）: {綱の名前: 二重に見えるカット}。
+    綱は壁から離れているので、絵を描く所と違う所から見ると、壁に描かれた提灯と、3D の玉に貼られた提灯がずれる。
+    "only": "back" で裏側だけを別の絵にした綱は、表側が部屋の絵に残るので、分けていないのと同じ"""
     ropes = {it.get("name", f"rope{k}") for k, it in enumerate(S.get("items") or []) if it.get("type") == "rope" and it.get("beads")}
-    own, out = tuple(p for p, _ in prefixes(R)), {}
+    split, out = {k for k, P in (R.get("parts") or {}).items() if P.get("only") != "back"}, {}
     for x in plan.get("report") or []:
-        if x["src"] == "room" and x["item"] in ropes and not x["item"].startswith(own):
+        if x["src"] in ("room", "ceiling", "floor") and x["item"] in ropes and owner(R, x["item"]) not in split:
             out.setdefault(x["item"], set()).update(c for c, _, v in x["by"] if v >= 0.0005)
     return {it: cuts for it, cuts in out.items() if cuts}
 
 
-def rope_parts(ropes) -> str:
-    """提灯の綱を別の絵にする、parts の書き方"""
-    return ", ".join(f'"{it}": {{"items": ["{it}"]}}' for it in sorted(ropes))
+def rope_fix(ropes, R: dict) -> str:
+    """提灯の綱を、丸ごと別の絵にする書き方（部屋の設定 R の、どこをどう直すか）"""
+    own = {it: owner(R, it) for it in sorted(ropes)}
+    back = sorted({k for k in own.values() if k in (R.get("parts") or {})})
+    out = [f'parts の {k} の "only": "back" を外し' for k in back]
+    out += [f'"{k}" から {it} を外し' for it, k in own.items() if k in ("ceiling", "floor") and it in R[k]]     # 同じ長さの名前は、天井・床が先に取る
+    add = ", ".join(f'"{it}": {{"items": ["{it}"]}}' for it, k in own.items() if k not in back)
+    return "、".join(out + [f"parts に {add} を足し"] * bool(add))
 
 
 def report(name: str, plan: dict, R: dict, S: dict | None = None) -> None:
@@ -232,9 +254,8 @@ def report(name: str, plan: dict, R: dict, S: dict | None = None) -> None:
 
     # 描けない所を、わけになっている物ごとにまとめる
     parts = R.get("parts") or {}
-    pre = sorted(prefixes(R), key=lambda x: -len(x[0]))
     big = {}
-    held = {own for x in plan["report"] if x["src"] == "room" for own in [next((k for p, k in pre if x["item"].startswith(p)), None)] if own in unseen}
+    held = {owner(R, x["item"]) for x in plan["report"] if x["src"] == "room"} & unseen
     for k in sorted(unseen):
         print(f"    注意: {k} の裏側（部屋の絵を描く所から見えない面。\"only\": \"back\" の絵に描く所）は、どのコマにも写りません。"
               + ("写るのは、部屋の絵に描く側だけです。その中に、部屋の絵でも描けない所があります（下の行）" if k in held else "この絵は描かなくて構いません（parts から外せます）"))
@@ -253,7 +274,7 @@ def report(name: str, plan: dict, R: dict, S: dict | None = None) -> None:
         print(f"  {name}: どの絵にも描けない所（描いた所から見えない面。手前の物の色が貼られて、二重に見えやすい）")
     for m, it, src, g in large:
         why = max(g["why"], key=g["why"].get)
-        own = next((k for p, k in pre if it.startswith(p)), None)
+        own = owner(R, it)
         if src != "room" and src in parts:
             tip = f"parts の {src} の \"views\" を {int(parts[src].get('views', 1)) + 1} にする（別の所からの絵を足す）"
         elif why == "out":
@@ -273,7 +294,7 @@ def report(name: str, plan: dict, R: dict, S: dict | None = None) -> None:
     ropes = baked_ropes(plan, R, S or {})
     if ropes:
         print(f"  ⚠ {name}: 提灯の綱（{'・'.join(sorted(ropes))}）が、部屋の絵に描き込まれます。このまま描かせると、動画（{'・'.join(sorted(set().union(*ropes.values())))}）で、"
-              f"手前の提灯の後ろに、壁に描かれた提灯がずれて残り、二重に見えます。部屋の絵を描かせる前に、parts に {rope_parts(ropes)} を足して、綱と提灯を別の絵にしてください")
+              f"手前の提灯の後ろに、壁に描かれた提灯がずれて残り、二重に見えます。部屋の絵を描かせる前に、{rope_fix(ropes, R)}て、綱と提灯を丸ごと別の絵にしてください")
     if thin:
         print(f"  {name}: 細い筋になる所（動画で、カメラが止まる・ゆっくりになる所から見て、気になる物だけ parts に足す）: "
               + "・".join(f"{it} {m * 100:.1f}%" for m, it, _s, _g in thin))
@@ -313,7 +334,7 @@ def movie(bgd: Path, cut: str, fps: int) -> Path | None:
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"], bgd / f"{cut}.mp4")
 
 
-def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, dry: bool, jobs: int) -> None:
+def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, dry: bool, jobs: int, S: dict | None = None) -> None:
     """渡す絵と文を出す（dry）か、Nano Banana 3 に描かせる。部屋の絵を先に描き、ほかの絵に見本として渡す"""
     from . import nb3 as NB
     bg_dir = art / "src" / "bg"
@@ -344,7 +365,7 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
         if rp is not None:
             ims.append(Image.open(rp).convert("RGB"))
             nr = len(ims)
-        text = prompt(B, R, n, kind, ns, nr)
+        text = prompt(B, R, n, kind, ns, nr, S)
         if dry:
             kd = art / "src" / "draw" / "nb3" / f"bg_{name}_{n}"
             kd.mkdir(parents=True, exist_ok=True)
@@ -396,16 +417,18 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     base = {**base, "out": str(bgd), "cuts": [c for c in cuts if c["name"] in mine]}
 
     # 1. 描く所を決めて、下絵を写す
-    sigs, stale = {}, {}
+    sigs, lays, stale = {}, {}, {}
     for r, R in use.items():
         geo = {k: ({q: {a: b for a, b in P.items() if a not in ("say", "front")} for q, P in v.items()} if k == "parts" else v)
                for k, v in R.items()}
         sigs[r] = _sig({"room": geo, "set": S, "size": base["size"], "fps": base["fps"], "ver": VER,
                         "cuts": [{k: v for k, v in by[c].items() if k != "hold"} for c in R["cuts"]]})
+        # 下絵の写し方の印。綱を別の絵にした部屋で、前の版の下絵（綱の影が残っている）だけを写し直す。描いた絵と、貼った写しは作り直さない
+        lays[r] = sigs[r] + (" 綱の影なし" if any(it["type"] == "rope" and not R["parts"][own].get("card") for it, own in split_items(R, S)) else "")
         sp = bgd / f"{r}_plan_sig.txt"
         plan = read_kept(bgd / f"{r}_plan.json", need=("room", "parts"))
         lay = [bgd / f"{r}_{n}_layout{e}.png" for n, kind, _ in pictures(plan) for e in ("", "_cut")[: 1 + (kind == "card")]] if plan else []
-        if not plan or lacking(lay) or not sp.exists() or sp.read_text(encoding="utf-8", errors="replace") != sigs[r]:
+        if not plan or lacking(lay) or not sp.exists() or sp.read_text(encoding="utf-8", errors="replace") != lays[r]:
             stale[r] = R
     if stale:
         print(f"[previz --bg] 回り込む部屋の、絵を描く所を決めて下絵を写す（{'・'.join(stale)}）")
@@ -422,7 +445,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
                     im = Image.open(p).convert("RGBA")
                     im.save(bgd / f"{r}_{n}_layout_cut.png")
                     Image.alpha_composite(Image.new("RGBA", im.size, (*GROUND[R_["parts"][n].get("ground", "green")], 255)), im).convert("RGB").save(p)
-            (bgd / f"{r}_plan_sig.txt").write_text(sigs[r], encoding="utf-8")
+            (bgd / f"{r}_plan_sig.txt").write_text(lays[r], encoding="utf-8")
     plans = {}
     for r, R in use.items():
         plans[r] = read_kept(bgd / f"{r}_plan.json", "もう一度動かしてください", need=("room", "parts"))
@@ -434,7 +457,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     # 2. 描かせる
     if nb3 or dry:
         for r, R in use.items():
-            paint(art, bgd, B, R, r, plans[r], redo, dry, jobs)
+            paint(art, bgd, B, R, r, plans[r], redo, dry, jobs, S)
         if dry:
             return mine
 

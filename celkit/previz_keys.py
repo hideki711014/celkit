@@ -964,7 +964,7 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     snd = ["-i", str(wav)] if clicks_on else []
     try:
         write_movie(["-framerate", fps, "-i", tmp / "%05d.png", *snd, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-                     *(["-c:a", "aac", "-shortest"] if clicks_on else [])], mp4)
+                     *(["-c:a", "aac"] if clicks_on else [])], mp4)
     except SystemExit as e:                            # 絵はできているので、下見が書けなくても止めない
         print(f"  下見の書き出しに失敗: {e}")
         return None

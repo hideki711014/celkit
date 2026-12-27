@@ -89,6 +89,9 @@ class Room:
         self.cuts = [c for c in G.job["cuts"] if c["name"] in R["cuts"]]
         self.card = {k for k, P in self.parts.items() if P.get("card")}
         self.back = {k for k, P in self.parts.items() if P.get("only") == "back"}
+        # 別の絵にした綱（rope）。宙にあるので、部屋の絵に影だけを残すと、壁や窓にもう 1 本の綱と提灯があるように見える。影を落とさない
+        self.hang = {o.name for o in self.objs if self.kind[o.name] in self.parts and self.kind[o.name] not in self.back
+                     and o.get("item") is not None and G.SET["items"][int(o["item"])]["type"] == "rope"}
         self.inroom = [o for o in self.objs if self.kind[o.name] in ("room", "ceiling", "floor") or self.kind[o.name] in self.back]
 
     def of(self, k):
@@ -523,11 +526,11 @@ def persp(v):
 
 
 def layouts(room, plan_):
-    """画像 AI に渡す下絵。物の絵に描く物は、部屋の絵には影だけを残す"""
+    """画像 AI に渡す下絵。物の絵に描く物は、部屋の絵には影だけを残す（宙の綱は、影も残さない）"""
     sc, OUT, nm = G.sc, G.OUT, room.name
     at = Vector(plan_["room"]["at"])
     lo = room_light(room, at)
-    solid = [o for o in room.objs if room.kind[o.name] not in room.card and o.get("role") != "dome"]
+    solid = [o for o in room.objs if room.kind[o.name] not in room.card and o.name not in room.hang and o.get("role") != "dome"]
     base = [o for o in room.inroom if o.get("role") != "dome"]
     P = plan_["room"]
     l0, l1 = P["lon"]

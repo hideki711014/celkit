@@ -57,7 +57,7 @@ fx の at はカットの中のコマ番号か、露出の表の絵の名前（�
       反転（ネガ）
   {"sink": "#1b2240", "at": 24, "to": 36, "low": "#10152c"}
       心の中: 背景（写しと手前の層の提灯など）を一色に沈める。at から to までで変わり、あとは沈んだまま。low を書くと下へ向かってその色へ。
-      "keep": 0.0〜1 で手前の層（太鼓）を残す割合（1 = 沈めない）
+      "keep": 0.0〜1 で手前の層（太鼓）を残す割合（1 = 沈めない）。ともした提灯（lanterns）は背景の側なので、keep でも残らずに沈む
   {"ring": {"center": [x, y, z], "normal": [0, 1, 0], "r": [0.27, 1.4]}, "at": "k05", "frames": 9, "count": 2, "color": "#fff1cf"}
       光の輪: 場所の中の円（太鼓の面など）を写して広げ、消す。真ん中は数コマ光る。
       "style": "dust" で、線ではなく細かい光の粒を同じ速さで広げる（"n": 1 輪の粒の数、"size": [小, 大] px、"spread": 輪からの散らばり（半径の割合））。
@@ -95,7 +95,7 @@ from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_
                    save_made, unmark, write_json)
 from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, tell_floor
 from .previz_keys import tell_sheets
-from .previz_room import baked_ropes, rope_parts
+from .previz_room import baked_ropes, rope_fix
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
 
@@ -124,6 +124,8 @@ def parse_sheet(text: str, cut: str) -> list[str]:
     out = []
     for tok in [t.strip() for t in re.split(r"[,、\n]", text) if t.strip()]:
         p = tok.split()
+        if not all(x.isdecimal() for x in p[1:]) or len(p) > (3 if "/" in p[0] else 2) or "/" in p[0] and (len(p) < 2 or int(p[1]) < 1):
+            raise SystemExit(f'{cut + ": " if cut else ""}露出の表の「{tok}」が読めません。"k01 6"（絵の名前とコマ数）か、"k01/k02 2 12"（2 コマずつ交互に、合わせて 12 コマ）のように書いてください')
         if "/" in p[0]:
             names = [_full(x, cut) for x in p[0].split("/")]
             each, total = int(p[1]), int(p[2]) if len(p) > 2 else int(p[1]) * len(names)
@@ -142,16 +144,16 @@ def _full(name: str, cut: str) -> str:
     return name if name.startswith(cut) else cut + name
 
 
-def resolve_at(at, frames: list[str], cut: str) -> int:
-    """fx の at（コマ番号か、絵の名前 + 足すコマ）→ カットの中のコマ番号"""
+def resolve_at(at, frames: list[str], cut: str, what: str = "fx の at") -> int:
+    """fx の at（コマ番号か、絵の名前 + 足すコマ）→ カットの中のコマ番号。what: 知らせに書く、設定の名前"""
     if is_num(at):
         return int(at)
     m = re.fullmatch(r"\s*([^+\-\s]+)\s*([+\-]\s*\d+)?\s*", str(at))
     if not m:
-        raise SystemExit(f"fx の at が読めません: {at}")
+        raise SystemExit(f"{cut}: {what} が読めません: {at}")
     nm, off = _full(m.group(1), cut), int(m.group(2).replace(" ", "")) if m.group(2) else 0
     if nm not in frames:
-        raise SystemExit(f"fx の at の絵 {nm} が露出の表にありません")
+        raise SystemExit(f"{cut}: {what} の絵 {nm} が露出の表にありません")
     return frames.index(nm) + off
 
 
@@ -259,25 +261,35 @@ def set_items(cfg: dict) -> list[dict]:
     return list((cfg.get("set") or {}).get("items") or [])
 
 
+def cut_items(cfg: dict, cut: str) -> list[dict]:
+    """そのカットだけに足した物（previz.bg.fg の <カット> の extra）"""
+    return list((((cfg.get("bg") or {}).get("fg") or {}).get(cut) or {}).get("extra") or [])
+
+
 def lanterns_of(cfg: dict, cut: str, extra_names: list[str]) -> list[dict]:
     """場所の綱の玉と、extra の名前の円柱（提灯）→ [{"c": 真ん中, "r": 半径, "h": 長さ}]"""
-    items = set_items(cfg) + list(((cfg.get("bg") or {}).get("fg") or {}).get(cut, {}).get("extra", []))
     out = []
-    for it in items:
+    for k, it in enumerate(set_items(cfg) + cut_items(cfg, cut)):
         if it.get("type") == "rope" and it.get("beads"):
             A, B = np.array(it["from"], float), np.array(it["to"], float)
             sag, bd = float(it.get("sag", 0.0)), it["beads"]
             m = max(1, int(np.linalg.norm(B - A) / float(bd.get("every", 1.5))))
-            ln = float(bd.get("length", 0.3))
+            ln, rope = float(bd.get("length", 0.3)), it.get("name", f"rope{k}")
             for i in range(1, m + 1):      # celkit/tools/previz_bg_blender.py の玉と同じ置き方
                 u = i / (m + 0.5)
                 p = A + (B - A) * u - np.array([0, 0, sag * 4 * u * (1 - u)])
                 out.append({"c": p - np.array([0, 0, 0.02 + ln / 2]), "r": float(bd.get("radius", 0.12)), "h": ln,
-                            "name": f"{it.get('name')}_b{i}"})
+                            "name": f"{rope}_b{i}", "rope": rope})
         elif it.get("type") == "cylinder" and it.get("name") in extra_names and "at" in it and float(it.get("radius", 0)) >= 0.05:
             z0, z1 = it["z"]
-            out.append({"c": np.array([*it["at"], (z0 + z1) / 2], float), "r": float(it["radius"]), "h": z1 - z0, "name": it["name"]})
+            out.append({"c": np.array([*it["at"], (z0 + z1) / 2], float), "r": float(it["radius"]), "h": z1 - z0, "name": it["name"], "rope": it["name"]})
     return out
+
+
+def lit_lanterns(cfg: dict, cut: str, L: dict) -> list[dict]:
+    """撮影の効果 lanterns（の中身 L）で光らせる提灯。only でしぼり、skip を除く（どちらも、玉の名前か、綱の名前）"""
+    lan, only, skip = lanterns_of(cfg, cut, L.get("extra", [])), L.get("only"), L.get("skip") or []
+    return [q for q in lan if (only is None or q["name"] in only or q["rope"] in only) and q["name"] not in skip and q["rope"] not in skip]
 
 
 # ---------------------------------------------------------------- 効果
@@ -402,30 +414,6 @@ def mix_key(rgb: np.ndarray, color: str):
     return np.clip(fg, 0, 255), a
 
 
-def check_fx(e: dict, cn: str) -> None:
-    """撮影の効果 1 つの、数と場所の書きまちがいを、写す前に知らせる"""
-    kind = next((k for k in checks.EDIT_FX if k in e), "")
-    wrong = lambda k, v, how: SystemExit(f"{cn}: fx の {kind} の {k} は、{how}（いまは {json.dumps(v, ensure_ascii=False)}）")
-    inside = e["lanterns"] if isinstance(e.get("lanterns"), dict) else {}
-    for d in (e, inside):
-        for k in ("amp", "frames", "seed", "keep", "count", "gap", "gain", "width", "n", "spread", "flash_px", "speed", "rest_after", "glow", "glow_px"):
-            if k in d and not is_num(d[k]):
-                raise wrong(k, d[k], "数で書いてください")
-    if kind != "ring":
-        return
-    R = e["ring"]
-    if not isinstance(R, dict) or "center" not in R:
-        raise SystemExit(f'{cn}: fx の ring は、{{"ring": {{"center": [0, 0, 0.9], "normal": [0, 1, 0], "r": [0.27, 1.4]}}, "at": "k05"}} のように、'
-                         f"輪の真ん中 center（m）を書いてください（いまは {json.dumps(R, ensure_ascii=False)}）")
-    for d, k, eg, what in ((R, "center", [0, 0, 0.9], "輪の真ん中の場所（m）"), (R, "normal", [0, 1, 0], "輪の面の向き"), (R, "r", [0.27, 1.4], "はじめと終わりの半径（m）"),
-                           (e, "size", [1, 2.6], "粒の、小さい方と大きい方の px"), (e, "flash_at", [960, 540], "真ん中の光を置く、画面の px")):
-        v = d.get(k, eg)
-        if not (isinstance(v, list) and len(v) == len(eg) and all(map(is_num, v))):
-            raise wrong(k, v, f"{what}です。{json.dumps(eg)} のように、数を {len(eg)} つ並べて書いてください")
-    if not any(R.get("normal", [1])):
-        raise wrong("normal", R["normal"], "輪の面の向きです。[0, 0, 0] では向きが決まりません（床の上の輪は [0, 0, 1]、こちらを向いた輪は [0, 1, 0]）")
-
-
 # ---------------------------------------------------------------- 1 カット
 
 def cel_job(ed, nm: str, who: str | None = None) -> tuple:
@@ -484,6 +472,7 @@ class CutEditor:
         mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
         self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください", need=("joints",))["joints"]
         cn = cut["name"]
+        checks.cut_values(spec, cn)
         self.n_prev = shot_frames(cut, self.fps)
         src = {nm: i for i, nm in seq.get(cn, [])}
         self.frames = parse_sheet(spec["sheet"], cn) if spec.get("sheet") else self._default_sheet(seq.get(cn, []))
@@ -495,6 +484,8 @@ class CutEditor:
             short = nm[len(cn):]
             if short in (spec.get("src") or {}):
                 v = spec["src"][short]
+                if isinstance(v, str) and _full(v, cn) not in src:
+                    raise SystemExit(f"previz の edit.cuts.{cn}.src の {short} の {v} は、このカットの絵にありません（ある絵: {'・'.join(k[len(cn):] for k in src)}）")
                 self.src[nm] = src[_full(v, cn)] if isinstance(v, str) else int(v)
             elif nm in src:
                 self.src[nm] = src[nm]
@@ -508,16 +499,16 @@ class CutEditor:
         self.cache = keyed_cache
         self.look = look_of(cfg, spec, f"previz の edit.cuts.{cn}.finish")      # 人物の色・ふちの光・床の影
         self._tints, self._casts, self._lit = {}, {}, {}
-        self.fx = spec.get("fx", [])
+        self.fx = checks.fx_list(spec.get("fx"), cn)
         self._prep_fx()
-        self.others = [self._other(o) for o in spec.get("others", [])]   # 2 人目からの人
+        self.others = [self._other(o) for o in spec.get("others") or []]   # 2 人目からの人
         for _, who, _e in self.nudges:
             for w in who - {self.person} - {O["name"] for O in self.others}:
                 raise SystemExit(f"edit.cuts.{cn} の nudge の who の {w} は、このカットにいません")
         self.book, self._arms = None, {}
         if spec.get("book"):                        # 主の人より手前の机など
             b = spec["book"]
-            self.book = {"im": self._book_image(b["image"]), "at": resolve_at(b.get("at", 0), self.frames, cn), "arms": b.get("arms"), "for": b.get("arms_for")}
+            self.book = {"im": self._book_image(b["image"]), "at": resolve_at(b.get("at", 0), self.frames, cn, "book の at"), "arms": b.get("arms"), "for": b.get("arms_for")}
 
     def _default_sheet(self, have):
         fr = []
@@ -540,7 +531,7 @@ class CutEditor:
         self.sinks, self.rings, self.lifts, self.lant = [], [], [], None
         self.lift_raise = []
         for e in self.fx:
-            check_fx(e, cn)
+            checks.fx_values(e, cn)
             if "shake" in e:
                 a = resolve_at(e["at"], self.frames, cn)
                 for k, d in enumerate(shake_offsets(e["shake"], float(e.get("amp", 28)), int(e.get("frames", 12)), int(e.get("seed", 7)))):
@@ -562,7 +553,7 @@ class CutEditor:
                 a = resolve_at(e["at"], self.frames, cn)
                 self.inverts.append((a, a + int(e.get("frames", 1))))
             elif "sink" in e:
-                self.sinks.append((resolve_at(e["at"], self.frames, cn), resolve_at(e.get("to", e["at"]), self.frames, cn),
+                self.sinks.append((resolve_at(e["at"], self.frames, cn), resolve_at(e.get("to", e["at"]), self.frames, cn, "fx の sink の to"),
                                    sink_target(self.W, self.H, e["sink"], e.get("low")), float(e.get("keep", 0.0))))
             elif "ring" in e:
                 if e.get("style") == "dust":
@@ -575,19 +566,12 @@ class CutEditor:
                 names = set(e["lift"])
                 self.lifts += [it for it in set_items(self.cfg) if it.get("name") in names and it.get("type") == "wall"]
                 if e.get("raise"):
-                    self.lift_raise = [(resolve_at(a, self.frames, cn), float(dz)) for a, dz in e["raise"]]
+                    self.lift_raise = [(resolve_at(a, self.frames, cn, "fx の lift の raise"), float(dz)) for a, dz in e["raise"]]
             elif "lanterns" in e:
                 L = e["lanterns"]
-                ex = L.get("extra", [])
-                lan = lanterns_of(self.cfg, cn, ex)
-                if "only" in L:              # 光らせる玉を名前でしぼる（描いた提灯と重なる玉だけ。[] なら玉は使わず marks だけ）
-                    keep = set(L["only"])
-                    lan = [q for q in lan if q.get("name") in keep]
-                if L.get("skip"):            # 光らせない玉（綱の名前か玉の名前。提灯が描かれていない綱）
-                    drop = set(L["skip"])
-                    lan = [q for q in lan if q.get("name") not in drop and q.get("name", "").rsplit("_b", 1)[0] not in drop]
+                lan = lit_lanterns(self.cfg, cn, L)
                 ctr = np.array(L.get("center", [0, 0]), float)
-                hits = [resolve_at(h, self.frames, cn) for h in L.get("hits", [])]
+                hits = [resolve_at(h, self.frames, cn, "fx の lanterns の hits") for h in L.get("hits", [])]
                 rad = list(L.get("radius", []))
                 sp = float(L.get("speed", 18.0)) / self.fps          # m/コマ
                 for q in lan:
@@ -605,8 +589,7 @@ class CutEditor:
                     q["on"] = on
                     if L.get("from_start"):  # はじめから光らせる（打つたびにともさない）
                         q["on"] = -1e9
-                self.lant = (lan, Occluders(set_items(self.cfg) + list(((self.cfg.get("bg") or {}).get("fg") or {}).get(cn, {}).get("extra", [])),
-                                            skip=set(ex)), L)
+                self.lant = (lan, Occluders(set_items(self.cfg) + cut_items(self.cfg, cn), skip=set(L.get("extra", []))), L)
 
     # ------------------------------------------------ 絵
     def cel(self, nm: str):
@@ -1034,7 +1017,7 @@ class CutEditor:
     def sfx_events(self, t0: float) -> list[dict]:
         ev = []
         for s in self.spec.get("sfx", []):
-            a = resolve_at(s["at"], self.frames, self.cut["name"])
+            a = resolve_at(s["at"], self.frames, self.cut["name"], "sfx の at")
             ev.append({**s, "t": t0 + a / self.fps, "cut_end": t0 + self.n / self.fps, "label": f"{self.cut['name']}+{a}"})
         return ev
 
@@ -1151,7 +1134,7 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) ->
         if 0 <= a < len(y) and len(s):
             b = min(len(y), a + len(s))
             y[a:b] += s[: b - a]
-    y = y[: int(dur * SR_OUT)]
+    y = y[: int(round(dur * SR_OUT))]
     pk = np.abs(y).max()
     if pk > 0.98:
         print(f"  音: いちばん大きい所が {20 * np.log10(pk):+.1f} dB → 全体を {20 * np.log10(0.98 / pk):.1f} dB 下げた")
@@ -1159,7 +1142,7 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) ->
     wav = out.with_name(f"_{out.stem}_{os.getpid()}.wav")      # 途中の音。同じ名前の音のファイルを消さないように
     try:
         sf.write(wav, y.astype(np.float32), SR_OUT, subtype="PCM_24")
-        return write_movie(["-i", video, "-i", wav, "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest"], out)
+        return write_movie(["-i", video, "-i", wav, "-c:v", "copy", "-c:a", "aac", "-b:a", "256k"], out)      # 音はもう動画の長さ（write_movie の説明）
     finally:
         drop(wav)
         drop(video)
@@ -1173,7 +1156,7 @@ def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
                 sp[k] = variant[k]
         if "shake" in variant:
             sp["fx"] = [{**e, "shake": variant["shake"], **({"amp": variant["amp"]} if "amp" in variant else {})}
-                        if "shake" in e else e for e in sp.get("fx", [])]
+                        if "shake" in e else e for e in checks.fx_list(sp.get("fx"), name)]
     return sp
 
 
@@ -1221,12 +1204,19 @@ def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
 
 def tell_lanterns(cfg: dict, bgd: Path, fx: dict) -> None:
     """lanterns で光らせる提灯が、部屋の絵に描き込まれていて、二重に見えるときの知らせ。fx: {カット: そのカットの fx（案の分も）}"""
+    lit = {}
+    for c, ls in fx.items():
+        for e in [e for e in ls if "lanterns" in e]:
+            checks.fx_values(e, c)
+            lit.setdefault(c, set()).update(q["rope"] for q in lit_lanterns(cfg, c, e["lanterns"]))
     for r, R in ((cfg.get("bg") or {}).get("rooms") or {}).items():
-        on = [c for c in R["cuts"] if any("lanterns" in e for e in fx.get(c) or [])]
-        ropes = {it: cs & set(on) for it, cs in baked_ropes(read_kept(bgd / f"{r}_plan.json"), R, cfg.get("set") or {}).items() if cs & set(on)} if on else {}
+        if not any(lit.get(c) for c in R["cuts"]):
+            continue
+        ropes = {it: {c for c in cs if it in lit.get(c, ())} for it, cs in baked_ropes(read_kept(bgd / f"{r}_plan.json"), R, cfg.get("set") or {}).items()}
+        ropes = {it: cs for it, cs in ropes.items() if cs}
         if ropes:
             print(f"  ⚠ {'・'.join(sorted(set().union(*ropes.values())))}: 光らせる提灯（{'・'.join(sorted(ropes))}）が、部屋の絵にも描き込まれているので、光る提灯の後ろに、消えた提灯がずれて見えます。"
-                  f"previz.bg.rooms の {r} の parts に {rope_parts(ropes)} を足し、--bg からやり直して、綱と提灯を別の絵にしてください")
+                  f"previz.bg.rooms の {r} の {rope_fix(ropes, R)}、--bg からやり直して、綱と提灯を丸ごと別の絵にしてください")
 
 
 def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, playhead: int | None = None,
@@ -1302,13 +1292,16 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     if lost:
         raise SystemExit(f"previz の edit.film の {'・'.join(map(str, lost))} が、previz の cuts にありません（ある名前: {'・'.join(cuts)}。film は [\"c1\", \"c2\"] のように、つなぐ順に書きます）")
     must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
+    shown = [n for n in dict.fromkeys([*film, *(G["cut"] for G in E["try"].values())]) if not only or n in only]
+    tries = {g: G for g, G in E["try"].items() if not only or G["cut"] in only}
+    for n, V in [*((n, None) for n in shown), *((G["cut"], V) for G in tries.values() for V in G["variants"].values())]:
+        checks.cut_values(_spec_for(E, n, V), n)
     from . import sfx
     used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
     used += [v for G in (E.get("try") or {}).values() if not only or G["cut"] in only for v in G["variants"].values()]
     for sp in used:
         sfx.check_list(sp.get("sfx"), "previz.edit の sfx", '{"at": "k05", "file": "builtin:taiko"}')
     sfx.check([s["file"] for sp in used for s in sp.get("sfx") or []], scene, "previz.edit の ")
-    shown = [n for n in dict.fromkeys([*film, *(G["cut"] for G in (E.get("try") or {}).values())]) if not only or n in only]
     need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
@@ -1318,10 +1311,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             if s:
                 checks.tell_coarse(n + who, parse_sheet(s, n), fps, COVER)
 
-    tries = {g: G for g, G in E["try"].items() if not only or G["cut"] in only}
     names = [nm for nm in film if not only or nm in only]
     tell_lanterns(cfg, out / "bg", {n: [e for sp in [_spec_for(E, n), *(_spec_for(E, n, V) for G in tries.values() if G["cut"] == n for V in G["variants"].values())]
-                                        for e in sp.get("fx") or []] for n in shown})
+                                        for e in checks.fx_list(sp.get("fx"), n)] for n in shown})
     many = hands(W, H)
 
     def editor(name, variant=None):
@@ -1408,7 +1400,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         marks = []
         for ri, (_, e) in enumerate(eds):
             for s in e.spec.get("sfx") or []:
-                marks.append({"row": ri, "at": resolve_at(s["at"], e.frames, cn)})
+                marks.append({"row": ri, "at": resolve_at(s["at"], e.frames, cn, "sfx の at")})
         sheet_chart(rows, cn, 1920, 540, marks=marks).save(ed / f"try_{safe}_sheet.png")
         if dry:
             continue

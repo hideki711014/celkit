@@ -129,7 +129,8 @@ def ffmpeg_exe() -> str:
 
 
 def write_movie(args: list, out: Path) -> Path:
-    """ffmpeg で動画 out を書く（args は、入れる物と形の指定）。書き終えてから、前の動画と入れかえる"""
+    """ffmpeg で動画 out を書く（args は、入れる物と形の指定）。書き終えてから、前の動画と入れかえる。
+    音を付けるときは、先に音を動画の長さに切っておき、-shortest は使わない（音が 1 サンプルでも短いと、動画の終わりのコマが 1〜3 枚抜ける）"""
     try:
         if subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", *map(str, args), str(half(out))]).returncode:
             raise SystemExit(f"ffmpeg で {out} を書き出せませんでした（わけは、上の英語の知らせ）")
@@ -346,15 +347,14 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
             f0 = int(round((t0 or 0) * fps))
             f1 = min(info["frames"], int(round(t1 * fps)) if t1 is not None else info["frames"])
             ow, oh = int(W * scale) // 2 * 2, int(H * scale) // 2 * 2
-            cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-i", "-",
-                   "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
+            span = ["-ss", f"{f0 / fps:.6f}", "-t", f"{(f1 - f0) / fps:.6f}"]
+            cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-i", "-", *span, "-i", str(audio),
                    "-vf", f"scale={ow}:{oh}", "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
-                   "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-shortest", "-movflags", "+faststart", str(tmp)]
+                   "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(tmp)]
             if alpha:
-                cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-",
-                       "-ss", f"{f0 / fps:.4f}", "-t", f"{(f1 - f0) / fps:.4f}", "-i", str(audio),
+                cmd = [ffmpeg, "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", str(fps), "-c:v", "png", "-i", "-", *span, "-i", str(audio),
                        "-vf", f"scale={ow}:{oh}", "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
-                       "-alpha_bits", "16", "-vendor", "apl0", "-c:a", "pcm_s16le", "-ar", "48000", "-shortest", str(tmp)]
+                       "-alpha_bits", "16", "-vendor", "apl0", "-c:a", "pcm_s16le", "-ar", "48000", str(tmp)]
             ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
             frame = page.locator("#frame")
             for f in range(f0, f1):
