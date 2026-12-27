@@ -36,7 +36,7 @@ import sys
 
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)   # 画面でない所（ほかの道具・ファイル）へ出すときも、1 行ずつ届ける
     args = sys.argv[1:] if argv is None else list(argv)
     if args and args[0] == "chara":  # キャラの型（celkit/chara）。引数は別に読む
         from .chara import main as chara_main

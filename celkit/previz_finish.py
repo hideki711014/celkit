@@ -27,8 +27,8 @@ from PIL import Image, ImageFilter
 
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
-from .previz_keys import tell_sheets
-from .util import hex_rgb, is_num, read_kept
+from .previz_keys import tell_sheets, tell_undrawn
+from .util import Steps, hex_rgb, is_num, must_know, read_kept
 
 DEF = {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},
        "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},
@@ -249,6 +249,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     ox, oy = meta["offset"]
     mot = read_kept(out / "motion.json", "先に python -m celkit previz <場面> を動かしてください", need=("joints",))
     floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in S.get("items", []) if it.get("type") == "floor"]
+    must_know(only, [c["name"] for c in cfg["cuts"]], what="previz の cuts ")
     tell_sheets(cfg, out, only)
     seq = douga_seq(cfg, out, only)
     light, shad = _rgb(Fz["tint"]["light"]), _rgb(Fz["tint"]["shadow"])
@@ -257,6 +258,10 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     if not all(plate_path(bgd, c["name"], 0) for c in cuts):
         raise SystemExit("背景の写しがありません。先に celkit previz <場面> --bg で背景を作る")
     need_plates(bgd, cfg, cuts)
+    for c in cuts:
+        note = tell_undrawn(art, out, name, c["name"], seq.get(c["name"], []), shot_frames(c, fps))
+        if note:
+            print(f"  ⚠ {note}")
     print(f"[previz --finish] {len(cuts)} カット。人物の色・ふちの光・影を入れて重ねる" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
     cache = {}
     with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:
@@ -265,7 +270,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             n = shot_frames(cut, fps)
             hold = int(round(float(cut.get("hold", 0)) * fps))
             have = [(i, nm) for i, nm in seq.get(cn, []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
-            pick = {0, n // 2, n - 1} if dry else None
+            pick, step = {0, n // 2, n - 1} if dry else None, Steps(cn, n + hold)
             for i in range(n + hold):
                 ii = min(i, n - 1)
                 if pick is not None and (i >= n or ii not in pick):
@@ -302,5 +307,6 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     Image.fromarray(px).save(fin / "stills" / f"{cn}_{ii:04d}.png")
                 else:
                     proc.add(px)
+                step(i + 1)
             print(f"  {cn}: {'決めるためのコマ' if dry else str(n + hold) + ' コマ'}")
     print(f"  決めるためのコマ → {fin / 'stills'}" if dry else f"  仕上げ → {fin / 'finish.mp4'}")

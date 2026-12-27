@@ -16,7 +16,13 @@ const LIVE = Q.get("mode") === "live";
 //   ふつうの描き方は変えない（check がなければ、その口は何もしない）
 const CHECK = !!Q.get("check");
 
-const getJSON = (p) => fetch(BASE + p).then((r) => { if (!r.ok) throw new Error(p + " " + r.status); return r.text(); }).then(parseJSON);
+// 先に作っておく物がないとき、どのコマンドで作るか（play で開いたときは、ここの文が画面に出る）
+const MADE_BY = { "art/cels/": "art", "build/timesheet.json": "voice と lipsync", "art/lights/": "lights" };
+const getJSON = (p) => fetch(BASE + p).then((r) => {
+  const by = Object.keys(MADE_BY).find((k) => p.startsWith(k));
+  if (!r.ok) throw new Error(r.status === 404 && by ? `${p} がありません。先に python -m celkit の ${MADE_BY[by]} を動かしてください` : p + " " + r.status);
+  return r.text();
+}).then(parseJSON);
 // scene.json には // の説明を書いてもよい（celkit/util.py の strip_comments と同じ決まり。文字列の中の // は残す）
 function parseJSON(text) {
   try { return JSON.parse(text); } catch (e) { return JSON.parse(text.replace(/("(?:\\.|[^"\\\n])*")|\/\/[^\n]*/g, (m, s) => s || "")); }

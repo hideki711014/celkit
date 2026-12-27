@@ -57,7 +57,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
-from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, read_kept, save_made, tell_small, unmark, write_json
+from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, must_know, read_kept, save_made, tell_small, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -300,6 +300,8 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
     style = art / B["style"] if B.get("style") else None
     if style is not None and not style.exists():
         raise SystemExit(f"見本の絵がありません: {style}")
+    mine = lambda n: max((r for r in B["rooms"] if n.startswith(f"{r}_")), key=len, default="") == name
+    must_know([n for n in redo or [] if mine(n)], [f"{name}_{n}" for n, *_ in pictures(plan)], "--redo", f"部屋 {name} の絵")
     todo = [(n, k, v) for n, k, v in pictures(plan) if (redo and f"{name}_{n}" in redo) or find(bg_dir, f"{name}_{n}") is None]
     if not todo:
         print(f"  {name}: 描いた絵はもうある（描き直すときは --redo {name}_<絵>）")

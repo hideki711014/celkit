@@ -53,6 +53,12 @@ def check(D: dict, view: str = "", shown: bool = False) -> None:
             need(pos(L.get("depth")), f"層 {L['id']} の depth（カメラからの距離）は、0 より大きい数", L.get("depth"))
             at = L.get("scaleAt")
             need(unset(at) or isinstance(at, list) and len(at) == 2 and all(map(is_num, at)), f"層 {L['id']} の scaleAt（scale の中心）は、元の絵の px の [横, 縦]", at)
+            for C in (L.get("casters") or []) if L.get("type") == "lights" else ():      # 影を落とす人物の足もと。割合（0〜1）で書くと、影が左上のすみに出る
+                need(isinstance(C, dict) and text(C.get("layer")), f'層 {L["id"]} の casters は、[{{"layer": "人物の層", "foot": [横, 縦]}}] の形', C)
+                feet = C.get("feet") if isinstance(C.get("feet"), dict) else {}
+                for k, v in [("foot", C.get("foot")), *((f"feet の {n}", p) for n, p in feet.items())]:
+                    need(unset(v) or isinstance(v, list) and len(v) == 2 and all(map(is_num, v)) and not (all(abs(x) <= 2 for x in v) and any(x % 1 for x in v)),
+                         f"層 {L['id']} の casters の {k}（足もとの場所）は、画面の割合（0〜1）でなく、元の絵の px の [横, 縦]", v)
         need(unset(an) or isinstance(an, list), 'anim は、[{"layer": "層の名前", "prop": "x", ...}, ...] の並び', an)
         for n, A in enumerate([] if unset(an) else an, 1):
             many = isinstance(A, dict) and A.get("layers")

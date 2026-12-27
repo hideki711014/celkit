@@ -53,7 +53,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .previz import shot_frames
-from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, tell_small, write_json
+from .util import Before, Steps, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, tell_small, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -141,12 +141,14 @@ KEYS_FIRST = "先に python -m celkit previz <場面> --keys を動かしてく�
 
 def key_sheet(out: Path, sheet: str, box: bool = False) -> dict:
     """原画の下絵の紙の控え（keys/<紙>_sheet.json）。読めないか、中の 1 枚ごとの記録が欠けていれば、作り直し方を知らせて止まる。
-    box: 紙の中の場所（x・y・w・h）も使うとき"""
+    box: 紙の中の場所（紙の size と、ます目の x・y・w・h）も使うとき"""
     p = out / "keys" / f"{sheet}_sheet.json"
     S = read_kept(p, REMAKE, need=("size", "cells"))
-    whole = lambda c: isinstance(c, dict) and is_num(c.get("i")) and isinstance(c.get("name"), str) and (not box or all(is_num(c.get(k)) for k in "xywh"))
-    if not isinstance(S["cells"], list) or not all(map(whole, S["cells"])) or box and not (isinstance(S["size"], list) and len(S["size"]) == 2 and all(map(is_num, S["size"]))):
-        raise SystemExit(f"{p} が読めません（絵 1 枚ごとの記録が欠けています）。{REMAKE}")
+    plus = lambda *v: all(is_num(x) and x > 0 for x in v)
+    whole = lambda c: isinstance(c, dict) and is_num(c.get("i")) and isinstance(c.get("name"), str) and (
+        not box or is_num(c.get("x")) and is_num(c.get("y")) and plus(c.get("w"), c.get("h")))
+    if not isinstance(S["cells"], list) or not all(map(whole, S["cells"])) or box and not (isinstance(S["size"], list) and len(S["size"]) == 2 and plus(*S["size"])):
+        raise SystemExit(f"{p} が読めません（絵 1 枚ごとの記録が、欠けているか、こわれています）。{REMAKE}")
     return S
 
 
@@ -656,6 +658,32 @@ def film_layers(cfg: dict, over: list, seq: dict, file: str, name: str, path: Pa
     return res
 
 
+def undrawn(art: Path, out: Path, name: str, rows: list) -> list:
+    """絵の並び rows（douga_seq の 1 カット分）のうち、まだない絵: [(コマ, 名前), …]。
+    中割りは、下絵の紙を作った間だけを数える（中割りを描かない作品もある）"""
+    ends = [nm for _, nm in rows if re.search(r"k\d+$", nm)]
+    begun, a = set(), None
+    for _, nm in rows:
+        if nm in ends:
+            a = nm
+        elif a and a != ends[-1] and (out / "inbetween" / f"{a}-{ends[ends.index(a) + 1]}_sheet.json").exists():
+            begun.add(nm)
+    return [(i, nm) for i, nm in rows if (nm in ends or nm in begun) and not (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
+
+
+def tell_undrawn(art: Path, out: Path, name: str, cut: str, rows: list, n: int, first: str = "背景だけ") -> str:
+    """まだない絵があるまま、カット cut（n コマ）を書き出すときの知らせ（そろっていれば空）。first: 1 枚目の絵が出るまでに写る物"""
+    lost = undrawn(art, out, name, rows)
+    if not lost:
+        return ""
+    head = min((i for i, nm in rows if (art / "src" / "draw" / f"{name}_{nm}.png").exists()), default=n)      # 絵が出はじめるコマ
+    names = "・".join(nm[len(cut):] for _, nm in lost[:6]) + ("、ほか" if len(lost) > 6 else "")
+    late = head > lost[0][0]                           # いちばん前の絵がない
+    return (f"{cut}: まだない絵が {len(lost)} 枚あります（{names}。art/src/draw/{name}_<絵>.png）。"
+            + (f"コマ {lost[0][0]}〜{head - 1} は{first}になります" if late else "")
+            + ("" if late and all(i < head for i, _ in lost) else ("。ほかは、" if late else "") + "次の絵が出るまで、前の絵のまま写します"))
+
+
 def tell_film(art: Path, out: Path, cfg: dict, name: str, seq: dict | None = None) -> None:
     """描いて置いた絵（原画と中割り。seq は douga_seq の並び）を film で重ねる層を書いて、知らせる（previz --edit でつなぐ場面では、要らない）"""
     from .previz_bg import douga_seq
@@ -833,10 +861,14 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
         n = shot_frames(cut, fps)
         hold = int(round(float(cut.get("hold", 0)) * fps))
         cache, pcache, fcache = {}, {}, {}
+        if have and (note := tell_undrawn(art, out, name, cut["name"], seq[cut["name"]], n, "プリビズの人形")):
+            print(f"  {note}")
         dolls = [out / cut["name"] / f"{i:04d}.png" for i in range(n)]
         if not have or have[0][0] > 0:                 # 描いた絵がまだない所は、プリビズの人形のコマを見せる
             must_have(dolls[: have[0][0]] if have else dolls, f"{cut['name']} のプリビズのコマ", "先に python -m celkit previz <場面> を動かしてください")
+        step = Steps(cut["name"], n + hold)
         for i in range(n + hold):
+            step(i)
             ii = min(i, n - 1)
             ks = [x for x in have if x[0] <= ii]
             if ks:
@@ -942,6 +974,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     groups = sheet_groups(cfg, fps)
+    must_know(only, [*(g["cut"] for g in groups.values()), *groups], what="previz の keys（原画を置く時刻）")
+    must_know(redo, groups, "--redo", "previz の keys（原画の紙）")
     if only:
         groups = {k: v for k, v in groups.items() if k in only or v["cut"] in only}
     idx = {k: v for k, v in key_indices(cfg, fps).items() if k in {g["cut"] for g in groups.values()}}

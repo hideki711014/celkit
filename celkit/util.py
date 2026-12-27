@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 
 
@@ -184,9 +185,32 @@ def tell_small(p: Path, up: float, each: str = "", fix: str = "下書きには�
     return f"⚠ {Path(p).name} は {w}×{h}{each or ' '}なので、{where} {up:.1f} 倍に引きのばします（ぼけて見えます）。{again}"
 
 
+def must_know(asked, names, opt: str = "--only", what: str = "", more: str = "") -> None:
+    """--only・--redo（opt）に書いた名前 asked が、what の名前 names にあるか。なければ、ある名前を並べて止まる。
+    ここで止めないと、書きまちがえたとき、何もせずに終わったり、全部をやり直したりする"""
+    names = list(dict.fromkeys(names))
+    lost = [str(n) for n in dict.fromkeys(asked or []) if n not in names]
+    if lost:
+        raise SystemExit(f"{opt} の {'・'.join(lost)} が、{what}にありません（ある名前: {'・'.join(map(str, names[:40])) or 'なし'}{'、ほか' if len(names) > 40 else ''}）{more}")
+
+
+class Steps:
+    """長くかかる書き出しで、どこまで進んだかを知らせる。EVERY 秒ごとに 1 行（すぐ終わる物には、何も出さない）"""
+    EVERY = 10.0
+
+    def __init__(self, what: str, n: int):
+        self.what, self.n, self.at = what, n, time.monotonic()
+
+    def __call__(self, done: int) -> None:
+        now = time.monotonic()
+        if done < self.n and now - self.at >= self.EVERY:
+            print(f"    {self.what}: {done} / {self.n} コマ", flush=True)
+            self.at = now
+
+
 def hex_rgb(v, where: str = "色", eg: str = "#ffe4c8") -> tuple:
     """"#ffe4c8" の形の色 → (赤, 緑, 青)。0〜255"""
-    s = v.lstrip("#") if isinstance(v, str) else ""
+    s = v.removeprefix("#") if isinstance(v, str) else ""
     if not re.fullmatch("[0-9a-fA-F]{6}", s):
         raise SystemExit(f"{where} は、\"{eg}\" のように、# と 6 桁で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
     return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))

@@ -34,7 +34,7 @@ from scipy import ndimage
 
 from . import nb3
 from .art import own_alpha
-from .util import Before, read_json, read_kept, write_json
+from .util import Before, must_know, read_json, read_kept, write_json
 
 CUTOUT_PROMPT = ("Remove the flat green background and isolate everything else on a transparent background. "
                  "Keep the drawing exactly as it is: every line, color, position and size unchanged. "
@@ -121,8 +121,10 @@ def cutout_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | 
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     pick = lambda t, names: names and (t["name"] in names or t["group"] in names or "all" in names)
-    todo = []
-    for t in _cutout_targets(art, spec):
+    todo, every = [], _cutout_targets(art, spec)
+    for opt, names in (("--only", only), ("--redo", redo)) if every else ():
+        must_know(names, [*(n for t in every for n in (t["name"], t["group"])), "all"], opt, '切り抜く絵（"key": "nb3"）')
+    for t in every:
         if only and not pick(t, only):
             continue
         done = cutout_path(art, t["src"]).is_file()
@@ -131,7 +133,7 @@ def cutout_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | 
             continue
         todo.append(t)
     if not todo:
-        if not _cutout_targets(art, spec):
+        if not every:
             print("  切り抜く絵はありません（art.json の cels・poses に \"key\": \"nb3\" を書くと切り抜きます）")
         return
     print(f"  Nano Banana 3 で {len(todo)} 枚切り抜きます（1 枚およそ 0.06 ドル、20〜40 秒）")
@@ -184,7 +186,10 @@ def faces_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     hit = lambda names, F, k: names and (F["name"] in names or f"{F['name']}.{k}" in names or "all" in names)
-    todo = []
+    todo, mine = [], [F for F in spec.get("faces", []) if F.get("redraw")]
+    if mine:
+        must_know(only, [*(F["name"] for F in mine), "all"], what="描き直す所（faces の redraw）")
+        must_know(redo, [*(n for F in mine for n in (F["name"], *(f"{F['name']}.{k}" for k in F["redraw"]))), "all"], "--redo", "描き直す所（faces の redraw）")
     for F in spec.get("faces", []):
         if not F.get("redraw") or (only and not hit(only, F, "")):
             continue
@@ -314,6 +319,8 @@ def split_run(scene_dir: str, only: list[str] | None = None, redo: list[str] | N
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
     todo = []
+    for opt, names in (("--only", only), ("--redo", redo)) if spec.get("splits") else ():
+        must_know(names, [*(S["name"] for S in spec["splits"]), "all"], opt, "層に分ける絵（splits）")
     for S in spec.get("splits", []):
         if only and S["name"] not in only and "all" not in only:
             continue

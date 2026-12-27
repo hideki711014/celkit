@@ -34,7 +34,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, write_json
+from .util import Before, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
                           draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, off_pitch, old_times, out_of_step,
                           raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_up, tell_wide, tell_yet, trail_words, view_words)
@@ -282,8 +282,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         raise SystemExit("原画の紙がありません。先に --keys で下絵の紙を作り、原画を描かせて置いてください（--keys --nb3、か Google Flow で描かせて --keys --place）")
     need_sheets(cfg, out, only)
     gaps = gaps_of(cfg, key_sheets, step)
+    names = [f"{a['name']}-{b['name']}" for S in key_sheets.values() for a, b in zip(S["cells"], S["cells"][1:])]
+    must_know(redo, names, "--redo", "原画の間")
     if only:
-        names = [f"{a['name']}-{b['name']}" for S in key_sheets.values() for a, b in zip(S["cells"], S["cells"][1:])]
         lost = [o for o in only if o not in mine and o not in names]
         if lost:
             raise SystemExit(f"--only の {'・'.join(lost)} という原画の間はありません（ある間: {'・'.join(names)}）")
@@ -324,7 +325,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             return
         job = {**person(art, cfg), "fps": fps, "size": [W, H],
                "out": str(out), "only": None, "cuts": cfg["cuts"], "grid": cfg.get("grid", 0.5), "keys": stale,
-               "keys_dir": "inbetween", "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
+               "keys_dir": "inbetween", "what": "間の絵の下絵", "overscan": cfg.get("overscan", 1.6), "motion_loop": bool(cfg.get("motion_loop")),
                "props": cfg.get("props"), "floor": cfg.get("floor", True)}   # 手に持つ物（ばちなど）は、原画の下絵と同じく中割りの人形にも写す
         print(f"  間の絵の人形を写す: " + "、".join(f"{k} {len(v)} 枚" for k, v in stale.items()))
         had = {k: v for k, v in had.items() if k not in stale}

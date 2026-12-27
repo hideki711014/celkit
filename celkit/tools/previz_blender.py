@@ -695,7 +695,7 @@ if job.get("keys"):
             sc.render.filepath = os.path.join(kd, f"{cut['name']}_{i:04d}.png")
             bpy.ops.render.render(write_still=True)
         meta["cuts"][cut["name"]] = rows
-        say(f"{cut['name']}: 原画の下絵 {len(rows)} 枚")
+        say(f"{cut['name']}: {job.get('what', '原画の下絵')} {len(rows)} 枚")
     kp = os.path.join(kd, "keys.json")
     if os.path.exists(kp):   # 写さなかったカットは前のまま残す（--only）
         old = json.load(open(kp, encoding="utf-8"))

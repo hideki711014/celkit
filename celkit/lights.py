@@ -46,7 +46,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import is_num, read_json, tell_small, write_json
+from .util import is_num, must_know, read_json, tell_small, write_json
 
 LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
@@ -409,6 +409,14 @@ def check_spec(art: Path, name: str, s: dict) -> None:
         if not (isinstance(v, list) and len(v) == n and all(map(ok, v)) if n else ok(v)):
             bad(f"{k} は、{kind}{f' {n} つを [ ] に並べて' if n else 'で'}書きます（いまは {json.dumps(v, ensure_ascii=False)}）")
     pos, whole = (lambda x: is_num(x) and x > 0), (lambda x: type(x) is int)
+    ratio = []                                         # 画面の割合（0〜1）で書いてある所。px として読むと、画面の左上のすみになる
+
+    def px(k, v, n):
+        """場所 v が割合でないか。n: 割合だったときに掛ける、画面の大きさ（v と同じ形）"""
+        a, b = (v, n) if isinstance(v, list) else ([v], [n])
+        if min(W, H) >= 100 and all(abs(x) <= 2 for x in a) and any(x % 1 for x in a):
+            now = [round(x * y) for x, y in zip(a, b)]
+            ratio.append(f"{k} は {json.dumps(v)}（割合のつもりなら {json.dumps(now if isinstance(v, list) else now[0])}）")
 
     def named(k, v, eg):
         if not isinstance(v, dict) or not v:
@@ -421,11 +429,14 @@ def check_spec(art: Path, name: str, s: dict) -> None:
         pic(k, v)
     if s.get("size"):
         num("size", s["size"], 2, lambda x: whole(x) and x > 0, "0 より大きい整数")
+    with Image.open(art / s["base"]) as im:
+        W, H = s.get("size") or im.size
     for g in ("at", "foot"):
         for k, v in named(g, s[g], f'"{g}": {{"lampL": [x, y]}}') if s.get(g) else ():
             if k not in s["off"]:
                 bad(f"{g} の {k} が、off にありません（あるのは {'・'.join(s['off'])}）")
             num(f"{g}.{k}", v, 2)
+            px(f"{g}.{k}", v, [W, H])
     for k in ("residual", "splitPower", "fill"):
         if s.get(k):
             num(k, s[k], 0, pos, "0 より大きい数")
@@ -435,18 +446,20 @@ def check_spec(art: Path, name: str, s: dict) -> None:
     if s.get("camera"):
         c = dict(named("camera", s["camera"], '"camera": {"height": 1.3, "horizon": 870, "focal": 2644}'))
         num("camera.horizon", c.get("horizon"))
+        px("camera.horizon", c["horizon"], H)
         for k in ("height", "focal") if s.get("foot") else ():
             num(f"camera.{k}", c.get(k), 0, pos, "0 より大きい数")
+        if is_num(c.get("focal")):
+            px("camera.focal", c["focal"], W)
         if "cx" in c:
             num("camera.cx", c["cx"])
-        for k, v in (s.get("foot") or {}).items():
-            if v[1] <= c["horizon"]:
-                bad(f"foot.{k}（灯りの真下の地面の点）は、地平線（camera.horizon の {c['horizon']}）より下に書きます（いまは {json.dumps(v)}）")
+            px("camera.cx", c["cx"], W)
     for k, v in named("split", s["split"], '"split": {"far": {"farL": [x, y], "farR": [x, y]}}') if s.get("split") else ():
         if k not in s["off"]:
             bad(f"split の {k} が、off にありません（あるのは {'・'.join(s['off'])}）")
         for t, p in named(f"split.{k}", v, '{"farL": [x, y], "farR": [x, y]}'):
             num(f"split.{k}.{t}", p, 2)
+            px(f"split.{k}.{t}", p, [W, H])
     if s.get("props"):
         p = dict(named("props", s["props"], '"props": {"plate": "src/light/plate.png", "items": {"armN": {"box": [x0, y0, x1, y1], "ground": 1135}}}'))
         pic("props.plate", p.get("plate"))
@@ -454,10 +467,18 @@ def check_spec(art: Path, name: str, s: dict) -> None:
             it = dict(named(f"props.items.{k}", it, '{"box": [x0, y0, x1, y1], "ground": 1135}'))
             num(f"props.items.{k}.box", it.get("box"), 4)
             num(f"props.items.{k}.ground", it.get("ground"))
+            px(f"props.items.{k}.box", it["box"], [W, H, W, H])
+            px(f"props.items.{k}.ground", it["ground"], H)
             if it.get("at"):
                 num(f"props.items.{k}.at", it["at"], 2)
+                px(f"props.items.{k}.at", it["at"], [W, H])
             if it.get("pivot", "left") not in ("left", "right"):
                 bad(f"props.items.{k}.pivot は left か right です（いまは {json.dumps(it['pivot'], ensure_ascii=False)}）")
+    if ratio:
+        bad(f"場所は、画面の割合（0〜1）でなく、書き出す大きさ（{W}×{H}）の px で書きます:\n" + "\n".join(f"  {r}" for r in ratio))
+    for k, v in (s.get("foot") or {}).items() if s.get("camera") else ():
+        if v[1] <= s["camera"]["horizon"]:
+            bad(f"foot.{k}（灯りの真下の地面の点）は、地平線（camera.horizon の {s['camera']['horizon']}）より下に書きます（いまは {json.dumps(v)}）")
 
 
 def run_set(art: Path, name: str, spec: dict) -> None:
@@ -625,7 +646,7 @@ def shown_wide(scene: Path, cfg: dict, name: str) -> tuple:
 
 
 def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
-    """元の絵と灯りを消した絵が小さくて、画面のはしが黒くなるか、大きく引きのばすなら、知らせる（大きさごとに 1 行）"""
+    """元の絵と灯りを消した絵が小さくて、画面のはしが黒くなるか、大きく引きのばすなら、知らせる（大きさごとに 1 行）。縦横比が違う絵も"""
     data = read_json(scene / "scene.json") if (scene / "scene.json").is_file() else {}
     page = [round(v) for v in (cfg["view"][2:] if cfg.get("view") else cfg.get("frame") or data.get("size") or [1920, 1080])]
     with Image.open(scene / "art" / spec["base"]) as im:
@@ -643,9 +664,13 @@ def tell_set(scene: Path, cfg: dict, name: str, spec: dict) -> None:
             wide, where = shown_wide(scene, {**cfg, "lights": {**cfg["lights"], name: {**spec, "size": page}}}, name)[0], "台紙いっぱいに書き出すと、画面で"
     for rel in dict.fromkeys([spec["base"], *spec["off"].values()]):
         with Image.open(scene / "art" / rel) as im:
-            by.setdefault(im.width, []).append(scene / "art" / rel)
-    for w, ps in by.items():
-        small = tell_small(ps[0], wide / w, f"（ほか {len(ps) - 1} 枚も同じ大きさ）" if len(ps) > 1 else "",
+            by.setdefault(im.size, []).append(scene / "art" / rel)
+    odd = [f"{p.name} は {a}×{b}" for (a, b), ps in by.items() for p in ps if abs(a / b * h / w - 1) > 0.03]
+    if odd:                                            # 縦と横を別々の倍率でのばすので、灯りや物の場所が元の絵とずれる
+        print(f"  ⚠ {name}: 書き出す大きさ（{w}×{h}）と縦横比が違う絵があります（{'・'.join(odd)}）。のばして合わせるので、形と場所が元の絵とずれます。同じ縦横比で描き直してください")
+    tall = wide * h / w
+    for (a, b), ps in by.items():
+        small = tell_small(ps[0], max(wide / a, tall / b), f"（ほか {len(ps) - 1} 枚も同じ大きさ）" if len(ps) > 1 else "",
                            "下書きには使えますが、仕上げは <4K>で描き直してください（元の絵と、灯りを消した絵の全部を、同じ大きさで）", where=where)
         if small:
             print(f"  {small}")
@@ -663,6 +688,7 @@ def run(scene_dir: str, only: list[str] | None = None) -> None:
             raise SystemExit(f"art.json の {where} は、[ ] の並びでなく、名前を付けて書きます: {eg}")
     if not spec and not people:
         raise SystemExit("art.json に \"lights\" も poses[].rims もありません")
+    must_know(only, [*spec, *(P["name"] for P in people), *(["rims"] if people else [])], what="lights の組と、poses の rims のある人")
     for name, s in spec.items():
         if only and name not in only:
             continue

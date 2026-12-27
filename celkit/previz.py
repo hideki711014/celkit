@@ -51,7 +51,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .util import is_num, read_json, write_json
+from .util import is_num, must_know, read_json, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_blender.py"
 
@@ -293,6 +293,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     cuts = cfg.get("cuts", [])
     if not cuts:
         raise SystemExit("previz の cuts がありません")
+    must_know(only, [c["name"] for c in cuts], what="previz の cuts ")
     job = {**person(art, cfg),
            "fps": cfg.get("fps", 24), "size": [W, H], "out": str(out), "only": only, "cuts": cuts,
            "grid": cfg.get("grid", 0.5), "motion_loop": bool(cfg.get("motion_loop")),

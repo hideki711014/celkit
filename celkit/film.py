@@ -75,7 +75,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import alpha_of, is_num, load_made, read_json, readable, save_made
+from .util import Steps, alpha_of, is_num, load_made, must_know, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -594,6 +594,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
         W, H = int(round(W * scale / 2) * 2), int(round(H * scale / 2) * 2)
     full = cfg.get("order") or list(cfg["cuts"])
     # カットの並び（名前, 何回目か）。同じカットを何度並べてもよいので、始まりの時刻は、名前でなく並びの順で持つ
+    must_know(only, full, what="film のカットの並び")
     order = [(c, full[:i + 1].count(c)) for i, c in enumerate(full) if not only or c in only]
     if only:                                          # 確かめるだけのときは、続けて同じカットを出さない
         order = [o for i, o in enumerate(order) if not i or o[0] != order[i - 1][0]]
@@ -671,7 +672,9 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     lum = []
     with Frames(tmp, W, H, fps) as pr:
         for c, k in zip(cuts, start):
+            step = Steps(c.name, c.n)
             for i in range(c.n):
+                step(i)
                 fr = c.frame(i)
                 lum.append(E.luma(fr))
                 pr.add((fr * 255 + 0.5).astype(np.uint8))

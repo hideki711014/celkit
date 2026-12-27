@@ -286,6 +286,27 @@ def check_lines(scene: Path, data: dict) -> None:
         print(f"  ⚠ 台本（scene.json の lines）が、声を作ったあとで変わっています: {diff}\n    声・口・字幕は、前の台本のまま撮ります。直した台本で撮るなら、先に voice と lipsync を動かしてください")
 
 
+def need_made(scene: Path, data: dict, view: str = "") -> None:
+    """撮る前に作っておく物が、そろっているか。ブラウザを開いてからだと、ページの読み込みの失敗（404）にしか見えない。
+    台詞のない場面では、長さを決める無音の声と、目の動きを、ここで作る（お金はかからない）"""
+    cels, sheet = scene / "art" / "cels" / "index.json", scene / "build" / "timesheet.json"
+    if not cels.is_file():
+        raise SystemExit(f"絵の一覧 {cels} がありません。先に python -m celkit art {scene} を動かしてください")
+    for L in {**data, **((data.get("views") or {}).get(view) or {})}.get("layers") or []:
+        meta = scene / "art" / "lights" / str(L.get("set") or L.get("id")) / "meta.json"
+        if L.get("type") == "lights" and not meta.is_file():
+            raise SystemExit(f"層 {L.get('id')} の灯りの絵 {meta} がありません。先に python -m celkit lights {scene} を動かしてください")
+    if sheet.is_file():
+        return
+    if data.get("lines"):
+        voice = "" if (scene / "build" / "lines.json").is_file() else f"python -m celkit voice {scene} を、そのあとに "
+        raise SystemExit(f"口と目の動き {sheet} がありません。先に {voice}python -m celkit lipsync {scene} を動かしてください")
+    print("  台詞のない場面なので、長さを決める無音の声と、目の動きを先に作ります（voice と lipsync を動かすのと同じ。お金はかかりません）")
+    from . import lipsync, voice
+    voice.run(str(scene))
+    lipsync.run(str(scene))
+
+
 def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
@@ -293,6 +314,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
+    need_made(scene, data, view)
     check_lines(scene, data)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])
@@ -366,6 +388,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
     scene = Path(scene_dir).resolve()
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
+    need_made(scene, data, view)
     check_lines(scene, data)
     warn_rig(scene, data)
     W, H = data.get("size", [1920, 1080])

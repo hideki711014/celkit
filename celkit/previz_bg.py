@@ -72,7 +72,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import cam_moves, load_cfg, run_blender, shot_frames
-from .util import Before, in_order, is_num, lacking, made_from, must_have, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
+from .util import Before, in_order, is_num, lacking, made_from, must_have, must_know, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -798,9 +798,9 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
     pans = B.get("pans") or {}
     check_pans(pans, fps)
     known = list(dict.fromkeys([c["name"] for c in cfg.get("cuts") or []] + list(pans)))
-    lost = [n for n in only or [] if n not in known]
-    if lost:
-        raise SystemExit(f"--only の {'・'.join(lost)} がありません（ある名前: {'・'.join(known)}）")
+    must_know(only, known, what="previz の cuts と bg の pans ")
+    rooms = list(B.get("rooms") or {})                 # 部屋の絵の名前（<部屋>_<絵>）は、部屋の絵を数えたあとで確かめる（previz_room）
+    must_know([n for n in redo or [] if not any(n.startswith(f"{r}_") for r in rooms)], [*known, *(f"{r}_<絵>" for r in rooms)], "--redo", "背景の名前")
     B = {**B, "pans": {k: v for k, v in pans.items() if not only or k in only}}
     same = [c["name"] for c in cfg.get("cuts") or [] if c["name"] in pans]
     if same:                                           # 同じ名前だと、下絵 <名前>_layout.png を互いに上書きする

@@ -84,7 +84,7 @@ from . import checks, effects as EF
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
-from .util import alpha_of, drop, hex_rgb, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
+from .util import Steps, alpha_of, drop, hex_rgb, is_num, load_made, must_have, must_know, open_image, print_of, read_kept, save_made, unmark, write_json
 from .previz_finish import cam_pose, cam_tb
 from .previz_keys import tell_sheets
 
@@ -1133,6 +1133,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
     film = E.get("film") or [c["name"] for c in cfg["cuts"]]
+    must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
     from . import sfx
     used = [sp for n, sp in (E.get("cuts") or {}).items() if n in film and (not only or n in only)]
     used += [v for G in (E.get("try") or {}).values() if not only or G["cut"] in only for v in G["variants"].values()]
@@ -1143,6 +1144,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+    if cfg.get("finish"):
+        print("  finish に書いた人物の色・ふちの光・床の影は、--edit の動画には入りません（--finish の動画だけに入ります）")
     for n, sp in ((n, _spec_for(E, n)) for n in shown):          # 絵の枚数が足りないまま、尺をのばしていないか
         for who, s in [("", sp.get("sheet")), *((f" の {o.get('name')}", o.get("sheet")) for o in sp.get("others") or [])]:
             if s:
@@ -1221,8 +1224,10 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             sl = re.sub(r"[\\/:*?\"<>| ]+", "_", lab)
             tmp = ed / f"_try_{safe}_{sl}.mp4"
             small[lab] = []
+            step = Steps(f"{gname} の {lab}", e.n)
             with Frames(tmp, W, H, fps) as pr:
                 for i in range(e.n):
+                    step(i)
                     px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
                     pr.add(px)
                     small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
@@ -1230,8 +1235,10 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         # 並べた 1 画面（左上・右上・左下 = 案、右下 = 露出の表）。音なし。最後のコマで止めて 0.5 秒
         f_lab = _font(30)
         hold = fps // 2
+        step = Steps(f"{gname} の並べた画面", n + hold)
         with Frames(ed / f"try_{safe}.mp4", W, H, fps) as pr:
             for i in range(n + hold):
+                step(i)
                 ii = min(i, n - 1)
                 canvas = Image.new("RGB", (W, H), (12, 12, 14))
                 for pi, (lab, e) in enumerate(eds[:3]):
@@ -1246,6 +1253,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
 
     # ---- つないだ 1 本
     names = [nm for nm in film if not only or nm in only]
+    if not names:
+        print(f"  {'・'.join(only)} は edit の film に入れていないので、つないだ 1 本は作りません")
+        return
     if dry:
         for nm in names:
             if (E.get("cuts") or {}).get(nm, {}).get("follow"):
@@ -1262,8 +1272,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         for nm in names:
             sp = (E.get("cuts") or {}).get(nm) or {}
             if sp.get("follow"):
-                k = 0
+                k, step = 0, Steps(nm, len(read_kept(out / "bg" / f"{sp['follow']}_follow.json").get("travel") or []))
                 for fr in follow_iter(nm):
+                    step(k)
                     lum.append(EF.luma(fr))
                     pr.add((fr * 255 + 0.5).astype(np.uint8))
                     k += 1
@@ -1272,7 +1283,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                 print(f"  {nm}: {k} コマ（層を流す）")
             else:
                 e = editor(nm)
+                step = Steps(nm, e.n)
                 for i in range(e.n):
+                    step(i)
                     fr = e.frame(i)
                     lum.append(EF.luma(fr))
                     pr.add((fr * 255 + 0.5).astype(np.uint8))

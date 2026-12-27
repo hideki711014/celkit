@@ -58,7 +58,7 @@ import numpy as np
 from PIL import Image
 
 from .checks import timing
-from .util import Before, half, in_order, is_num, open_image, print_of, read_json, save_image, swap_in, tell_small, write_json
+from .util import Before, half, in_order, is_num, must_know, open_image, print_of, read_json, save_image, swap_in, tell_small, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -1824,6 +1824,10 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
     # 入れかえるときは、前の絵を src/before/ に写す。again は、描き直す元の絵（raw）
     gone, again, asked, before = set(), set(), {}, Before(art)
     want = set(only) if only else None
+    can_ask = [n for P in people for n in [*_drawn_names(P["draw"]), *(S["name"] for S in [*_move_specs(P["draw"]), *_cycle_specs(P["draw"])])]]
+    short = [n[len(P["name"]) + 1:] for n in only or [] if n not in can_ask for P in people if n.startswith(P["name"] + "_") and n[len(P["name"]) + 1:] in can_ask]
+    must_know([n for n in only or [] if not any(n in P["cels"] for P in people)], can_ask, what="draw で描く絵",
+              more=f"。--only には、人の名前を付けずに書きます: {'・'.join(dict.fromkeys(short))}" if short else "")
     for name in redo or []:  # 描き直す（"neko_look" のように 人_ポーズ。紙は woman_stand_sheet・hikari_walk_s1）
         hit = False
         for P in people:

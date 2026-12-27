@@ -47,7 +47,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .util import read_json
+from .util import must_know, read_json
 
 # 歩き方の既定。長さは背の高さ H に対して、角度は度、時間は 1 回り（2 歩）に対して
 WALK = {
@@ -646,6 +646,7 @@ def run(scene_dir: str, only: list[str] | None = None) -> None:
     frame = tuple(spec["frame"])
     out = art / "src" / "draw"
     out.mkdir(parents=True, exist_ok=True)
+    must_know(only, [n for Pz in spec.get("poses", []) for name, _ in cycles(Pz.get("draw") or {}) for n in (Pz["name"], f"{Pz['name']}_{name}")], what="部品で動かす絵（draw.cycles の puppet）")
     for Pz in spec.get("poses", []):
         for name, C in cycles(Pz.get("draw") or {}):
             if only and f"{Pz['name']}_{name}" not in only and Pz["name"] not in only:
