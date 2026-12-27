@@ -43,13 +43,15 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .util import Before, lacking, must_have, open_image, print_of, read_kept, write_json
+from .previz import shot_frames
+from .util import Before, in_order, is_num, lacking, must_have, open_image, print_of, read_kept, write_json
 
 SHEET_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9"]
 SHEET_LONG = 2560      # 渡す下絵の紙の長い辺（px）
@@ -86,25 +88,31 @@ def name_tag(d: ImageDraw.ImageDraw, x: float, y: float, text: str, room: float,
     d.text((x, y), text, fill=(0, 0, 0), font=font if w <= room else _font(max(12, int(size * room / w))))
 
 
+def sheet_names(cfg: dict) -> list[str]:
+    """keys に書いてある紙の名前（c3・c3@2 …）を、カットと番号の順に"""
+    def order(k):
+        cut, at, part = k.partition("@")
+        if at and not re.fullmatch(r"[0-9]+", part):
+            raise SystemExit(f"keys の {k}: あとから足す紙は「カット@2」のように番号で書く")
+        return (cut, int(part or 1))
+    return sorted(cfg.get("keys") or {}, key=order)
+
+
 def sheet_groups(cfg: dict, fps: int) -> dict:
     """原画の紙ごとの、カットとコマ: {紙: {"cut": カット, "idx": [カットの中のコマ…], "first": 最初の原画の番号}}。
     keys の "c3@2" は、カット c3 にあとから足した原画の 2 枚目の紙（了承した 1 枚目の紙を描き直さずに足すため）"""
     cuts = {c["name"]: c for c in cfg["cuts"]}
-    keys = cfg.get("keys") or {}
-
-    def order(k):
-        cut, _, part = k.partition("@")
-        return (cut, int(part or 1))
     out, used = {}, {}
-    for k in sorted(keys, key=order):
-        cut, _, part = k.partition("@")
+    for k in sheet_names(cfg):
+        cut, ts = k.partition("@")[0], cfg["keys"][k]
         if cut not in cuts:
             raise SystemExit(f"keys の {k}: カット {cut} がありません")
-        if part and not part.isdigit():
-            raise SystemExit(f"keys の {k}: あとから足す紙は「カット@2」のように番号で書く")
+        if not isinstance(ts, list) or not ts or not all(map(is_num, ts)):
+            raise SystemExit(f"keys の {k}: 原画を置く時刻（秒）を、[0.0, 0.5] のように数で並べて書いてください（いまは {json.dumps(ts, ensure_ascii=False)}）")
         c = cuts[cut]
-        n = max(1, round((c["to"] - c["from"]) * fps))
-        idx = sorted({min(n - 1, max(0, round((t - c["from"]) * fps))) for t in keys[k]})
+        # 人形を写すコマ（tools/previz_blender.py の cut_span）と同じく、動きの頭から数えたコマ番号で数える。秒の差をまるめると、秒が小数のカットで 1 コマずれる
+        n, first = shot_frames(c, fps), round(c["from"] * fps)
+        idx = sorted({min(n - 1, max(0, round(t * fps) - first)) for t in ts})
         dup = set(idx) & used.get(cut, set())
         if dup:
             raise SystemExit(f"keys の {k}: 同じカットのほかの紙と同じコマがあります（{sorted(dup)}）")
@@ -123,15 +131,16 @@ def key_indices(cfg: dict, fps: int) -> dict:
 
 def load_key_sheets(cfg: dict, out: Path) -> dict:
     """カットごとの原画（足した紙 c3@2 などもまとめて、コマの順）: {カット: {"cut", "cells": [...（"sheet" つき）]}}。
-    原画の並びを読む所（中割り・下見・原画撮）は、これを使う"""
+    原画の並びを読む所（中割り・下見・原画撮）は、これを使う。keys から消した紙は、フォルダに残っていても使わない"""
     kd = out / "keys"
     res = {}
     for c in cfg["cuts"]:
         cells = []
-        for p in [kd / f"{c['name']}_sheet.json", *sorted(kd.glob(f"{c['name']}@*_sheet.json"))]:
-            if p.exists():
+        for k in sheet_names(cfg):
+            p = kd / f"{k}_sheet.json"
+            if k.partition("@")[0] == c["name"] and p.exists():
                 S = read_kept(p, "python -m celkit previz <場面> --keys を動かすと、作り直します")
-                cells += [{**x, "sheet": S.get("sheet", c["name"])} for x in S["cells"]]
+                cells += [{**x, "sheet": k} for x in S["cells"]]
         if cells:
             res[c["name"]] = {"cut": c["name"], "cells": sorted(cells, key=lambda x: x["i"])}
     return res
@@ -323,12 +332,14 @@ def need_model(art: Path, D: dict) -> Path:
     return art / D["model"]
 
 
-def earlier_raw(art: Path, name: str, S: dict) -> Path | None:
-    """足した紙（c3@2）のとき、同じカットの前の紙の描けた原画（4K の清書があればそれ）。絵柄と大きさをそろえるために渡す"""
-    cut, _, part = S.get("sheet", S["cut"]).partition("@")
-    if not part:
+def earlier_raw(art: Path, name: str, S: dict, cfg: dict) -> Path | None:
+    """足した紙（c3@2）のとき、同じカットの前の紙の描けた原画（4K の清書があればそれ）。絵柄と大きさをそろえるために渡す。
+    前の紙は、いまの keys にあるものから選ぶ（消した紙の絵は、見本にしない）"""
+    same = [k for k in sheet_names(cfg) if k.partition("@")[0] == S["cut"]]
+    n = same.index(S.get("sheet", S["cut"]))
+    if not n:
         return None
-    prev = cut if int(part) == 2 else f"{cut}@{int(part) - 1}"
+    prev = same[n - 1]
     raw = art / "src" / "draw" / "raw" / f"{name}_{prev}_keys_4k.png"
     if not raw.exists():
         raw = raw.with_name(f"{name}_{prev}_keys.png")
@@ -474,7 +485,7 @@ def film_layers(cfg: dict, over: list, seq: dict, file: str, name: str, path: Pa
     for c in cfg["cuts"]:
         rows = seq.get(c["name"])
         if rows:
-            n = max(1, round((c["to"] - c["from"]) * fps)) + int(round(float(c.get("hold", 0)) * fps))
+            n = shot_frames(c, fps) + int(round(float(c.get("hold", 0)) * fps))
             res[c["name"]] = {"frames": n, "layers": [{"name": name, "file": file.replace("<カット>", c["name"]), "width": round(over[0] / W, 4),
                                                        "sheet": sheet_text(sorted(rows), n)}]}
     if res:
@@ -628,7 +639,7 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     seq: {カット: [(カットの中のコマ, 絵の名前), …]}（絵は art/src/draw/<name>_<絵の名前>.png、まわりを広げた台紙）
     bg: (カット, コマ) → 背景の絵（Path か None）。あれば、絵の緑を抜いて背景に重ねる。labels・clicks_on で字と音を消せる
     fg: (カット, コマ) → 人物より手前の物の絵（透明度つきの Path か None）。あれば、描いた絵の上に重ねる"""
-    from .previz import _beat_times, _clicks, shot_frames
+    from .previz import _beat_times, _clicks
     from .render import write_movie
     fps = int(cfg.get("fps", 24))
     meta = read_kept(out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください")
@@ -645,10 +656,10 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
     idx, clicks, t0 = 0, [], 0.0
     for cut in cfg["cuts"]:
         have = sorted((i, nm) for i, nm in seq.get(cut["name"], []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists())
-        n = max(1, round((cut["to"] - cut["from"]) * fps))
+        n = shot_frames(cut, fps)
         hold = int(round(float(cut.get("hold", 0)) * fps))
         cache, pcache, fcache = {}, {}, {}
-        dolls = [out / cut["name"] / f"{i:04d}.png" for i in range(shot_frames(cut, fps))]
+        dolls = [out / cut["name"] / f"{i:04d}.png" for i in range(n)]
         if not have or have[0][0] > 0:                 # 描いた絵がまだない所は、プリビズの人形のコマを見せる
             must_have(dolls[: have[0][0]] if have else dolls, f"{cut['name']} のプリビズのコマ", "先に python -m celkit previz <場面> を動かしてください")
         for i in range(n + hold):
@@ -798,7 +809,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     report, before, yet, wrong = {}, Before(art), [], []
     for cname, S in sheets.items():
         guide = out / "keys" / f"{cname}_sheet.png"
-        prev = earlier_raw(art, name, S)
+        prev = earlier_raw(art, name, S, cfg)
         prompt = key_prompt(D, S, earlier=prev is not None)
         raw = raw_sheet(art, name, f"{cname}_keys")
         if put and not raw.exists():
@@ -816,7 +827,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                 im3.thumbnail((2560, 2560), Image.LANCZOS)
                 im3.save(kit / "image3_earlier.png")
             (kit / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
-            print(f"  {cname}: 渡す絵と文 → {kit}（image1 から順に、prompt.txt。縦横比は {S['aspect']}）\n"
+            print(f"  {cname}: 渡す絵と文 → {kit}（{in_order(kit)}。縦横比は {S['aspect']}）\n"
                   f"    Google Flow の Nano Banana 3 で描かせたら、出た絵を {raw} に置いて、--keys --place で切り分ける（{JPG_NOTE}）")
             continue
         if clean and not raw.exists():

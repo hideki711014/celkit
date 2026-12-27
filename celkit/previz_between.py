@@ -33,13 +33,21 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .util import Before, lacking, must_have, read_kept, write_json
+from .util import Before, in_order, is_num, lacking, must_have, open_image, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, doll_files, doll_mask, doll_sigs,
                           draw_of, load_key_sheets, measure, misfit, name_tag, need_model, raw_sheet, same_doll, seq_movie, tell_film, tell_yet, trail_words, view_words)
 
 
+def step_of(v) -> int:
+    """previz.inbetween.step（何コマごとに絵を替えるか）"""
+    if not is_num(v) or v < 1 or v != int(v):
+        raise SystemExit(f"previz の inbetween の step（何コマごとに絵を替えるか）は、2 や 3 のように、1 以上の整数で書いてください（いまは {json.dumps(v, ensure_ascii=False)}）")
+    return int(v)
+
+
 def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
     """原画の間ごとの、間の絵のコマ。previz.inbetween.frames に間の名前で書いた所は、そのコマにする"""
+    step = step_of(step)
     fix = (cfg.get("inbetween") or {}).get("frames") or {}
     out, seen = [], set()
     for c in cfg["cuts"]:
@@ -50,7 +58,9 @@ def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
             name = f"{A['name']}-{B['name']}"
             seen.add(name)
             if name in fix:
-                ib = sorted(int(i) for i in fix[name])
+                if not isinstance(fix[name], list) or not all(is_num(i) and i == int(i) for i in fix[name]):
+                    raise SystemExit(f"previz.inbetween.frames の {name}: 描くコマを、[31, 33] のように整数で並べて書いてください（いまは {json.dumps(fix[name], ensure_ascii=False)}）")
+                ib = sorted({int(i) for i in fix[name]})
                 bad = [i for i in ib if not A["i"] < i < B["i"]]
                 if bad:
                     raise SystemExit(f"previz.inbetween.frames の {name}: コマ {bad} が原画の間（{A['i']} より後、{B['i']} より前）にない")
@@ -72,23 +82,15 @@ def _rgba_from_green(p: Path) -> Image.Image:
     return Image.fromarray(np.dstack([im, a]), "RGBA")
 
 
-def hires_key(art: Path, out: Path, name: str, key: str) -> np.ndarray | None:
-    """原画のいちばん細かい絵（4K の清書の紙から、そのます目を切り出す。緑の背景）"""
-    cut = key.split("k")[0]
-    kd = out / "keys"
-    for p in [kd / f"{cut}_sheet.json", *sorted(kd.glob(f"{cut}@*_sheet.json"))]:   # 足した紙（c3@2）にあることもある
-        S = {"cells": [], **read_kept(p)}
-        c = next((x for x in S["cells"] if x["name"] == key), None)
-        if c:
-            break
-    else:
-        return None
-    sheet = S.get("sheet", cut)
-    raw = art / "src" / "draw" / "raw" / f"{name}_{sheet}_keys_4k.png"
+def hires_key(art: Path, out: Path, name: str, c: dict, box: list) -> np.ndarray:
+    """原画 c（load_key_sheets の 1 枚）の、いちばん細かい絵（緑の背景）: 描けた紙（清書があれば清書）から、そのます目を切り出す。
+    紙が手元にないか、いまの下絵の紙と縦横比が違うときは、置いた原画から、中割りの紙と同じ窓 box を切り出す"""
+    raw = raw_sheet(art, name, f"{c['sheet']}_keys_4k")
     if not raw.exists():
-        raw = raw.with_name(f"{name}_{sheet}_keys.png")
-    if not raw.exists():
-        return None
+        raw = raw_sheet(art, name, f"{c['sheet']}_keys")
+    S = read_kept(out / "keys" / f"{c['sheet']}_sheet.json")
+    if not raw.exists() or misfit(S, raw):
+        return np.array(open_image(art / "src" / "draw" / f"{name}_{c['name']}.png").convert("RGB").crop(tuple(box)))
     im = Image.open(raw).convert("RGB")
     rx, ry = im.width / S["size"][0], im.height / S["size"][1]
     return np.array(im.crop((round(c["x"] * rx), round(c["y"] * ry), round((c["x"] + c["w"]) * rx), round((c["y"] + c["h"]) * ry))))
@@ -235,7 +237,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     out = art / "src" / "previz"
     D = draw_of(cfg)
     name = D["name"]
-    step = int((cfg.get("inbetween") or {}).get("step", 3))
+    step = step_of((cfg.get("inbetween") or {}).get("step", 3))
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
     key_sheets = load_key_sheets(cfg, out)
@@ -308,11 +310,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             shutil.copy(model, kit / ("image1_model" + model.suffix))
             shutil.copy(ib_dir / f"{G['name']}_sheet.png", kit / "image2_guide.png")
             for j, k in enumerate((G["a"], G["b"])):
-                hk = hires_key(art, out, name, k["name"])
-                if hk is not None:
-                    Image.fromarray(hk).save(kit / f"image{3 + j}_{k['name']}.png")
+                Image.fromarray(hires_key(art, out, name, k, S["box"])).save(kit / f"image{3 + j}_{k['name']}.png")
             (kit / "prompt.txt").write_text(ib_prompt(D, S) + "\n", encoding="utf-8")
-            print(f"  {G['name']}: 渡す絵と文 → {kit}（image1 から順に、prompt.txt。縦横比は {S['aspect']}、大きさは 4K）\n"
+            print(f"  {G['name']}: 渡す絵と文 → {kit}（{in_order(kit)}。縦横比は {S['aspect']}、大きさは 4K）\n"
                   f"    Google Flow の Nano Banana 3 で描かせたら、出た絵を {raw_sheet(art, name, G['name'] + '_ib_4k')} に置く")
         print(f"  紙がそろったら --inbetween --place で切り分ける（{JPG_NOTE}）。API で描かせると（--inbetween --nb3）、およそ {0.21 * len(gaps):.2f} ドル（{len(gaps)} 枚）")
         return
@@ -332,8 +332,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         if down["why"]:
             return G, None, None, down["why"]
         prompt = ib_prompt(D, S)
-        hk = [hires_key(art, out, name, k["name"]) for k in (G["a"], G["b"])]
-        imgs = [model.read_bytes(), (ib_dir / f"{G['name']}_sheet.png").read_bytes()] + [NB3.png_bytes(Image.fromarray(x)) for x in hk if x is not None]
+        imgs = [model.read_bytes(), (ib_dir / f"{G['name']}_sheet.png").read_bytes(),
+                *(NB3.png_bytes(Image.fromarray(hires_key(art, out, name, k, S["box"]))) for k in (G["a"], G["b"]))]
         try:
             ims, usage = NB3.generate(prompt, imgs, size="4K", aspect=S["aspect"], thinking=NB3_THINKING)
         except SystemExit as e:

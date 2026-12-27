@@ -151,7 +151,6 @@ class Pictures:
         self.scene, self.art = scene, scene / "art"
         self.dir = self.art / "src" / "film" / "_cache"
         self.mem: OrderedDict = OrderedDict()
-        self.solid: set = set()              # 地を抜かずに使う絵（層に solid と書いた物）
 
     def path(self, f: str) -> Path:
         p = self.art / f
@@ -187,10 +186,11 @@ class Pictures:
         p = self.path(f)
         return self._keep(("rgb", f), lambda: Image.open(p).convert("RGB"))
 
-    def cel(self, f: str) -> Image.Image:
-        """人・小道具の絵（RGBA）。透明度がなければ、緑を抜く。solid の層の絵（横に流す背景など）は、そのまま使う"""
+    def cel(self, f: str, solid: bool = False) -> Image.Image:
+        """人・小道具の絵（RGBA）。透明度がなければ、緑を抜く。solid（その層の印。横に流す背景など）なら、そのまま使う。
+        同じ絵を、抜く層と抜かない層の両方で使うことがあるので、絵の名前だけでは決めない"""
         p = self.path(f)
-        if f in self.solid:
+        if solid:
             return self._keep(("solid", f), lambda: Image.open(p).convert("RGBA"))
 
         def make():
@@ -208,22 +208,22 @@ class Pictures:
             return self._cached(f"cel_{f}", [p], key).convert("RGBA")
         return self._keep(("cel", f), make)
 
-    def check_cel(self, f: str) -> None:
+    def check_cel(self, f: str, solid: bool = False) -> None:
         """透明でも緑の地でもない絵を、書き出す前に知らせる（小さくして見て、怪しいときだけ元の大きさで見る）"""
         im = Image.open(self.path(f))
-        if f in self.solid or self._has_alpha(im):
+        if solid or self._has_alpha(im):
             return
         from .greenkey import key_green
         s = im.convert("RGB").resize((min(240, im.width), max(1, min(240, im.width) * im.height // im.width)), Image.NEAREST)
         if key_green(np.asarray(s))[1].min() > 0.5:
             self.cel(f)
 
-    def arms(self, f: str, cel_f: str) -> Image.Image:
+    def arms(self, f: str, cel_f: str, solid: bool = False) -> Image.Image:
         """腕の所だけ残した、元の絵（RGBA）"""
         p, c = self.path(f), self.path(cel_f)
 
         def make():
-            im, cel = Image.open(p), self.cel(cel_f)
+            im, cel = Image.open(p), self.cel(cel_f, solid)
             if self._has_alpha(im):
                 m = im.getchannel("A")
                 m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
@@ -233,12 +233,12 @@ class Pictures:
                     mask, sh, d = E.part_mask(im, cel, what=f)
                     print(E.part_note(f, sh, d))
                     return mask
-                m = self._cached(f"arm_{f}", [p, c], key).convert("L")
+                m = self._cached(f"arm_{'solid_' if solid else ''}{f}", [p, c], key).convert("L")
                 a = (np.asarray(m).astype(np.float32) * np.asarray(cel.getchannel("A")) / 255).round().astype(np.uint8)
             out = cel.copy()
             out.putalpha(Image.fromarray(a))
             return out
-        return self._keep(("arm", f, cel_f), make)
+        return self._keep(("arm", f, cel_f, solid), make)
 
     def on_ground(self, f: str) -> bool:
         """手前の物の絵 f が、1 色の地に描かせた絵か（背景の絵の画素を使う。透明度つきの絵なら使わない）"""
@@ -267,6 +267,16 @@ class Pictures:
         return self._keep(("book", f, bg_f), make)
 
 
+def cut_frames(spec: dict, sheets: dict | None = None) -> int:
+    """カットの長さ（コマ）: frames か、いちばん長い層の表（sheet）。どちらもなければ 0。撮る所と bgguide が、同じ数え方をする"""
+    if spec.get("frames"):
+        return int(spec["frames"])
+    if sheets is None:
+        from .previz_edit import parse_sheet
+        sheets = {n: parse_sheet(L["sheet"], "") for n, L in enumerate(spec.get("layers") or []) if L.get("sheet")}
+    return max(map(len, sheets.values()), default=0)
+
+
 class Cut:
     def __init__(self, pics: Pictures, name: str, spec: dict, W: int, H: int, fps: int):
         self.p, self.name, self.spec, self.W, self.H, self.fps = pics, name, spec, W, H, fps
@@ -277,13 +287,12 @@ class Cut:
                 raise SystemExit(f"{name}: layers に name のない層があります")
             if L.get("sheet"):
                 self.sheets[L["name"]] = parse_sheet(L["sheet"], "")
-            if L.get("solid") and L.get("file"):
-                pics.solid |= {L["file"].replace("{}", x) for x in self.sheets.get(L["name"], [""])}
+            if not isinstance(L.get("solid", False), bool):
+                raise SystemExit(f"{name}: 層 {L['name']} の solid は、引用符を付けずに true か false で書いてください（いまは {json.dumps(L['solid'], ensure_ascii=False)}）")
         self.cover = {k: x for s in self.sheets.values() for k, x in enumerate(s) if x in E.COVER}    # コマ → 画面ぜんぶを 1 色に（"白"・"黒"）
-        n = spec.get("frames") or max([len(s) for s in self.sheets.values()], default=0)
-        if not n:
+        self.n = cut_frames(spec, self.sheets)
+        if not self.n:
             raise SystemExit(f"{name}: カットの長さが分かりません（frames か、層の sheet を書く）")
-        self.n = int(n)
         for nm, s in self.sheets.items():
             if len(s) != self.n:
                 raise SystemExit(f"{name}: {nm} の露出の表は {len(s)} コマ（カットは {self.n} コマ）")
@@ -297,8 +306,8 @@ class Cut:
                 for k in range(int(e.get("white") or e.get("black"))):
                     self.cover[a + k] = "白" if "white" in e else "黒"
             elif "lines" in e:
-                fs = [e["lines"]] if isinstance(e["lines"], str) else e["lines"]
-                self.lines.append((a, a + int(e.get("frames", self.n - a)), fs, e))
+                fs, every = E.lines_of(e, name)
+                self.lines.append((a, a + int(e.get("frames", self.n - a)), every, fs, e))
             elif "nudge" in e:
                 who = [e["nudge"]] if isinstance(e["nudge"], str) else e["nudge"]
                 self.nudges.append((a, set(who), e))
@@ -328,7 +337,15 @@ class Cut:
 
     def lines_at(self, i: int) -> list[tuple[dict, str]]:
         """コマ i に出す集中線の [(fx, 絵)]"""
-        return [(e, fs[k]) for a, b, fs, e in self.lines if (k := E.turn(i, a, b, int(e.get("every", 2)), len(fs))) is not None]
+        return [(e, fs[k]) for a, b, every, fs, e in self.lines if (k := E.turn(i, a, b, every, len(fs))) is not None]
+
+    def shown(self, name: str) -> list[str]:
+        """層 name の絵の並びを、画面に出るとおりに（白コマ・黒コマの裏は "白"・"黒"、反転で消す所は "-"。表のない層は ""）"""
+        s, out = self.sheets.get(name) or [""] * self.n, []
+        for i in range(self.n):
+            inv = self.inverted(i)
+            out.append(self.cover[i] if i in self.cover else "-" if inv is not None and name in inv.get("hide", []) else s[i])
+        return out
 
     def stack(self, i: int) -> list[tuple[dict, str, str | None]]:
         """コマ i に重ねる層の [(層, 絵か手前の物, 腕の型)]。奥から。反転で消す層と、表が「-」の層は入れない"""
@@ -464,7 +481,7 @@ class Cut:
                 tuple(tuple(self._path(L, i)) for L in self.layers if L.get("path")),
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
-                tuple(E.turn(i, a, z, int(e.get("every", 2)), len(fs)) for a, z, fs, e in self.lines),
+                tuple(E.turn(i, a, z, every, len(fs)) for a, z, every, fs, _ in self.lines),
                 self.shake.get(i))
 
     def frame(self, i: int) -> np.ndarray:
@@ -498,7 +515,8 @@ class Cut:
                     t = (*t[:4], np.clip(t[4] * gain, 0, 1), t[5])
                 self._comp(fr, t, None if hole is None else 1 - hole)
                 continue
-            im = self.p.cel(fn)
+            solid = bool(L.get("solid"))
+            im = self.p.cel(fn, solid)
             at, width, ang = L.get("at", (0.5, 0.5)), float(L.get("width", 1.0)), float(L.get("angle", 0.0))
             if L.get("path"):
                 v = self._path(L, i)
@@ -510,10 +528,10 @@ class Cut:
                 if nm in who:
                     x, y = E.nudge_at(e, a, i, W / 1920)
                     dx, dy = dx + x, dy + y
-            t = shown[nm] = self._put(("cel", fn), im, width, at, i, ang, (dx, dy))
+            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, (dx, dy))
             self._comp(fr, t)
             if af:
-                q = self._put(("arm", af), self.p.arms(af, fn), width, at, i, ang, (dx, dy))
+                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, (dx, dy))
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
@@ -551,8 +569,8 @@ class Cut:
 def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
     """絵の枚数が足りない所を知らせる: 動く間のコマ打ちが粗い所と、回り込みで同じ絵のままカメラが回りすぎる所（checks.py）"""
     skip = (*E.COVER, *NONE)
-    for name, s in c.sheets.items():
-        checks.tell_coarse(f"{c.name} の層 {name}", s, fps, skip)
+    for name in c.sheets:
+        checks.tell_coarse(f"{c.name} の層 {name}", c.shown(name), fps, skip)
     b = c.spec.get("bg")
     m = re.match(r"src/previz/bg/([^/{]+)/[^/]*\{", Path((b.get("file") if isinstance(b, dict) else b) or "").as_posix())
     cut = next((q for q in (read_json(scene / "art" / "art.json").get("previz") or {}).get("cuts") or [] if m and q.get("name") == m.group(1)), None)
@@ -561,8 +579,7 @@ def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
         return
     for L in c.layers:                                # 毎コマ替わる絵（{i:04d}）と、動かす小道具（path だけの層）は見ない
         if "book" not in L and "{i" not in str(L.get("file")) and (L["name"] in c.sheets or not L.get("path")):
-            s = c.sheets.get(L["name"]) or [Path(L["file"]).stem] * c.n
-            checks.tell_turns(f"{c.name} の層 {L['name']}", ["白" if i in c.cover else x for i, x in enumerate(s)], turn, skip)
+            checks.tell_turns(f"{c.name} の層 {L['name']}", [x or Path(L["file"]).stem for x in c.shown(L["name"])], turn, skip)
 
 
 def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None) -> Path | None:
@@ -597,8 +614,8 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
                          + "\n".join(f"  {n}{w}: {scene / 'art' / f}" for n, w, f in [u for u in uses if not can[u[2]]][:20]))
     seen = {c.name: [s for i in range(c.n) if i not in c.cover for s in c.stack(i)] for c in made.values()}
     cels = [(c, L, list(dict.fromkeys(f for M, f, _ in seen[c.name] if M is L))) for c in made.values() for L in c.layers if "book" not in L]
-    for f in dict.fromkeys(fs[0] for *_, fs in cels if fs):
-        pics.check_cel(f)                    # 層ごとに、はじめの 1 枚
+    for f, solid in dict.fromkeys((fs[0], bool(L.get("solid"))) for _, L, fs in cels if fs):
+        pics.check_cel(f, solid)             # 層ごとに、はじめの 1 枚
     for c, L, fs in cels:                    # width と at は、絵ごとの幅と真ん中で効く
         if fs:
             wh = {f: Image.open(scene / "art" / f).size for f in dict.fromkeys(fs)}

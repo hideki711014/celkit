@@ -11,8 +11,12 @@
 """
 from __future__ import annotations
 
+import json
+
 import numpy as np
 from PIL import Image, ImageFilter
+
+from .util import is_num
 
 WHITE, BLACK = ("白", "white"), ("黒", "black")
 COVER = {"白": 1.0, "黒": 0.0}      # 絵の代わりに出す、1 色のコマの明るさ
@@ -29,6 +33,16 @@ def solid(W: int, H: int, v: float) -> np.ndarray:
 def turn(i: int, a: int, b: int, every: int, n: int) -> int | None:
     """a コマ目から b コマ目の前まで、n 枚を every コマごとに順に替えて出すときの、コマ i の絵の番号（出ていないコマは None）"""
     return (i - a) // every % n if a <= i < b else None
+
+
+def lines_of(e: dict, cut: str) -> tuple[list[str], int]:
+    """fx の集中線の (絵の並び, 何コマごとに替えるか)。書きまちがいは、絵を選ぶ前に知らせる"""
+    fs, every = [e["lines"]] if isinstance(e["lines"], str) else e["lines"], e.get("every", 2)
+    if not isinstance(fs, list) or not fs or not all(isinstance(f, str) and f for f in fs):
+        raise SystemExit(f'{cut}: fx の lines（集中線の絵）は、["src/fx/lines_0.png", "src/fx/lines_1.png"] のように、絵を 1 枚以上書いてください（いまは {json.dumps(fs, ensure_ascii=False)}）')
+    if not is_num(every) or every < 1:
+        raise SystemExit(f"{cut}: fx の lines の every（何コマごとに絵を替えるか）は、1 以上の数で書いてください（いまは {json.dumps(every, ensure_ascii=False)}）")
+    return fs, int(every)
 
 
 def lines_map(im: Image.Image, center, W: int, H: int, spread: float = 1.35) -> np.ndarray:

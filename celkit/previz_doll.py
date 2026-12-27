@@ -110,6 +110,10 @@ def spec(cfg: dict) -> dict:
         if "pose" in p:
             now = {**now, "flip": False, "bones": {}}
         now = {**now, **{k: v for k, v in p.items() if k != "at"}}
+        if not isinstance(now["pose"], str):
+            raise SystemExit(f'{w} の pose は、"wave" のように、形の名前を 1 つ書いてください（いまは {json.dumps(now["pose"], ensure_ascii=False)}。使えるのは {"・".join(POSES)}）')
+        if not isinstance(now["flip"], bool):
+            raise SystemExit(f"{w} の flip は、引用符を付けずに true か false で書いてください（いまは {json.dumps(now['flip'], ensure_ascii=False)}）")
         if now["pose"] not in POSES:
             raise SystemExit(f"{w} の pose「{now['pose']}」はありません（使えるのは {'・'.join(POSES)}。ほかの形は bones で骨ごとに書きます）")
         if not isinstance(now["bones"], dict):

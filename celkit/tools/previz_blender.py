@@ -570,7 +570,8 @@ def camera_at(c0, c1, u, f):
 
 
 def cut_span(cut):
-    return F0 + round(cut["from"] * FPS), F0 + round(cut["to"] * FPS)
+    a = round(cut["from"] * FPS)
+    return F0 + a, F0 + max(a + 1, round(cut["to"] * FPS))      # celkit/previz.py の shot_frames と同じ数え方（1 コマは写す）
 
 
 def joints_px(w, h, ox=0.0, oy=0.0):

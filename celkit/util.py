@@ -45,6 +45,12 @@ def is_num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
+def in_order(kit: Path) -> str:
+    """画像 AI に渡すフォルダの中身（image1… と prompt.txt）を、本当のファイル名で、渡す順に並べた文"""
+    names = sorted((p.name for p in kit.glob("image*")), key=lambda n: (int(re.match(r"image(\d*)", n)[1] or 0), n))
+    return " → ".join(names) + (" の順に、" if len(names) > 1 else "、" if names else "") + "prompt.txt"
+
+
 # ---------- 前に作った物を、なくさないための決まり ----------
 # 1. 書くときは、別の名前（half）に書き終えてから入れかえる（swap_in）。とちゅうで止まっても、前の物はそのまま残る
 # 2. 前の物は、新しい物ができるまで消さない

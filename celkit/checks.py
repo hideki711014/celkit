@@ -203,9 +203,10 @@ def coarse(frames: list, fps: float, skip=()) -> list[dict]:
 def tell_coarse(where: str, frames: list, fps: float, skip=()) -> list[dict]:
     bad = coarse(frames, fps, skip)
     for b in bad:
-        two = round(fps / 12)
+        two = max(1, round(fps / 12))                      # 1 枚に 1 コマは要る（1 秒のコマ数が少ない動画）
+        three = max(two, round(fps / 8))
         print(f"  ⚠ {where}: {b['from']}〜{b['to'] - 1} コマ目は、絵 {b['pics']} 枚で平均 {b['each']:.1f} コマ打ち（1 秒に {fps / b['each']:.1f} 枚）です。動きがぎくしゃくして見えます。\n"
-              f"    この枚数なら {b['pics'] * two}〜{b['pics'] * round(fps / 8)} コマ（1 秒 8〜12 枚）が目安です。尺を短くするか、間の絵（中割り）を足してください。"
+              f"    この枚数なら {b['pics'] * two}" + (f"〜{b['pics'] * three} コマ（1 秒 8〜12 枚）" if three > two else " コマ（1 コマに 1 枚）") + "が目安です。尺を短くするか、間の絵（中割り）を足してください。"
               f"止めて見せる絵なら、{math.ceil(HOLD * fps)} コマ以上にするか、このままでかまいません")
     return bad
 

@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-from .previz import cam_u, load_cfg, motion_index
+from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
 from .util import read_kept
 
@@ -236,8 +236,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     with contextlib.nullcontext() if dry else Frames(fin / "finish.mp4", W, H, fps) as proc:
         for cut in cuts:
             cn = cut["name"]
-            n = max(1, round((cut["to"] - cut["from"]) * fps))
-            nf = round(cut["to"] * fps) - round(cut["from"] * fps)
+            n = shot_frames(cut, fps)
             hold = int(round(float(cut.get("hold", 0)) * fps))
             have = [(i, nm) for i, nm in seq.get(cn, []) if (art / "src" / "draw" / f"{name}_{nm}.png").exists()]
             pick = {0, n // 2, n - 1} if dry else None

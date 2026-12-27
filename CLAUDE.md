@@ -22,7 +22,7 @@ Messages printed by celkit are in Japanese; reply to the user in their language.
 - Standing a person on a background that moves at another speed, so the feet slide. **What stands on the same ground gets the same
   `depth`** (ground 12: the person 12, or 11.94 to stay in front). A picture with a vanishing point (a road or a platform going
   away) cannot be panned sideways under a walking person: paint a long side view for that cut.
-  `bgguide` prints how many pixels the feet slide (足もと).
+  `bgguide` prints how many pixels the feet slide (足もと), as an estimate even before anything is painted.
 
 Read what celkit prints before you go on. Lines with ⚠ name a problem you can still fix cheaply, such as a setting name celkit does
 not know (it is ignored, so the movement you wrote never happens).

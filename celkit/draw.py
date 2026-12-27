@@ -58,7 +58,7 @@ import numpy as np
 from PIL import Image
 
 from .checks import timing
-from .util import Before, half, is_num, open_image, print_of, read_json, save_image, swap_in, write_json
+from .util import Before, half, in_order, is_num, open_image, print_of, read_json, save_image, swap_in, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -2173,7 +2173,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                         cv2.imencode(".png", im)[1].tofile(str(kit / f"image{i + 1}.png"))
                     (kit / "prompt.txt").write_text(j.prompt + "\n", encoding="utf-8")
                     print(f"\n  [{j.kind}・Nano Banana 3] {j.P['name']}_{j.pose}\n    {j.prompt}\n"
-                          f"    渡す絵と文: {kit}（image1.png から順に、prompt.txt。縦横比は {_nb3_aspect(imgs, len(ins), j.kind == '繰り返し')}）\n"
+                          f"    渡す絵と文: {kit}（{in_order(kit)}。縦横比は {_nb3_aspect(imgs, len(ins), j.kind == '繰り返し')}）\n"
                           f"    Google Flow で描かせたら、出た絵を {raw_of(j)} に置いて、--place で"
                           + ("切り分ける" if j.kind in ("動きの紙", "繰り返し") else "元の絵に重ねる"))
                     continue

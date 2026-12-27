@@ -246,6 +246,9 @@ def load_cfg(scene: Path, bg: bool = False) -> dict:
         raise SystemExit(f"previz の fps は、1 以上の数で書いてください（いまは {json.dumps(fps, ensure_ascii=False)}）")
     if not isinstance(size, list) or len(size) != 2 or not all(is_num(v) and v >= 1 for v in size):
         raise SystemExit(f"previz の size は、[1920, 1080] のように書いてください（いまは {json.dumps(size, ensure_ascii=False)}）")
+    for c in cfg.get("cuts") or []:
+        if isinstance(c, dict) and is_num(c.get("from")) and is_num(c.get("to")) and c["to"] <= c["from"]:
+            raise SystemExit(f"previz のカット {c.get('name')}: to（{c['to']} 秒）を、from（{c['from']} 秒）より後にしてください")
     return cfg
 
 

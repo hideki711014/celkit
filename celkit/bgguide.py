@@ -34,7 +34,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig, _same_file
-from .util import Before, is_num, read_json, write_json
+from .util import Before, in_order, is_num, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -187,17 +187,20 @@ def _whole_picture(p: Path) -> bool:
     return bool((e[:, 3] > 250).all() and key_green(e[None, :, :3])[1].min() > 0.5)
 
 
-def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys) -> list[str]:
-    """背景が流れている間、動いていない層と、その間に背景が流れる px"""
+def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys, cut) -> list[str]:
+    """背景が流れている間、動いていない層と、その間に背景が流れる px。画面に出ている間だけを見る（cut: film の Cut。長さが決まっていなければ None）"""
+    from .film import NONE
+    from .effects import COVER
     out = []
     for L in C.get("layers") or []:
         if L is bg or "book" in L or float(L.get("width", 1)) >= 1 and L.get("path"):
             continue
+        on = [x not in (*NONE, *COVER) for x in cut.shown(L["name"])] if cut else [True] * num
         me = [keys(L["path"], i, base=(None, None, 1.0, 0.0))[0] for i in range(num)] if L.get("path") else [0.0] * num
         best, cur = (0.0, 0, 0), None
         for i in range(1, num):
             d = abs(at[i][0] - at[i - 1][0]) * W
-            if d > 0.05 and abs(me[i] - me[i - 1]) * W < 0.05:
+            if on[i] and on[i - 1] and d > 0.05 and abs(me[i] - me[i - 1]) * W < 0.05:
                 cur = (cur[0] + d, cur[1], i) if cur else (d, i - 1, i)
                 best = max(best, cur)
             else:
@@ -209,7 +212,9 @@ def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys) -
 
 
 def feet(sc: Scene, art: Path, cfg: dict, recs: list[dict]) -> list[str]:
-    """人物の層と、そのすぐ奥の「ふちまで描いた背景」が、カメラの動きで何 px ずれるか。奥行きのちがう層はずれるのが正しいので、数字だけを出す"""
+    """人物の層と、そのすぐ奥の「ふちまで描いた背景」が、カメラの動きで何 px ずれるか。奥行きのちがう層はずれるのが正しいので、数字だけを出す。
+    カメラがとぶ所（ease が step のキー）は、別のカットなので、分けて数える。足もとが画面の外にある間は見ない。
+    絵がまだない層は、カメラと depth だけで見積もる（足もとは、画面の真ん中・上から 9 割とみる）。描く前なら、depth を直すだけで済む"""
     D = sc.data
     W, H = D.get("size", [1920, 1080])
     F = float(D.get("focusDepth") or 8)
@@ -219,40 +224,52 @@ def feet(sc: Scene, art: Path, cfg: dict, recs: list[dict]) -> list[str]:
     idx_p = art / "cels" / "index.json"
     idx = read_json(idx_p) if idx_p.is_file() else {}
     back, full = [], {}
+    said = (cfg.get("bgs") or {}).get("layers") or {}
     for r in recs:
         L = r["layer"]
         got = now_lights(r, art, cfg, D.get("frameFit")) if L.get("type") else now(r, art, cfg, D.get("frameFit"))
         full[L["id"]] = bool(L.get("type")) or bool(got and got[1] is not None and got[0].is_file() and _whole_picture(got[0]))
-        back += [L] if full[L["id"]] else []
-    out = []
+        ahead = got is None and not (said.get(L["id"]) or {}).get("ground")          # まだ描いていない層。抜く地の色（ground）を決めた層のほかは、背景かもしれない
+        full[L["id"]] |= ahead and L["id"] in said
+        back += [(L, full[L["id"]])] if full[L["id"]] or ahead else []
+    out, early, jumps = [], [], sorted({t for p in cam.values() for t, _, how in p if how == "step"})
     for L in D.get("layers") or []:
         who, first = L.get("cel"), next((k[1] for k in _list(L.get("pose")) if isinstance(k, list) and len(k) > 1), None)
-        if isinstance(L.get("poses"), str):                    # ポーズの層は、はじめのポーズ
-            ps = ((idx.get("poseSets") or {}).get(L["poses"]) or {}).get("poses") or {}
+        if L.get("poses"):                                     # ポーズの層は、はじめのポーズ
+            ps = L["poses"] if isinstance(L["poses"], dict) else ((idx.get("poseSets") or {}).get(L["poses"]) or {}).get("poses") or {}
             who = ps.get(first) if isinstance(first, str) else next(iter(ps.values()), None)
-        box = ((idx.get("cels") or {}).get(who) or {}).get("box") if isinstance(who, str) else None
-        if L.get("type") or L.get("loop") or full.get(L.get("id")) or not box or any(A.get("prop") == "x" and L.get("id") in (A.get("layers") or [A.get("layer")]) for A in D.get("anim") or []):
+        cel = (idx.get("cels") or {}).get(who) if isinstance(who, str) else None
+        box, guess = (cel or {}).get("box"), cel is None and bool(L.get("cel") or L.get("poses"))
+        if L.get("type") or L.get("loop") or full.get(L.get("id")) or not (box or guess) or any(A.get("prop") == "x" and L.get("id") in (A.get("layers") or [A.get("layer")]) for A in D.get("anim") or []):
             continue
         d = float(L["depth"])
-        x, y, w, h = _rect(L, cfg, W, H, D.get("frameFit"), box)
+        if guess and not F / 2 <= d <= F * 2:                  # 人が立つ近さの層だけ（遠くの山や雲、レンズのすぐ前の物は見ない）
+            continue
+        x, y, w, h = (-0.1 * W, -0.2 * H, 0.2 * W, 0.6 * H) if guess else _rect(L, cfg, W, H, D.get("frameFit"), box)
         foot = (x + w / 2, y + h)                              # 画面の真ん中を 0 とした、足もと
         if not (any(L.get(k) for k in ("poses", "parts", "rig")) or w < 0.45 * W and h > 1.2 * w):       # 人の形でない切り抜き（山・家並みなど）は見ない
             continue
-        near = min((b for b in back if d <= float(b["depth"]) <= d * 1.4), key=lambda b: float(b["depth"]), default=None)
+        near = min((b for b in back if b[0] is not L and d <= float(b[0]["depth"]) <= d * 1.4), key=lambda b: (not b[1], float(b[0]["depth"])), default=(None,))[0]
         if near is None or not (abs(foot[0]) < W / 2 and foot[1] < H / 2 * 0.98 and h > 0.15 * H):       # 足もとが画面の外（胸から上の絵）や、小さな物は見ない
             continue
         e = float(near["depth"])
-        gap = []
+        gaps: dict = {}
         for t in ts:
             z = _sample(cam["zoom"], t, 1.0)
             k = [(q - F + F / z) / q for q in (d, e)]
             if min(k) > 0.02:
-                gap.append([(foot[i] - _sample(cam[p], t, 0.0) * F / d) / k[0] - (foot[i] - _sample(cam[p], t, 0.0) * F / e) / k[1] for i, p in enumerate("xy")])
-        g = np.array(gap)
-        px = float(np.hypot(*(g.max(0) - g.min(0)))) if len(g) else 0.0
-        if px >= SLIP * W / 1920:
+                at = [[(foot[i] - _sample(cam[p], t, 0.0) * F / q) / m for i, p in enumerate("xy")] for q, m in zip((d, e), k)]
+                if abs(at[0][0]) < W / 2 and abs(at[0][1]) < H / 2:
+                    gaps.setdefault(sum(t >= j - 1e-6 for j in jumps), []).append([a - b for a, b in zip(*at)])
+        px = max((float(np.hypot(*np.ptp(np.array(g), axis=0))) for g in gaps.values()), default=0.0)
+        if px >= SLIP * W / 1920 and guess:
+            early.append(f"{L['id']}（depth {d:g}）と {near['id']}（depth {e:g}）は約 {px:.0f} px")
+        elif px >= SLIP * W / 1920:
             out.append(f"足もと: {L['id']}（depth {d:g}）と {near['id']}（depth {e:g}）は、カメラの動きで約 {px:.0f} px ずれます。{L['id']} が {near['id']} の地面に立っているなら、"
                        f"depth を {e:g}（手前に重ねるなら {e * 0.995:.4g}）にそろえてください。離れて手前にある物なら、このままで合っています")
+    if early:
+        out.append(f"足もとの見積もり（celkit art の前なので、カメラと depth だけで）: カメラの動きで、{'、'.join(early)} ずれます。\n"
+                   "    奥の層の地面に人や物を立たせる組があれば、絵を描く前に、depth を奥の層とそろえてください（手前に重ねるなら、ほんの少し小さく）。離れて手前にある物なら、このままで合っています")
     return out
 
 
@@ -270,18 +287,21 @@ def _names(files: list[str]) -> dict:
 
 def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
     """film のカットの背景と、層で流す広い背景（path）: 寄り引き（zoom）と動きから、映る枠を出す。同じ絵を使うカットはまとめる。"""
-    from .film import _keys, load_cfg
+    from .effects import COVER
+    from .film import Cut, Pictures, _keys, cut_frames, load_cfg
     F = load_cfg(scene)
     W, H = F.get("size", [1920, 1080])
-    by, notes = {}, []
+    pics, by, notes = Pictures(Path(scene)), {}, []
     said, hidden = (cfg.get("bgs") or {}).get("layers") or {}, set()          # hidden: 流す背景が画面をずっとおおっていて、下の bg が見えないカット
     for n, C in F["cuts"].items():
+        cut = Cut(pics, n, C, W, H, int(F.get("fps", 24))) if cut_frames(C) else None       # どの層がどのコマに出るかは、撮る所と同じ物で見る
         for L in C.get("layers") or []:
             if "book" in L or L.get("sheet") or not L.get("path") or not L.get("file") or "{" in L["file"]:
                 continue
             f, w = Path(L["file"]).as_posix(), float(L.get("width", 1.0))
-            num = int(C.get("frames") or max([48] + [int(k[0]) + 1 for k in L["path"]]))
-            at = [(_keys(L["path"], i, base=(None, None, w, 0.0)) + [w])[:3] for i in range(num)]     # [横, 縦, 幅]
+            num = cut_frames(C) or max([48] + [int(k[0]) + 1 for k in L["path"]])
+            a0 = float(L.get("angle", 0.0))
+            at = [(v + [w, a0][len(v) - 2:])[:4] for i in range(num) for v in [_keys(L["path"], i, base=(None, None, w, a0))]]     # [横, 縦, 幅, 角度]
             w0 = at[0][2]
             if max(v[2] for v in at) < 1:
                 continue
@@ -295,18 +315,22 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             rec["uses"].append((w0, (0.5, 0.5), len(rec["win"]), num))
             rec.setdefault("layers", []).append((n, L["name"]))
             zx, zy = C.get("zoom_at", [0.5, 0.5])
-            for i, (ax, ay, wi) in enumerate(at):          # 層の絵の真ん中を 0 とした、映る枠
+            for i, (ax, ay, wi, ang) in enumerate(at):     # 層の絵の真ん中を 0 とした、映る枠。回した絵では、画面の四すみを絵の側へ戻した範囲
                 z, k = _keys(C["zoom"], i, ease=True)[0] if C.get("zoom") else 1.0, wi / w0
                 cx, cy = (zx + (0.5 - zx) / z - ax) * W, (zy + (0.5 - zy) / z - ay) * H
-                rec["win"].append(((cx - W / 2 / z) / k, (cy - H / 2 / z) / k, (cx + W / 2 / z) / k, (cy + H / 2 / z) / k, z * k))
+                c, s = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+                cx, cy, hw, hh = cx * c + cy * s, cy * c - cx * s, (W * abs(c) + H * abs(s)) / 2 / z, (H * abs(c) + W * abs(s)) / 2 / z
+                rec["win"].append(((cx - hw) / k, (cy - hh) / k, (cx + hw) / k, (cy + hh) / k, z * k))
             if p.is_file():
                 with Image.open(p) as im:
                     tall = im.height / im.width
-                if not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-num:]):
+                    clear = im.mode in ("RGBA", "LA", "PA") and im.convert("RGBA").getchannel("A").getextrema()[0] <= 250
+                always = cut is None or all(x == "" or x in COVER for x in cut.shown(L["name"]))        # 反転で消える所があれば、そこは奥が見える
+                if always and not clear and not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-num:]):
                     hidden.add(n)
             if max(v[0] for v in at) - min(v[0] for v in at) > 0.1:
                 notes.append(f"{n} の {L['name']}: 横に流す背景は、真横から見た景色で描いてください。奥へ続く道や線路の絵を横に流すと、人の足もとと合いません")
-            notes += _still_people(n, C, L, at, W, num, _keys)
+            notes += _still_people(n, C, L, at, W, num, _keys, cut)
     for n, C in F["cuts"].items():
         b = C.get("bg")
         f, w = (b.get("file"), float(b.get("width", 1.0))) if isinstance(b, dict) else (b, 1.0)
@@ -318,7 +342,7 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             continue
         f = Path(f).as_posix()
         zx, zy = C.get("zoom_at", [0.5, 0.5])
-        num = int(C.get("frames") or max([48] + [int(k[0]) + 1 for k in C.get("zoom") or []]))
+        num = cut_frames(C) or max([48] + [int(k[0]) + 1 for k in C.get("zoom") or []])
         rec = by.setdefault(f, {"file": f, "win": [], "size": (W, H), "fps": int(F.get("fps", 24)), "cuts": [], "uses": []})
         rec["cuts"] += [] if n in rec["cuts"] else [n]
         rec["uses"].append((w, b.get("at", (0.5, 0.5)) if isinstance(b, dict) else (0.5, 0.5), len(rec["win"]), num))
@@ -754,7 +778,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             Image.open(p).convert("RGB").save(kit / f"image{i}.png")
         (kit / "prompt.txt").write_text(text, encoding="utf-8")
         dst = art / r["file"] if film else art / "src" / "bg" / f"{r['id']}.png"
-        print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（縦横比 {P['aspect']}、{_size(P)}）")
+        print(f"    渡す文" + ("と絵" if imgs else "") + f": {kit}（{in_order(kit)}。縦横比 {P['aspect']}、{_size(P)}）")
         if not (B.get("say") or S.get("say")):
             print(f'    ⚠ 何の絵かがまだ書かれていません。art.json の "bgs" に "say" と "layers": {{"{r["id"]}": {{"say": "..."}}}} を英語で書いて、もう一度')
         kept[key(r)] = rec

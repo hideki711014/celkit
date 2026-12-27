@@ -57,7 +57,7 @@ from PIL import Image, ImageDraw
 
 from .previz import run_blender
 from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
-from .util import Before, broken, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
+from .util import Before, broken, in_order, lacking, made_from, must_have, read_kept, save_made, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
 GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
@@ -322,7 +322,7 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
                 im.save(kd / f"image{i}.png")
             (kd / "prompt.txt").write_text(text, encoding="utf-8")
             to = f"{name}_{n}{tail(n, kind)}.png"
-            print(f"  {name}: {n}（{v['aspect']}）に渡す絵 {len(ims)} 枚と文 → {kd}（描けたら src/bg/{to} に置く）")
+            print(f"  {name}: {n}（{v['aspect']}）に渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}。描けたら src/bg/{to} に置く）")
             return
         print(f"  {name}: {n} を Nano Banana 3 に描かせる（{B.get('size', '4K')}）…", flush=True)
         try:

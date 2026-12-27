@@ -72,7 +72,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .previz import cam_moves, load_cfg, run_blender, shot_frames
-from .util import Before, is_num, lacking, made_from, must_have, print_of, read_kept, save_image, save_made, unmark, write_json
+from .util import Before, in_order, is_num, lacking, made_from, must_have, print_of, read_kept, save_image, save_made, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -194,7 +194,7 @@ def douga_seq(cfg: dict, out: Path) -> dict:
     """カットごとの、描いた絵（原画と中割り）の並び: {カット: [(カットの中のコマ, 絵の名前), …]}（コマの順）"""
     from .previz_between import gaps_of
     from .previz_keys import load_key_sheets
-    step = int((cfg.get("inbetween") or {}).get("step", 3))
+    step = (cfg.get("inbetween") or {}).get("step", 3)
     key_sheets = load_key_sheets(cfg, out)
     seq = {}
     for c in cfg["cuts"]:
@@ -867,7 +867,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
                 for i, im in enumerate(ims, 1):
                     im.save(kd / f"image{i}.png")
                 (kd / "prompt.txt").write_text(prompt, encoding="utf-8")
-                print(f"  {n}: 渡す絵 {len(ims)} 枚と文 → {kd}")
+                print(f"  {n}: 渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
                 return
             print(f"  {n}: Nano Banana 3 に描かせる（{B.get('size', '4K')}）…", flush=True)
             try:

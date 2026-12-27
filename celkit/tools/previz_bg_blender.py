@@ -403,7 +403,8 @@ def hips_avg(f, win):
 
 
 def cut_frames(cut):
-    fa, fb = F0 + round(cut["from"] * FPS), F0 + round(cut["to"] * FPS)
+    fa = F0 + round(cut["from"] * FPS)
+    fb = max(fa + 1, F0 + round(cut["to"] * FPS))
     return [(i, mf(f), previz_cam.move_u(cut, i, FPS)) for i, f in enumerate(range(fa, fb))]
 
 

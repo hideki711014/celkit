@@ -81,7 +81,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from . import checks, effects as EF
-from .previz import cam_u, load_cfg, motion_index
+from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
 from .util import drop, is_num, load_made, must_have, open_image, print_of, read_kept, save_made, unmark, write_json
@@ -404,7 +404,7 @@ class CutEditor:
         mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
         self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください")["joints"]
         cn = cut["name"]
-        self.n_prev = max(1, round((cut["to"] - cut["from"]) * self.fps))
+        self.n_prev = shot_frames(cut, self.fps)
         src = {nm: i for i, nm in seq.get(cn, [])}
         self.frames = parse_sheet(spec["sheet"], cn) if spec.get("sheet") else self._default_sheet(seq.get(cn, []))
         self.n = len(self.frames)
@@ -446,7 +446,8 @@ class CutEditor:
 
     # カメラのコマ: 表がプリビズと同じ長さならそのまま、違えば割合で
     def cam_index(self, i: int) -> int:
-        if self.n == self.n_prev or self.n <= 1:
+        was = max(1, round((self.cut["to"] - self.cut["from"]) * self.fps))       # 前の版の数え方の長さで書いた表（秒が小数のカットで 1 コマちがう）
+        if self.n in (self.n_prev, was) or self.n <= 1:
             return min(i, self.n_prev - 1)
         return round(i * (self.n_prev - 1) / (self.n - 1))
 
@@ -465,8 +466,8 @@ class CutEditor:
                         self.shake[a + k] = (ox + d[0], oy + d[1])
             elif "lines" in e:
                 a = resolve_at(e["at"], self.frames, cn)
-                fs = [e["lines"]] if isinstance(e["lines"], str) else e["lines"]
-                b, every = a + int(e.get("frames", self.n - a)), int(e.get("every", 2))
+                fs, every = EF.lines_of(e, cn)
+                b = a + int(e.get("frames", self.n - a))
                 used = {EF.turn(i, a, b, every, len(fs)) for i, nm in enumerate(self.frames) if nm not in COVER}      # 画面に出る絵だけを開く
                 maps = [EF.lines_map(open_image(self.art / f), e.get("center", (0.5, 0.5)), self.W, self.H, e.get("spread", 1.35)) if k in used else None
                         for k, f in enumerate(fs)]
