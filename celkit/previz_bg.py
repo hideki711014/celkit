@@ -784,6 +784,14 @@ def paint_up(P: dict, w: int, size: list, skip=()) -> float:
 
 
 def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs: int = 2) -> None:
+    down = {"why": None}                               # Nano Banana 3 が使えなかったわけ（部屋の絵で使えなければ、ほかのカットの絵も頼まない）
+    make(scene, only, redo, nb3, dry, jobs, down)
+    if down["why"]:                                    # 描けた絵は、映して写してある
+        from .nb3 import stop
+        stop(down["why"])
+
+
+def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -> None:
     scene = Path(scene)
     art = scene / "art"
     cfg = load_cfg(scene, bg=True)
@@ -815,7 +823,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
             "paint": B.get("paint", {})}   # paint: もう描いた絵の paint カメラを固定する（{カット: {"u", "over"}}）
     if B.get("rooms"):   # 部屋を回り込むカット（部屋の絵を何枚かに分けて貼る）は previz_room が作る。残りのカットだけを、ここで作る
         from . import previz_room
-        mine = previz_room.run(scene, cfg, base, bgd, only=only, redo=redo, nb3=nb3, dry=dry, jobs=jobs)
+        mine = previz_room.run(scene, cfg, base, bgd, only=only, redo=redo, nb3=nb3, dry=dry, jobs=jobs, down=down)
         cuts = [c for c in cuts if c["name"] not in mine]
         names = [n for n in names if n not in mine]
         cfg = {**cfg, "cuts": cuts}
@@ -864,7 +872,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         todo = [n for n in names if redo and n in redo or not (raw_dir / f"bg_{n}_4k.png").exists()]
         if not todo:
             print("  描いた背景はもうある（描き直すときは --redo カット）")
-        total, down, before = 0.0, {"why": None}, Before(art)
+        total, before = 0.0, Before(art)
 
         def paint(n):
             if down["why"]:
@@ -890,6 +898,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
                                          aspect=NB.nearest_aspect(W, H), thinking="high")
             except SystemExit as e:
                 down["why"] = str(e)
+                print(f"  ✗ {n}: 描けなかった（{e}）。描けている背景だけで続けて、終わりに止まる")
                 return
             im = got[-1].convert("RGB")
             raw = raw_dir / f"bg_{n}_4k.png"
@@ -910,8 +919,6 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False, dry: bool = False,
         if rest and not down["why"]:
             with ThreadPoolExecutor(max(1, jobs)) as ex:
                 total += sum(x or 0.0 for x in ex.map(paint, rest))
-        if down["why"]:
-            print(f"  {down['why']}\n  ほかの道具には替えずに、ここで止めました。")
         if total:
             print(f"  この回でかかったお金 およそ {total:.2f} ドル")
         if dry:

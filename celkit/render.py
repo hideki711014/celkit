@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import http.server
+import math
 import os
 import shutil
 import socket
@@ -325,6 +326,17 @@ def frame_range(t0: float | None, t1: float | None, fps: int, n: int) -> tuple[i
     return f0, f1
 
 
+def frame_count(scene: Path, data: dict, view: str = "") -> tuple[int, int] | None:
+    """場面の fps と、書き出すコマの数（ブラウザを開かずに。stage.js と同じ数え方: 口の動きの長さ＋説明のパート after の長さ）。
+    数でない所があれば None（書きまちがいは、ページの側が場所を書いて知らせる）"""
+    sheet = read_json(scene / "build" / "timesheet.json")
+    after = {**data, **((data.get("views") or {}).get(view) or {})}.get("after") or []
+    fps, *secs = sheet.get("fps"), sheet.get("duration"), *(a.get("dur") if isinstance(a, dict) else None for a in after)
+    if not all(is_num(v) for v in (fps, *secs)):
+        return None
+    return fps, math.floor((secs[0] + sum(secs[1:])) * fps + 0.5)
+
+
 def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale: float = 1.0,
         out: str | None = None, view: str = "") -> Path:
     from playwright.sync_api import sync_playwright
@@ -335,6 +347,9 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     data = read_json(scene / "scene.json")
     check(data, view, shown=True)
     need_made(scene, data, view)
+    n = frame_count(scene, data, view)
+    if n:                                                    # 場面の外の時刻は、ブラウザを開く前に知らせる（つながらない PC では、部品の読み込みの失敗が先に出る）
+        frame_range(t0, t1, *n)
     check_lines(scene, data)
     need_voice(scene)                                        # 音は動画にだけ要る。ブラウザを開く前に確かめる
     warn_rig(scene, data)

@@ -1224,7 +1224,7 @@ def _clean_nb3(art: Path, P: dict, M: dict, raw: Path, out: Path) -> dict:
         ims, usage = nb3.generate(prompt, [_png(big)] + [_png(r) for r in refs], size=NB3_SIZE,
                                   aspect=nb3.nearest_aspect(*size), thinking=NB3_THINKING)
     except SystemExit as e:
-        raise RuntimeError(f"Nano Banana 3 が使えない: {e}")
+        raise NB3Down(f"Nano Banana 3 が使えない: {e}")
     save_image(ims[0].convert("RGB"), out)
     out.with_suffix(".prompt.txt").write_text(
         prompt + f"\n\nimages: {sheet_in.relative_to(art)}" + "".join(f" | 原画 {i + 1}（細かい絵）" for i in range(len(refs)))
@@ -1233,12 +1233,17 @@ def _clean_nb3(art: Path, P: dict, M: dict, raw: Path, out: Path) -> dict:
     return usage
 
 
-def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb3: bool = False, skip=()) -> list[tuple]:
+class NB3Down(RuntimeError):
+    """Nano Banana 3 が使えない（鍵がない・残高切れ・断られた）"""
+
+
+def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb3: bool = False, skip=(),
+                bad: list | None = None) -> list[tuple]:
     """--clean: 描けた動きの紙（raw/<人>_<動き>_sheet.png）を 4K に清書して raw/<人>_<動き>_sheet_4k.png に置く。
     清書があれば、切り分けはそちらから行う。お金がかかるので、--clean のときだけ。
     --nb3 なし: fal の gpt-image-2（1 枚 約 0.5 ドル）。中割りの紙（ends のある紙）は、gpt-image で清書しない。
     --nb3 あり: Nano Banana 3 になぞらせる（1 枚 約 0.2 ドル）。もう 4K の紙（Nano Banana 3 で描いた紙）は清書しない。
-    skip: これから描き直す紙（前の紙を清書しても、むだになる）。"""
+    skip: これから描き直す紙（前の紙を清書しても、むだになる）。bad: 清書できなかった紙の名前を足す所。"""
     from concurrent.futures import ThreadPoolExecutor
     from PIL import Image
     from . import fal
@@ -1271,9 +1276,16 @@ def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb
             print(f"    {out.name}: {nb3_clean_prompt(P, M) if nb3 else clean_prompt(P, M)}")
         return []
 
+    down = {"why": ""}           # Nano Banana 3 が使えなかったら、残りの紙も頼まない
+
     def one(t):
+        if down["why"]:
+            return None, f"頼まない（{down['why']}）"
         try:
             return _one(t)
+        except NB3Down as e:
+            down["why"] = str(e)
+            return None, str(e)
         except Exception as e:   # 1 枚がしくじっても（fal の 500 など）、ほかの紙は続ける
             return None, f"{type(e).__name__}: {e}"
 
@@ -1310,6 +1322,8 @@ def clean_moves(art: Path, people: list, only: set | None, dry: bool = False, nb
         for (P, M, raw, out), r in zip(todo, ex.map(one, todo)):
             if r[0] is None:
                 print(f"  ✗ {out.name}: 清書できなかった（{r[1]}）。同じコマンドで、もう一度清書する")
+                if bad is not None:
+                    bad.append(out.name)
                 continue
             print(f"  ✓ {out.name}（{r[1]}）")
             done.append((P, M))
@@ -1882,8 +1896,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 f = drawn_file(art, P, pose)
                 if (f.parent / "raw" / f.name).exists() and (not only or pose in only):
                     gone.add((P["name"], pose))
+    unclean = []                                       # 清書できなかった紙
     if clean:   # 4K の清書（お金がかかる）。清書した紙の絵は、清書から切り分け直す
-        gone |= {(P["name"], n) for P, M in clean_moves(art, people, set(only) if only else None, dry, nb3, again) for n in M["names"]}
+        gone |= {(P["name"], n) for P, M in clean_moves(art, people, set(only) if only else None, dry, nb3, again, unclean) for n in M["names"]}
 
     def raw_of(job: Job) -> Path:
         return art / "src" / "draw" / "raw" / f"{job.P['name']}_{job.pose}.png"
@@ -2158,7 +2173,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         R["sec"] = round(time.time() - t0)
         return job, R, ""
 
-    total_new, new = 0, set()                          # new: この回に置けた絵（人, 絵の名前）
+    total_new, new, failed = 0, set(), []              # new: この回に置けた絵（人, 絵の名前）。failed: 描けない・置けないまま終わった絵
     while True:
         batch = []
         for P in people:
@@ -2211,7 +2226,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         print(f"  {len(batch)} 枚を{'置き直す' if place else '描く'}: " + "、".join(f"{j.P['name']}_{j.pose}（{j.kind}）" for j in batch)
               + ("。Nano Banana 3 で描く（お金がかかる。4K の絵 1 枚 約 0.2 ドル。描き直しも同じだけかかる。--retry 0 で描き直さない）"
                  if nb3 and any(to_draw(j) for j in batch) else ""))
-        fails = 0
+        fails, tried = 0, [f"{j.P['name']}_{j.pose}" for j in batch]
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
             for job, R, err in ex.map(do, batch):
                 key = f"{job.P['name']}_{job.pose}"
@@ -2300,6 +2315,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
                 logp.parent.mkdir(parents=True, exist_ok=True)
                 write_json(logp, log)
         if fails == len(batch):
+            failed = tried
             if place:
                 print("  この回は 1 枚も置けなかったので止めます（上のわけを直してから、もう一度 --place）。")
             else:
@@ -2323,6 +2339,9 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         more = [] if place else [n for n, q in asked.items() if q & set(stay)]
         print(f"  ⚠ {'描き直せ' if more else '置き直せ'}なかった絵 {len(stay)} 枚は、前の絵のまま残しています: {'、'.join(stay)}"
               + (f"\n    もう一度描かせるなら --redo {' '.join(more)}" if more else ""))
+    if failed or unclean:                              # 続けて動かす台本や自動の点検が、できたと思って先へ進まないように、失敗で終わる
+        raise SystemExit("。".join(f"{what}があります: {'、'.join(names)}（上の ✗）" for what, names in
+                                  ((f"{'置けなかった' if place else '描けなかった'}絵", failed), ("清書できなかった紙", unclean)) if names))
 
 
 def check(scene_dir: str) -> None:

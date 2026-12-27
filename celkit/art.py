@@ -1506,6 +1506,18 @@ def graded_cel(art: Path, P: dict, pose: str, cel: Image.Image) -> tuple[Image.I
     return Image.fromarray(out, "RGBA"), f"色の仕上げ（{hi.shape[1]}x{hi.shape[0]} の絵から。紙の色の直し RGB {d[0]:+.0f} {d[1]:+.0f} {d[2]:+.0f}）"
 
 
+def tell_sizes(sizes: dict, frame: list) -> None:
+    """縦横比は "frame" と同じで、大きさだけちがう絵の知らせ。sizes: {(横, 縦): [絵の名前]}。
+    縦横比のちがう絵（横長の背景・別の紙に描いた物）は、わざとその大きさなので知らせない"""
+    W, H = frame
+    for (w, h), names in sizes.items():
+        if abs(w / h / (W / H) - 1) > 0.01 or abs(w / W - 1) < 0.01:
+            continue
+        who = "・".join(names[:6]) + (f" ほか {len(names) - 6} 枚" if len(names) > 6 else "")
+        print(f'  ⚠ "frame"（{W}×{H}）と大きさのちがう絵があります: {who}（{w}×{h}）。絵は縮めも広げもせずに置くので、{w / W:.2f} 倍の大きさで映り、場所もずれます。\n'
+              f'    どの絵もこの大きさなら "frame" を [{w}, {h}] に（box・camera などの置き場所の数字も、その px で）。この絵だけなら、絵を {W}×{H} にしてください')
+
+
 def run(scene_dir: str) -> None:
     art = Path(scene_dir).resolve() / "art"
     spec = read_json(art / "art.json")
@@ -1515,6 +1527,7 @@ def run(scene_dir: str) -> None:
     outdir = art / "cels"
     outdir.mkdir(exist_ok=True)
     index = {"frame": spec["frame"], "cels": {}, "parts": {}}
+    sizes = {}                                         # 元の絵の大きさ: {(横, 縦): [絵の名前]}
     if spec.get("view"):  # 撮る枠（紙より小さい。stage.js）
         index["view"] = spec["view"]
 
@@ -1524,12 +1537,14 @@ def run(scene_dir: str) -> None:
             print(f"  ⚠ {c['name']}: 透明な所のある絵が copies にあります。copies は透明を残さず、奥の層を隠します。"
                   f'cels に {{"name": "{c["name"]}", "src": "{c["src"]}", "key": "alpha"}} と書いてください')
         im = im.convert("RGB")
+        sizes.setdefault(im.size, []).append(c["name"])
         im.save(outdir / f"{c['name']}.png")
         index["cels"][c["name"]] = {"file": f"cels/{c['name']}.png", "box": [0, 0, im.width, im.height]}
         print(f"  {c['name']}: そのまま")
 
     for c in spec.get("cels", []):
         im = cut_src(art, c["src"], c.get("key", "green"), c.get("rgb", "source"))
+        sizes.setdefault(im.size, []).append(c["name"])
         if c.get("bleed"):
             im = bleed(im)
         if c.get("erase"):
@@ -1644,6 +1659,7 @@ def run(scene_dir: str) -> None:
             im = cut_src(art, src, "alpha" if own_alpha(art / src) else pkey, P.get("rgb", "source"))
             x, y, w, h = bbox(im)
             name = f"{P['name']}_{pose}"
+            sizes.setdefault(im.size, []).append(name)
             ic = im.crop((x, y, x + w, y + h))
             gnote = ""
             if P.get("grade"):   # 色の仕上げ（夜の色など）。顔を探すのは、もとの絵（im）のまま
@@ -1765,3 +1781,4 @@ def run(scene_dir: str) -> None:
         print(f"  {s['name']}: {len(pieces)} 枚 {pieces[0].width}x{pieces[0].height}" + (f"、何も出さない {'・'.join(blank)}" if blank else ""))
 
     write_json(art / "cels" / "index.json", index)
+    tell_sizes(sizes, spec["frame"])

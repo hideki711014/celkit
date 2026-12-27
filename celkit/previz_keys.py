@@ -1064,7 +1064,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
     if nb3:
         need_model(art, D)
         tell_held(cfg)
-    report, before, yet, wrong = {}, Before(art), [], []
+    report, before, yet, wrong, down = {}, Before(art), [], [], ""      # down: Nano Banana 3 が使えなかったわけ
     for cname, S in sheets.items():
         guide = out / "keys" / f"{cname}_sheet.png"
         prev = earlier_raw(art, name, S, cfg)
@@ -1097,8 +1097,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                 ims, usage = NB3.generate(prompt, [(art / D["model"]).read_bytes(), guide.read_bytes()] + ([NB3.png_bytes(Image.open(prev).convert("RGB"))] if prev else []),
                                           size=size, aspect=S["aspect"], thinking=NB3_THINKING)
             except SystemExit as e:
-                print(f"  Nano Banana 3 が使えない: {e}\n  ほかの道具には替えずに、ここで止めます。")
-                return
+                down = str(e)
+                break
             before.image(ims[0].convert("RGB"), raw,
                          prompt + f"\n\nimages: {D['model']} | {guide.relative_to(art)}\nmodel: {NB3.MODEL}, image_size {size}, aspect {S['aspect']}, "
                          f"thinking {NB3_THINKING}\nusage: {json.dumps(usage, ensure_ascii=False)}\n")
@@ -1115,8 +1115,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
                 try:
                     usage = clean_sheet(art, D, S, raw, big, before)
                 except SystemExit as e:
-                    print(f"  Nano Banana 3 が使えない: {e}\n  ほかの道具には替えずに、ここで止めます。")
-                    return
+                    down = str(e)
+                    break
                 print(f"  {cname}: 清書 {Image.open(big).size[0]}×{Image.open(big).size[1]}（{usage.get('seconds')} 秒、およそ {usage.get('dollars')} ドル）→ {big}")
             cmp = compare_sheets(S, raw, big)
             (out / "keys" / f"{cname}_clean_compare.json").write_text(json.dumps(cmp, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1168,5 +1168,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
         if mp4:
             print(f"  原画撮（原画だけで動かした下見）→ {mp4}")
     tell_yet(yet, "--keys")
-    if wrong:
-        raise SystemExit(f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）")
+    more = f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）" if wrong else ""
+    if down:
+        from .nb3 import stop
+        stop(down, more)
+    if more:
+        raise SystemExit(more)

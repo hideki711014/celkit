@@ -338,8 +338,10 @@ def movie(bgd: Path, cut: str, fps: int) -> Path | None:
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"], bgd / f"{cut}.mp4")
 
 
-def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, dry: bool, jobs: int, S: dict | None = None) -> None:
-    """渡す絵と文を出す（dry）か、Nano Banana 3 に描かせる。部屋の絵を先に描き、ほかの絵に見本として渡す"""
+def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, dry: bool, jobs: int, S: dict | None = None,
+          down: dict | None = None) -> None:
+    """渡す絵と文を出す（dry）か、Nano Banana 3 に描かせる。部屋の絵を先に描き、ほかの絵に見本として渡す。
+    down: 使えなかったわけを "why" に入れる控え（あとの部屋も頼まない）。なければ、ここで止まる"""
     from . import nb3 as NB
     bg_dir = art / "src" / "bg"
     style = art / B["style"] if B.get("style") else None
@@ -351,7 +353,8 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
     if not todo:
         print(f"  {name}: 描いた絵はもうある（描き直すときは --redo {name}_<絵>）")
         return
-    down, total, before = {"why": None}, [], Before(art)
+    mind = down is None
+    down, total, before = {"why": None} if mind else down, [], Before(art)
 
     def tail(n, kind):
         return "_" + R["parts"][n].get("ground", "green") if kind == "card" else ""
@@ -384,6 +387,7 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
             got, usage = NB.generate(text, [NB.png_bytes(im) for im in ims], size=B.get("size", "4K"), aspect=v["aspect"], thinking="high")
         except SystemExit as e:
             down["why"] = str(e)
+            print(f"  ✗ {name}: {n} を描けなかった（{e}）")
             return
         out = bg_dir / f"{name}_{n}{tail(n, kind)}.png"
         before.image(got[-1].convert("RGB"), out)
@@ -399,14 +403,14 @@ def paint(art: Path, bgd: Path, B: dict, R: dict, name: str, plan: dict, redo, d
         list(ex.map(one, rest))
     if dry and todo[0][0] == "room" and len(todo) > 1:
         print(f"  {name}: 部屋の絵（room）を先に描いて src/bg/ に置き、もう一度 --nb3 --dry を動かすと、ほかの絵にも見本として付く")
-    if down["why"]:
-        print(f"  {down['why']}\n  ほかの道具には替えずに、ここで止めました。")
     if total:
         print(f"  この回でかかったお金 およそ {sum(total):.2f} ドル")
+    if mind and down["why"]:
+        NB.stop(down["why"])
 
 
-def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3=False, dry=False, jobs: int = 2) -> set:
-    """部屋のあるカットの背景を作る。使ったカットの名前を返す（ほかのカットは previz_bg が作る）"""
+def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3=False, dry=False, jobs: int = 2, down: dict | None = None) -> set:
+    """部屋のあるカットの背景を作る。使ったカットの名前を返す（ほかのカットは previz_bg が作る）。down: paint と同じ"""
     art = Path(scene) / "art"
     B, S, cuts = cfg["bg"], cfg["set"], cfg["cuts"]
     rooms = B["rooms"]
@@ -461,7 +465,7 @@ def run(scene: Path, cfg: dict, base: dict, bgd: Path, only=None, redo=None, nb3
     # 2. 描かせる
     if nb3 or dry:
         for r, R in use.items():
-            paint(art, bgd, B, R, r, plans[r], redo, dry, jobs, S)
+            paint(art, bgd, B, R, r, plans[r], redo, dry, jobs, S, down)
         if dry:
             return mine
 

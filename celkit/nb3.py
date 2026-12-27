@@ -12,6 +12,7 @@ celkit が使う所は 4 つ（celkit/redraw.py と celkit/draw.py）:
 from __future__ import annotations
 
 import base64
+import http.client
 import io
 import json
 import os
@@ -69,6 +70,13 @@ def cost(usage: dict) -> float:
             + usage.get("total_input_tokens", 0) * PRICE["input"]) / 1e6
 
 
+def stop(why: str, more: str = "") -> None:
+    """Nano Banana 3 が使えなかった回の終わり方: わけを出して、失敗（終わりのコード 1）で終わる。
+    0 で終わると、続けて動かす台本（celkit … && 次）や自動の点検が、絵ができたと思って先へ進む。
+    描けた物の片付け（置く・映す・お金の合計）をすませてから呼ぶ。more: ほかにも直す物があれば、その知らせ"""
+    raise SystemExit(f"Nano Banana 3 が使えない: {why}\n  ほかの道具には替えずに、ここで止めました。" + (f"\n{more}" if more else ""))
+
+
 def generate(prompt: str, images: list[bytes] = (), *, base: bytes | None = None, mask: bytes | None = None,
              size: str = "2K", aspect: str | None = None, background: str | None = None,
              thinking: str = "medium", timeout: int = 900) -> tuple[list[Image.Image], dict]:
@@ -104,6 +112,8 @@ def generate(prompt: str, images: list[bytes] = (), *, base: bytes | None = None
         raise SystemExit(f"Nano Banana 3 が断りました: {e.code} {e.read().decode(errors='replace')[:800]}")
     except urllib.error.URLError as e:
         raise SystemExit(f"Nano Banana 3 につながりません: {e.reason}")
+    except (OSError, http.client.HTTPException, ValueError) as e:      # 返事を待つうちに切れた・時間切れ・読めない返事
+        raise SystemExit(f"Nano Banana 3 の返事を受け取れませんでした: {type(e).__name__} {e}")
     usage = dict(res.get("usage") or {})
     usage["seconds"] = round(time.time() - t0, 1)
     usage["dollars"] = round(cost(usage), 3)

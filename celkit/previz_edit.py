@@ -402,7 +402,8 @@ def dust_layer(cam: Cam, R: dict, p: float, parts: dict, W: int, H: int, rel: in
 
 def mix_key(rgb: np.ndarray, color: str):
     """半分すけた物（オバケのばちの尾）の抜き: 緑みのある所を「その物の色と緑の混ざり」とみて、混ざり具合を透明度にし、緑を引いて元の色に戻す。
-    ふつうの抜き（key_green）は、うすく緑の混ざった尾を絵として残し、黄緑の尾になってしまう"""
+    ふつうの抜き（key_green）は、うすく緑の混ざった尾を絵として残し、黄緑の尾になってしまう。
+    書いた色とは色合いのちがう緑の物（緑の服・目）は、ふつうの抜きのまま残す（own_green）"""
     im = rgb.astype(np.float32)
     G = np.array([0, 255, 0], np.float32)
     Wd = _rgb(color) * 255
@@ -411,7 +412,47 @@ def mix_key(rgb: np.ndarray, color: str):
     a = np.where(ex > 8, mix, 1.0)
     fg = (im - (1 - a)[..., None] * G) / np.maximum(a, 1e-3)[..., None]
     fg[..., 1] = np.minimum(fg[..., 1], np.maximum(fg[..., 0], fg[..., 2]))
+    own = own_green(im, ex, Wd)
+    if own.any():                                        # 残す所のまわりだけを抜く（ふちの色は 8 px 先まで見るので、16 px の余白）
+        from .greenkey import _ground, key_green
+        ys, xs = np.nonzero(own.any(1))[0], np.nonzero(own.any(0))[0]
+        s = np.s_[max(0, ys[0] - 16):ys[-1] + 17, max(0, xs[0] - 16):xs[-1] + 17]
+        fk, ak, _ = key_green(rgb[s], bg=_ground(im, ex))
+        fg[s], a[s] = np.where(own[s][..., None], fk, fg[s]), np.where(own[s], ak, a[s])
     return np.clip(fg, 0, 255), a
+
+
+HUE = 0.17        # 赤と青の割合が、書いた色とこれより離れていれば（角度の sin）、書いた物ではない
+
+
+def own_green(im: np.ndarray, ex: np.ndarray, Wd: np.ndarray) -> np.ndarray:
+    """mix_key で抜かない所: もともと緑みのある物（緑の服・目）と、そのまわりの線。2 つの見方で見つける。
+    - 色合い: 赤と青の割合は、緑とどれだけまじっても、影で暗くなっても変わらない。書いた色 Wd と割合のちがう所は、すけた尾ではなく、その色で描いた物。
+      服は、ふちの線も緑みの黒で、線ごしに地の緑とつながるので、つながりでは見分けられない
+    - つながり: 地の緑とも尾ともはなれて、体の中に囲まれた所（目・飾り）。色合いが書いた色に近くても、尾ではない
+    im: 絵（float）、ex: 緑みの強さ（緑 − 赤と青の大きい方）"""
+    from scipy import ndimage
+
+    from .greenkey import T0, T1
+    r, b = im[..., 0], im[..., 2]
+    long = np.hypot(r, b)
+    tint = (ex > 8) & (ex < T1) & (long > 60)            # 暗い所は割合が当てにならないので、線は、下で物のまわりとして取る
+    near = np.abs(r * Wd[2] - b * Wd[0]) <= HUE * long * np.hypot(Wd[0], Wd[2])
+    q, k = np.ones((3, 3), bool), max(1, round(im.shape[1] / 1500))
+    out = ndimage.binary_dilation(ndimage.binary_propagation(ex >= T1, q, mask=ex > 8), q, iterations=8 * k)      # 地の緑・尾と、そのまわり
+    inside = (ex > 8) & ~out
+    core = ndimage.binary_erosion(tint & ~near & (ex <= T0), q, iterations=k)      # ふつうの抜きで絵として残る緑の、まとまった所（ふちの細い筋は数えない）
+    body = ndimage.binary_propagation(core, q, mask=tint & ~near)
+    if not (inside.any() or body.any()):
+        return inside
+    tail = tint & near & (long > 0.5 * np.hypot(Wd[0], Wd[2]) * (1 - ex / 255))    # まざり方のわりに暗い所は、尾ではなく線
+    around = ndimage.binary_dilation(body, q, iterations=4 * k + 2) | ndimage.binary_dilation(inside, q, iterations=k + 1)      # まわりの線とふち
+    return inside | body | around & (ex < T1) & ~tail
+
+
+def mix_how(mix: str | None) -> str | None:
+    """抜いた絵の控えに残す、抜き方の印（抜き方を変えたら、前の版で抜いた控えを使わない）"""
+    return f"{mix} 色合い" if mix else None
 
 
 # ---------------------------------------------------------------- 1 カット
@@ -426,7 +467,7 @@ def cel_job(ed, nm: str, who: str | None = None) -> tuple:
 def cut_cel(src: Path, made: Path, mix: str | None = None) -> Image.Image:
     """緑を抜いた絵（RGBA、台紙の大きさ）。抜いた絵は made に残し、元の絵の中身（と mix_key の色）が変わるまで使い回す。
     台紙の多くは緑だけなので、人物のまわりだけを抜く（見える所は、全体を抜いたときと同じ）"""
-    im = load_made(made, [src], mix)
+    im = load_made(made, [src], mix_how(mix))
     if im is None:
         from .greenkey import cut_green, key_green, to_rgba
         pic = open_image(src).convert("RGB")
@@ -436,7 +477,7 @@ def cut_cel(src: Path, made: Path, mix: str | None = None) -> Image.Image:
             fg, a = mix_key(rgb, mix) if mix else key_green(rgb)[:2]
             im = to_rgba(fg, a)                          # 透明な所の色は近くの絵の色で埋める（動かすときの補間で縁がにごらない）
         made.parent.mkdir(parents=True, exist_ok=True)
-        save_made(im, made, [src], how=mix)
+        save_made(im, made, [src], how=mix_how(mix))
     return im.convert("RGBA")
 
 
@@ -600,7 +641,7 @@ class CutEditor:
         """コマ frames に出る絵のうち、まだ緑を抜いていない物: {抜いた絵の控え: cut_cel に渡す物}"""
         pics = [(None, self.frames)] + [(O["name"], O["frames"]) for O in self.others]
         jobs = {j[1]: j for who, fr in pics for i in frames if self.frames[i] not in COVER for j in [cel_job(self, fr[i], who)]}
-        return {made: j for made, j in jobs.items() if not has_made(made, [j[0]], j[2])}
+        return {made: j for made, j in jobs.items() if not has_made(made, [j[0]], mix_how(j[2]))}
 
     def stills(self) -> list[int]:
         """決めるためのコマ（--dry）: はじめ・真ん中・終わりと、画面動のコマ"""

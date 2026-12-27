@@ -392,7 +392,7 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         try:
             ims, usage = NB3.generate(prompt, imgs, size="4K", aspect=S["aspect"], thinking=NB3_THINKING)
         except SystemExit as e:
-            down["why"] = f"Nano Banana 3 が使えない: {e}"
+            down["why"] = str(e)
             return G, None, None, down["why"]
         before.image(ims[0].convert("RGB"), raw,
                      prompt + f"\n\nimages: {D['model']} | {(ib_dir / (G['name'] + '_sheet.png')).relative_to(art)} | 原画 2 枚（4K の清書から）\n"
@@ -441,8 +441,6 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
             if any(e["iou"] < 0.8 for e in R["ends"]):
                 print("    注意: 紙の中で原画が描き変わった（はしの重なりが 0.8 より小さい）。間の絵が原画とつながらないことがある")
             check_sheet(art, out, S, name, ib_dir / f"{G['name']}_check.png")
-    if down["why"]:
-        print(f"  {down['why']}\n  ほかの道具には替えずに、ここで止めました。")
     if total:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
@@ -454,5 +452,9 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
         if mp4:
             print(f"  原画と中割りで動かした下見 → {mp4}")
     tell_yet(sorted(yet), "--inbetween")
-    if wrong:
-        raise SystemExit(f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）")
+    more = f"置いていない紙があります: {'・'.join(wrong)}（上の ⚠）" if wrong else ""
+    if down["why"]:
+        from .nb3 import stop
+        stop(down["why"], more)
+    if more:
+        raise SystemExit(more)

@@ -806,10 +806,11 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             print(f"      {r['id']} → {dst}（JPG のままなら .jpg で）" if not film else f"      {r['id']} → {dst}")
     if todo and nb3:
         from . import nb3 as N
-        before = Before(art)
+        before, mute = Before(art), []
         for r, P, S, text, imgs, dst in todo:
             if not (B.get("say") or S.get("say")):
                 print(f"  {r['id']}: 何の絵かが書かれていないので、描かせません")
+                mute.append(r["id"])
                 continue
             print(f"  {r['id']}: Nano Banana 3 に描かせています（{P['aspect']}・{_size(P)}）")
             ims, u = N.generate(text, [N.png_bytes(Image.open(p).convert("RGB")) for _, p in imgs], size=_size(P), aspect=P["aspect"], thinking="high")
@@ -817,3 +818,5 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             total += u.get("dollars") or 0.0
             print(f"    → {dst}（{u.get('seconds')} 秒、約 {u.get('dollars')} ドル）")
         print(f"  この回でかかったお金 およそ {total:.2f} ドル。もう一度 bgguide を動かすと、層に書く数字が出ます")
+        if mute:                                       # 頼まれた絵がそろっていないので、失敗で終わる
+            raise SystemExit(f'描かせていない絵があります: {"・".join(mute)}（何の絵かを、art.json の "bgs" の say に英語で書いてください）')
