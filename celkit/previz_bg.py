@@ -73,7 +73,7 @@ from PIL import Image, ImageDraw
 
 from . import checks
 from .previz import cam_moves, load_cfg, run_blender, shot_frames
-from .util import Before, in_order, is_num, lacking, made_from, must_have, must_know, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
+from .util import Before, in_order, is_num, lacking, made_from, must_have, must_know, off_by, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
 
@@ -135,22 +135,85 @@ def bg_prompt(B: dict, has_style: bool, has_first: bool) -> str:
     return s
 
 
-def shift(a: Image.Image, b: Image.Image, w: int = 1360) -> tuple[float, float]:
-    """2 枚の絵の、ふち（明るさの変わり目）のずれ（a の px で。b を a に重ねるのに動かす量）"""
+def _grad(im: Image.Image, w: int) -> tuple[np.ndarray, np.ndarray]:
+    """絵を横 w px にして、1 画素ごとの、いちばん強い色の変わり目の向きと強さ（横・縦）"""
+    import cv2
+    g = cv2.GaussianBlur(np.asarray(im.convert("RGB").resize((w, round(w * im.height / im.width)), Image.BOX), np.float32), (0, 0), 1.2)
+    gx, gy = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
+    k = np.hypot(gx, gy).argmax(2)[..., None]
+    return np.take_along_axis(gx, k, 2)[..., 0], np.take_along_axis(gy, k, 2)[..., 0]
+
+
+LINE = 12         # 下絵の線とみる、色の変わり目の強さ
+SAME = 0.6        # 動かさないときの重なりが、いちばんよく重なる所の、この割合より小さければ、ずれている
+
+
+def shift(a: Image.Image, b: Image.Image, w: int = 480, reach: float = 0.1) -> tuple[float, float] | None:
+    """下絵 a と、描けた絵 b のずれ（a の px で。b が右・下にずれていれば正）。大きなずれがなければ (0, 0)、a の形が b に見つからなければ None。
+    描いた絵には、下絵にない木・雲・模様がたくさん増えるので、絵どうしをじかには比べない。下絵の線の 1 本ずつについて、同じ所に、同じ向きの線が
+    絵にもあるかを見て、縦横に絵の幅の reach まで動かしながら、いちばんよく重なる所を探す。
+    細かさは a の幅の 1/480。木や柵のように、同じ形が並ぶ絵では、ずれの量を隣の形とまちがえることがある（だから、重ねた図も見る）"""
     h = round(w * a.height / a.width)
 
-    def edges(im):
-        g = np.asarray(im.convert("L").resize((w, h), Image.LANCZOS), dtype=np.float32)
-        gx, gy = np.diff(g, axis=1, append=g[:, -1:]), np.diff(g, axis=0, append=g[-1:, :])
-        e = np.hypot(gx, gy)
-        return (e - e.mean()) * np.outer(np.hanning(h), np.hanning(w))
-    A, Bm = np.fft.fft2(edges(a)), np.fft.fft2(edges(b))
-    R = A * np.conj(Bm)
-    r = np.fft.ifft2(R / (np.abs(R) + 1e-6)).real
-    y, x = np.unravel_index(np.argmax(r), r.shape)
-    y = y - h if y > h // 2 else y
-    x = x - w if x > w // 2 else x
-    return x * a.width / w, y * a.width / w
+    def lines(im):
+        import cv2
+        gx, gy = _grad(im.resize((w, h), Image.BOX), w)
+        m, t = np.hypot(gx, gy), 2 * np.arctan2(gy, gx)              # 2 倍の角度: 明るさの向きが逆（明→暗、暗→明）でも、同じ向きの線
+        s = np.clip(m / (cv2.GaussianBlur(m, (0, 0), 12) + 4), 0, 2.5) / 2.5
+        return s * np.cos(t), s * np.sin(t), s, m
+    A, Bl = lines(a), lines(b)
+    on = A[3] > LINE
+    if not on.any():
+        return None
+    F = lambda q: np.fft.rfft2(q, (2 * h, 2 * w))
+    fit = sum(np.fft.irfft2(np.conj(F(p * on)) * F(q), (2 * h, 2 * w)) for p, q in zip(A[:2], Bl[:2]))
+    n = np.fft.irfft2(np.conj(F(on * 1.0)) * F(np.ones((h, w))), (2 * h, 2 * w))      # 動かしても絵の中にある、線の数
+    r = round(reach * w)
+    d = np.r_[0:r + 1, -r:0]
+    s = fit[np.ix_(d, d)] / np.maximum(n[np.ix_(d, d)], on.sum() * 0.3)
+    y, x = np.unravel_index(np.argmax(s), s.shape)
+    top, usual = s[y, x], np.median(s)
+    if top - usual < 0.08:
+        return None
+    if s[0, 0] - usual >= SAME * (top - usual):
+        return 0.0, 0.0
+    dy, dx = np.meshgrid(d, d, indexing="ij")                          # 柵の柱のように同じ形が並ぶと、いくつもの所で同じくらい重なる: いちばん近い所をとる
+    y, x = np.unravel_index(np.argmin(np.where(s - usual >= 0.9 * (top - usual), np.hypot(dy, dx), np.inf)), s.shape)
+    near = np.where(np.hypot(dy - d[y], dx - d[x]) <= 3, s, -np.inf)
+    y, x = np.unravel_index(np.argmax(near), s.shape)
+    return float(d[x]) * a.width / w, float(d[y]) * a.width / w
+
+
+def lines_over(lay: Path, img: Path, dst: Path, w: int = 1600) -> None:
+    """描いた絵を薄くした上に、下絵の線を赤で重ねた図"""
+    with Image.open(lay) as a, Image.open(img) as b:
+        gx, gy = _grad(a, w)
+        im = np.asarray(b.convert("RGB").resize((w, gx.shape[0]), Image.LANCZOS), np.float32)
+    k = np.clip((np.hypot(gx, gy)[..., None] - LINE) / 40, 0, 1)
+    save_image(Image.fromarray(((im * 0.6 + 255 * 0.4) * (1 - k) + np.array([230, 30, 30], np.float32) * k).round().astype(np.uint8)), dst)
+
+
+def compare(bgd: Path, n: str, img: Path, sigs: dict, cam: dict, usage: dict | None = None) -> None:
+    """描けた絵 img を、下絵 <n>_layout.png と比べて、ずれと、重ねた図 <n>_paint_check.png を出す。
+    Flow で描いて置いた絵も、置いたあとのはじめの 1 回で比べる（同じ絵なら、もう比べない）"""
+    chk, pic, now = bgd / f"{n}_paint_check.json", bgd / f"{n}_paint_check.png", _file_sig(img)
+    was = read_kept(chk)
+    if was and not usage and ("img" not in was or _same_file(was["img"], img)):      # img のない控えは、前の版が描かせた絵のもの
+        return
+    lay = bgd / f"{n}_layout.png"
+    with Image.open(lay) as a, Image.open(img) as b:
+        off, got, wide = off_by(b.size, a.size), shift(a, b), a.width
+    lines_over(lay, img, pic)
+    write_json(chk, {**({"usage": usage} if usage else {}), "shift_px": got and [round(v, 1) for v in got], **sigs, "paint_cam": paint_cam(cam), "img": now})
+    if abs(off) > 0.02:
+        print(f"  ⚠ {n}: 絵の縦横比が、下絵と {abs(off):.0%} 違います。形に合わせて映すと、絵がのびます。下絵と同じ縦横比で描き直してください")
+    if got is None:
+        print(f"  ⚠ {n}: 下絵の形が、描いた絵に見つかりません。別の構図で描かれていないか、重ねた図を見てください: {pic}")
+    elif max(map(abs, got)) > wide * 0.006:
+        side = "・".join(f"{w}へ {abs(v):.0f} px" for v, w in ((got[0], "右" if got[0] > 0 else "左"), (got[1], "下" if got[1] > 0 else "上")) if abs(v) > wide * 0.003)
+        print(f"  ⚠ {n}: 描いた絵が、下絵から {side} ほどずれています（下絵 {wide} px 幅で）。人の足が床からずれます。重ねた図（赤 = 下絵の線）を見て、ずれていれば描き直してください: {pic}")
+    else:
+        print(f"  {n}: 描いた絵は、下絵とだいたい合っています。細かい所は、重ねた図（赤 = 下絵の線）で見てください: {pic}")
 
 
 def frames_overlay(lay: Path, P: dict, dst: Path) -> None:
@@ -891,6 +954,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
                     im.save(kd / f"image{i}.png")
                 (kd / "prompt.txt").write_text(prompt, encoding="utf-8")
                 print(f"  {n}: 渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
+                print(f"    描けたら {bg_dir / f'{n}.png'} に置いて、もう一度 --bg（下絵とのずれも見ます）")
                 return
             print(f"  {n}: Nano Banana 3 に描かせる（{B.get('size', '4K')}）…", flush=True)
             try:
@@ -904,13 +968,8 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
             raw = raw_dir / f"bg_{n}_4k.png"
             before.image(im, raw, prompt)
             before.image(im, bg_dir / f"{n}.png")
-            dx, dy = shift(ims[0], im)
-            write_json(bgd / f"{n}_paint_check.json", {"usage": usage, "shift_px": [round(dx, 1), round(dy, 1)], "layout_sig": lsig, "set_sig": ssig,
-                                                       "paint_cam": paint_cam(meta["cuts"][n])})
-            print(f"  {n}: {im.width}×{im.height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル。"
-                  f"下絵とのずれ 横 {dx:+.1f} 縦 {dy:+.1f} px（下絵 {ims[0].width} px 幅で）")
-            if max(abs(dx), abs(dy)) > ims[0].width * 0.006:
-                print(f"    注意: {n} の絵が下絵からずれている。床と足がずれるので、見て決める（--redo {n}）")
+            print(f"  {n}: {im.width}×{im.height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル")
+            compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, meta["cuts"][n], usage)
             return usage["dollars"]
 
         if first in todo:
@@ -936,8 +995,8 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
     paints, stale, files = {}, [], {}
     for n in have:
         P = meta["cuts"][n]
-        chk = bgd / f"{n}_paint_check.json"
-        C = read_kept(chk)
+        compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, P)
+        C = read_kept(bgd / f"{n}_paint_check.json")
         if C:
             old = (C.get("set_sig") != ssig or C.get("paint_cam") != paint_cam(P)) if "paint_cam" in C else C.get("layout_sig") != lsig
             if old:
@@ -963,6 +1022,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
         for k, ns in enumerate(B.get("nest", {}).get(n, [])):
             nimg = bg_dir / f"{n}_n{k}.png"
             if nimg.exists():
+                compare(bgd, f"{n}_n{k}", nimg, {"layout_sig": lsig, "set_sig": ssig}, meta["cuts"][f"{n}_n{k}"])
                 nests.append({**ns, "image": str(nimg), "cam": meta["cuts"][f"{n}_n{k}"]})
                 nfg = fg_image(bg_dir, f"{n}_n{k}")
                 if nfg:

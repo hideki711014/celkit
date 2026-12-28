@@ -87,6 +87,16 @@ def _tick(r, f: float) -> np.ndarray:
 
 
 def builtin(name: str, seed: int = 0, dur: float | None = None) -> np.ndarray:
+    """コードで作る音。dur（秒）があれば、どの音もその長さで終わる（太鼓・足音など、長さの決まった音は、そこで切って 10 ms で絞る。のばしはしない）"""
+    y = _made(name, seed, dur)
+    n = int(dur * SR) if dur else len(y)
+    if n < len(y):
+        y, f = y[:n].copy(), min(n, SR // 100)
+        y[n - f:] *= np.linspace(1, 0, f)
+    return y
+
+
+def _made(name: str, seed: int, dur: float | None) -> np.ndarray:
     r = np.random.default_rng(seed)
     if name == "rail":  # ガタン: 低い打撃と、金属の小さな音
         n = int(0.4 * SR)

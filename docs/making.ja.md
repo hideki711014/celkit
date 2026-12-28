@@ -225,6 +225,10 @@ celkit で短いアニメを作り、見て、直した結果から、ほかの�
 
 - 人が立つ地面と、その人の `depth` は、そろえます。違うと、カメラを動かしたときに足がすべります。何 px すべるかは `bgguide` が出します。絵を描く前でも、カメラと `depth` だけで見積もるので、描く前に一度見てください。
 - `film` で横に流す背景も、`path` を先に決めて `bgguide` を動かすと、描く範囲が出ます。真横から見た景色で描かせます。
+- **横に流すとき、足もとの地面は、続いて見える所まで全部、1 枚の層に描きます。** 奥の絵にも地面を描くと、2 つの地面が別の速さで流れて、さかいがすべって見えます。
+  石だたみの道と、その奥の土の地面も、同じ 1 枚に。奥の層は、塀・木・家のように、地面から立っている物から上だけにします（頼む文にも、`no ground` と書きます）。
+- 足もとの地面を 1 コマ何 px 流すかは、人形で走らせていれば、`celkit previz` が出します（人を横から追うカメラのカット）。
+  手で合わせたくないときは、層ごとの長い絵を奥行きから作る道（[説明書](reference.ja.md)の「横に動くカメラの層ごとの大判」）か、絵 1 枚を場所の形に貼って映す `previz --bg` を使います。
 
 **してはいけないこと**
 
@@ -238,6 +242,18 @@ celkit で短いアニメを作り、見て、直した結果から、ほかの�
 
 実際にうまくいった文を、ほかの絵でも使えるように直したものです（Nano Banana 3、英語）。人の名前・服・持ち物は `{ }` にしたので、自分の絵に合わせて書きます。
 1 回で当たるとは限らないので、同じ文で何枚か描かせて選びます。4K で落とせるなら 4K で。
+
+**設定画**（いちばん先に、1 人に 1 枚。人形も原画も、この絵に合わせます。横長の 16:9 で）
+
+```text
+Character model sheet for a hand-drawn Japanese TV anime of the late 1980s to early 1990s (cel animation look: clean dark brown outlines of slightly varying thickness, flat cel paint colors with exactly one hard-edged shadow tone, no gradients). ONE character only, drawn THREE times side by side in one row, full body from the top of the hair to the soles of the shoes, all three at exactly the same size and standing on the same level: 1) front view, 2) side view facing right, 3) back view. Relaxed standing pose, arms slightly away from the body, both hands and both shoes fully visible, wide empty space between the three figures.
+The character: {a lively seven-year-old Japanese boy, about four heads tall, short messy black hair, thick eyebrows, big round dark-brown eyes, a mustard-yellow short-sleeved T-shirt, navy-blue shorts, white socks, light-blue sneakers}. Nothing in the hands.
+The background is one perfectly flat pure green #00FF00, no floor, no shadow on the ground, no gradient. No green anywhere on the character. No text, no letters, no color swatches, no extra heads or props.
+```
+
+- 2 人目からは、1 人目の設定画も渡して、`The attached image is another character of the same show: use it ONLY for the style, the line and the proportions, and do not draw that person.` と足すと、線と塗りがそろいます。
+- 頭身は、文のとおりには描かれません（「4 頭身半」と頼んで、約 3.6 頭身の絵が届いたことがあります）。**描けた絵で測ります。** 正面の絵で、頭のてっぺんから足の裏までの長さを、頭のてっぺんからあごの先までの長さで割ります。
+  はねた髪や、結んだ髪の飛び出しは、頭に入れません。測った数を、人形の `heads` に書きます。
 
 **集中線**（白の上に黒い線。そのまま `lines` に使えます）
 
@@ -302,7 +318,19 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 - このカットで見せたい表現を、1 行で書く。作りやすさや、現実の数字（速さや距離）に合わせて、その表現を外していないかを見る。
 - 何が正しいかを先に書く。同じ物は、同じ所・同じ大きさ・同じ向き。変わってよいのは、カメラの動きと、決めた表現だけ。
 
-### 下見（コンテ・プリビズ）
+### 話と配置（コンテ）
+
+- カットごとに、**「誰が、どこにいて、どちらを見ているか」** を 1 行で書く。前後の位置（手前・奥）と、画面の左右の両方。見る人の目の先に、相手や物がいるか。
+- **前のカットの終わりから、時間が戻っていないか。** 同じ動きを別の所から見せ直すカットは、とくに。
+- **全員が 1 枚に入る絵を、1 つ決める**（はじめか、いちばん大事な所のすぐ前）。1 人ずつの寄りだけでつなぐと、どこに誰がいるかが伝わらない。
+- 人を別々の場面フォルダで作るときは、上から見た地図を 1 枚描いて、立つ所と向きと、カメラの所を、全員分そこに書く。
+
+### 設定画（人形より先）
+
+- **プリビズの人形より先に、設定画を作ったか。** 人形の頭身（`doll.heads`）は、描けた設定画で測って決める。あとから設定画が届いて頭身が違うと、プリビズ・下絵の紙・頼む文が、全部作り直しになる。
+- 正面・横・後ろの全身が、同じ大きさで並んでいるか。字や小物が入っていないか。頼む文は「[画像 AI への頼み方](#画像-ai-への頼み方)」のはじめ。
+
+### 下見（プリビズ）
 
 - **図形や模様だけの抽象的な絵でなければ、プリビズから始めるのをすすめる。** 走る・歩く・踊るのように体が動くカットは、とくに。コードで手足を描いて動かすときも同じ。
   道具がなくても、棒人間を 6〜12 枚描いて `celkit film` で流せば足りる（[reference.ja.md](reference.ja.md#はじめに決める-3-つのこと層の分け方プリビズカメラと背景) の「はじめに決める 3 つのこと」）。
@@ -341,6 +369,8 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 - **カメラの動きを決めてから描いたか。** `celkit bgguide` の範囲と px で頼んだか（[カメラの動きに合わせた背景](#カメラの動きに合わせた背景)）。
 - はじめ・まん中・終わりのコマで、絵のはしが見えていないか。いちばん寄った所で、ぼけていないか。
 - 動くカットは、最初と最後のコマを見る。物が二重になっていないか。
+- `previz --bg` の下絵から描いた絵は、下絵の線を重ねた図（`src/previz/bg/<カット>_paint_check.png`）を見る。色の見本に別の場所の絵を渡すと、構図まで似て、下絵からずれることがある。
+- 横に流すカットで、地面が 2 つの層に分かれていないか。
 - 奥行きで速さの違う流しは、アニメの見どころなので残す。
 
 ### 撮影と効果

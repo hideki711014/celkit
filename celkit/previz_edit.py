@@ -1179,9 +1179,9 @@ def _sfx_clip(e: dict, scene: Path, k: int) -> np.ndarray:
     from math import gcd
     from scipy.signal import resample_poly, lfilter
     from .sfx import SR, load
-    src = e["file"]
+    src, start, dur = e["file"], float(e.get("start", 0)), float(e.get("dur") or 0)
     if src.startswith("builtin:"):
-        y = load(src, scene, seed=k % 4, dur=e.get("dur"))
+        y = load(src, scene, seed=k % 4, dur=start + dur if dur else None)
         y = resample_poly(y.astype(np.float64), SR_OUT // gcd(SR_OUT, SR), SR // gcd(SR_OUT, SR))
         y = np.stack([y, y], 1)
     else:
@@ -1190,11 +1190,11 @@ def _sfx_clip(e: dict, scene: Path, k: int) -> np.ndarray:
         if sr != SR_OUT:
             g = gcd(SR_OUT, sr)
             y = resample_poly(y, SR_OUT // g, sr // g, axis=0)
-        y = y[int(float(e.get("start", 0)) * SR_OUT):]
-        if e.get("loop") and e.get("dur") and len(y):
-            y = np.tile(y, (math.ceil(float(e["dur"]) * SR_OUT / len(y)), 1))
-        if e.get("dur"):
-            y = y[: int(float(e["dur"]) * SR_OUT)]
+    y = y[int(start * SR_OUT):]
+    if e.get("loop") and dur and len(y):
+        y = np.tile(y, (math.ceil(dur * SR_OUT / len(y)), 1))
+    if dur:
+        y = y[: int(dur * SR_OUT)]
     y = y.copy()
     n = len(y)
     if not n:

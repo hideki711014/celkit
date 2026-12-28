@@ -4,7 +4,7 @@
 scene.json の camera と layers（film の場面なら、カットの zoom）を 1 コマずつたどり、層ごとに
 - カメラに映る所の全部（描く範囲）と、頼む縦横比・要る横幅（px）
 - はじめの画面（赤）と終わりの画面（青）の場所を描いた図  build/bgguide/<層>_frames.png
-- 画像 AI（Nano Banana 3）に渡す文と絵                     art/src/draw/nb3/bg_<層>/
+- 画像 AI（Nano Banana 3）に渡す文と絵                     art/src/draw/nb3/bgguide_<層>/
 を出す。描いた絵を art/src/bg/<層>.png（.jpg も可）に置いて、もう一度動かすと、層に書く overscan と move を出す。
 
 art/art.json の "bgs"（書かなくても、範囲と大きさは出る）:
@@ -17,6 +17,7 @@ art/art.json の "bgs"（書かなくても、範囲と大きさは出る）:
       "front": {"say": "Tall grass ...", "ground": "magenta"}                         ground: 奥が透ける層の地の色（green か magenta）
     }                                                    ほかに "aspect": "16:9"（頼む縦横比を自分で決める）、"margin"（この層だけの余り）
   }
+celkit previz --bg の下絵から描く（描いた）背景は、範囲を決め直さず、下絵の広さで置く数字を出す（この範囲で描き直すなら --redo）。
 絵は、描いたときの範囲（art/src/bg/bgguide.json）で置く。あとでカメラを変えて絵のはしが見えるようになったら、知らせる。
 回り込み（orbit・tilt）は、1 枚の絵では写せない: celkit previz --bg の rooms を使う。
 """
@@ -295,6 +296,7 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
     said, hidden = (cfg.get("bgs") or {}).get("layers") or {}, set()          # hidden: 流す背景が画面をずっとおおっていて、下の bg が見えないカット
     for n, C in F["cuts"].items():
         cut = Cut(pics, n, C, W, H, int(F.get("fps", 24))) if cut_frames(C) else None       # どの層がどのコマに出るかは、撮る所と同じ物で見る
+        flows = {}                                     # 横に流す広い層の、いちばん速い所の px/コマ
         for L in C.get("layers") or []:
             if "book" in L or L.get("sheet") or not L.get("path") or not L.get("file") or "{" in L["file"]:
                 continue
@@ -308,6 +310,8 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             count = [i for i, v in enumerate(at) if not grow or v[2] >= 1]
             w0 = at[count[0]][2]
             p = Path(scene) / "art" / f
+            if max(v[0] for v in at) - min(v[0] for v in at) > 0.1:       # 地を抜いた層（手前の道・草など）も、流れていれば数える
+                flows[L["name"]] = max(abs(b[0] - a[0]) * W for a, b in zip(at, at[1:]))
             if not L.get("solid") and (not _whole_picture(p) if p.is_file() else Path(f).stem not in said):
                 if not p.is_file():
                     notes.append(f"{n} の {L['name']}: 絵がまだないので、背景かどうかが分かりません。横に流す背景なら、層に \"solid\": true を書いてください")
@@ -340,6 +344,10 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             if max(v[0] for v in at) - min(v[0] for v in at) > 0.1:
                 notes.append(f"{n} の {L['name']}: 横に流す背景は、真横から見た景色で描いてください。奥へ続く道や線路の絵を横に流すと、人の足もとと合いません")
             notes += _still_people(n, C, L, at, W, num, _keys, cut)
+        if len(flows) > 1 and max(flows.values()) > 1.1 * min(flows.values()):
+            fast = max(flows, key=flows.get)
+            notes.append(f"{n}: 横に流す背景が {len(flows)} 層あり、速さが違います（{'・'.join(f'{k} 1 コマ {v:.0f} px' for k, v in flows.items())}）。人が立つ地面は、"
+                         f"奥まで続いて見える所も全部、足もとの速さの 1 層（いちばん速い {fast} など）に描いてください。ほかの層にも地面を描くと、地面のさかいがすべって見えます")
     for n, C in F["cuts"].items():
         b = C.get("bg")
         f, w = (b.get("file"), float(b.get("width", 1.0))) if isinstance(b, dict) else (b, 1.0)
@@ -583,6 +591,25 @@ def _painted(art: Path, rec: dict, old: list[str]) -> tuple[Path | None, bool]:
     return (new or ps or [None])[0], bool(new)
 
 
+def _previz(art: Path, rec: dict, was: dict) -> dict | None:
+    """film の背景 1 枚が、previz --bg が下絵を写した背景なら、その下絵のカメラ（<カット>_paint.json）。
+    ここで数えた範囲で描くと決めた背景（own）と、縦横比がちがう絵は、ちがう"""
+    if not rec.get("file"):
+        return None
+    p = art / rec["file"]
+    J = p.parent.parent / "previz" / "bg" / f"{p.stem}_paint.json"
+    if was.get("own") or not J.is_file():
+        return None
+    P = read_json(J)
+    if not is_num(P.get("over")) or not P.get("size") or not P.get("frames"):
+        return None
+    for q in _files(art, rec)[:1]:
+        with Image.open(q) as im:
+            if abs(off_by(im.size, P["size"])) > 0.02:
+                return None
+    return P
+
+
 # ---------------------------------------------------------------- 置き方
 def _fit(cfg: dict, W: int, H: int, frame_fit: str | None, pw: int, ph: int) -> tuple[float, float, float]:
     """元の絵の 1 px → 出力の px と、紙の左上の場所（stage.js の S・OX・OY）"""
@@ -651,7 +678,7 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         print("  描く範囲を数えられる背景がありません（" + ("film のカットに bg がないか、1 コマずつ替わる背景です" if film else "scene.json に、絵の層がありません") + "）")
     for r in recs:
         S = LS.get(r["id"]) or {}
-        kit = art / "src" / "draw" / "nb3" / f"bg_{r['id']}"
+        kit = art / "src" / "draw" / "nb3" / f"bgguide_{r['id']}"      # previz --bg の渡す物は bg_<カット>（同じ名前の背景でも、上書きしない）
         gone = ("" if not r.get("through") else f"    ⚠ {r['through']}。" + ("通りぬける前後は、近づくほど細かい絵が要り、描く大きさが決まらないので、" if r["win"] else "")
                 + "渡す文は作りません。\n      depth を大きくする（カメラから離す）か、zoom を小さくして、もう一度"
                 + (f"\n      前に出した渡す文（{kit}）は、前のカメラのものです。使わないでください" if (kit / "prompt.txt").exists() else ""))
@@ -690,6 +717,31 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
         if again:
             old_sigs, img = [_file_sig(p) for p in _files(art, r)] if r["id"] in (redo or []) else old_sigs, None
         ours = bool(was) and img is not None and fresh
+        J = None if again else _previz(art, r, was)
+        if J:                                         # previz --bg の下絵から描く背景: 範囲は、下絵のカメラが決めている
+            cut, over, k = Path(r["file"]).stem, float(J["over"]), len(r.get("layers") or [])
+            write = f'"bg": {{"file": "{r["file"]}", "width": {over:g}}}'
+            redo_it = f"下絵を使わず、ここで数えた範囲に描くなら --redo {r['id']}"
+            if len(J["frames"]) > 1:
+                rows = (Path(r["file"]).parent.parent / "previz" / "bg" / cut).as_posix()
+                print(f"\n  {r['id']}: celkit previz --bg の下絵がある背景で、カメラが動くカットです。1 枚のまま置かず、previz --bg が 1 コマずつ映した写し"
+                      f"（{rows}/{{i:04d}}.png）を bg にしてください\n    {redo_it}")
+            elif img is None:
+                print(f"\n  {r['id']}: celkit previz --bg の下絵がある背景です。渡す文は、ここでは作りません（previz --bg --nb3 --dry が、下絵つきで src/draw/nb3/bg_{cut} に出します）"
+                      f"\n    描けたら、カットに書く: {write}（下絵は、画面の {over:g} 倍の広さ）。{redo_it}")
+            else:
+                wide = [(over, (0.5, 0.5), *u[2:]) for u in r["uses"][k:]]
+                same = all(abs(w - over) < 0.003 and tuple(at) == (0.5, 0.5) for w, at, *_ in r["uses"][k:])
+                bad = now_film({**r, "uses": [*r["uses"][:k], *wide]}, img)
+                print(f"  {r['id']}: celkit previz --bg の下絵から描いた絵です（{img.name}）。下絵は、画面の {over:g} 倍の広さ。"
+                      + ("そのとおりに置いてあります" if same and wide else f"\n    下絵のカメラと同じに見せるには、カットに書く: {write}" if wide else ""))
+                for n, L, _ in r.get("layers") or []:
+                    print(f"    {n} の層 {L}: 下絵のカメラと同じに見えるのは、\"width\": {over:g} のときです")
+                if bad:
+                    print(f"    ⚠ はしが見えます（{'・'.join(f'{a}に {v:.0f} px' for a, v in bad.items())}）。カメラの引きや動きを小さくしてください。{redo_it}")
+                if was:
+                    print(f"    （下絵からでなく、ここで数えた範囲で描いた絵なら、{kept_p} の \"{key(r)}\" に \"own\": true を書き足して、もう一度）")
+            continue
         if ours:                                      # 描いたときの範囲で置く。いまのカメラで、はしが見えないか
             f = H / h0 if data.get("frameFit") == "height" else W / w0
             was = {**was, "rect": [v * f for v in was["rect"]]}
@@ -764,7 +816,8 @@ def run(scene: Path, only=None, redo=None, nb3: bool = False) -> None:
             print(f"    まだ描き直す前の絵のままです。描けた絵を {img} と入れかえて" + ("" if film else "（.jpg なら、同じ名前で横に置いて）") + "、もう一度" if old_sigs else
                   f"    もう絵があります（{img}）。この範囲で描き直すなら --redo {r['id']}")
             continue
-        rec = {**{k: P[k] for k in ("rect", "aspect", "need", "near")}, "size": [W, H], **({"file": r["file"]} if film else {}), **({"old": old_sigs} if again and old_sigs else {})}
+        rec = {**{k: P[k] for k in ("rect", "aspect", "need", "near")}, "size": [W, H], **({"file": r["file"]} if film else {}), **({"old": old_sigs} if again and old_sigs else {}),
+               **({"own": True} if was.get("own") or r["id"] in (redo or []) else {})}
         if no_rough:
             kept[key(r)] = {**rec, "wait": True}
             wait.append(r["id"])

@@ -740,6 +740,36 @@ def tell_film(art: Path, out: Path, cfg: dict, name: str, seq: dict | None = Non
             print(f"    {k}（{v['frames']} コマ）: {json.dumps(v['layers'][0], ensure_ascii=False)}")
 
 
+RIM = 8           # 線の外がわを見る幅（描けた紙の px）。4K の紙の線は、6 px ほどかけて地の緑にとける
+
+
+def soft_rim(img: np.ndarray, m0: np.ndarray, mk: np.ndarray, bg: np.ndarray, box: tuple, size: tuple) -> tuple[np.ndarray, int]:
+    """絵 mk（紙 img の中の box）を、まわり P px ぶん広く、線が緑にとけていくふちごと写した絵と、P。box が size（台紙の px）になる倍率で写す。
+    mk（緑みの弱い所）で切っただけでは、線のふちの半分まざった画素が落ちて、等倍で見せるとふちが階段になる。
+    - ふちに入れるのは、RIM px 以内に地の緑がある所だけ（足もとに描かれた影や、くすんだ緑の広がりは入れない）。ほかの絵とごみ（m0 の残り）のまわりも入れない
+    - 地の緑 bg が #00FF00 からずれている紙は、まざっている分だけ #00FF00 へ寄せる（寄せないと、ふちに色の薄い輪が残る）"""
+    import cv2
+    bx0, by0, bx1, by1 = box
+    ux, uy = (bx1 - bx0) / size[0], (by1 - by0) / size[1]             # 台紙の 1 px が、紙の何 px か
+    P = math.ceil(RIM / min(ux, uy)) + 1
+    mx, my = math.ceil(P * ux) + 2, math.ceil(P * uy) + 2
+    H, W = by1 - by0 + 2 * my, bx1 - bx0 + 2 * mx
+    a0, b0, a1, b1 = max(0, bx0 - mx), max(0, by0 - my), min(img.shape[1], bx1 + mx), min(img.shape[0], by1 + my)
+    on = np.s_[b0 - by0 + my : b1 - by0 + my, a0 - bx0 + mx : a1 - bx0 + mx]
+    green = np.array([0, 255, 0], np.float32)
+    f, me, other = np.full((H, W, 3), green, np.float32), np.zeros((H, W), np.uint8), np.zeros((H, W), np.uint8)
+    f[on], me[on] = img[b0:b1, a0:a1], mk[b0:b1, a0:a1]
+    other[on] = (m0[b0:b1, a0:a1] > 0) & ~mk[b0:b1, a0:a1]
+    mix = np.clip((f[..., 1] - np.maximum(f[..., 0], f[..., 2])) / max(1.0, float(bg[1] - max(bg[0], bg[2]))), 0, 1)
+    q = np.ones((2 * RIM + 1,) * 2, np.uint8)
+    rim = (cv2.dilate(me, q) > 0) & (cv2.dilate((mix > 0.85).astype(np.uint8), q) > 0) & (cv2.dilate(other, np.ones((5, 5), np.uint8)) == 0)
+    f = np.where((me > 0)[..., None], f, np.where(rim[..., None], f + mix[..., None] * (green - bg), green))
+    wide = Image.fromarray(np.clip(f, 0, 255).round().astype(np.uint8)).resize(
+        (size[0] + 2 * P, size[1] + 2 * P), Image.HAMMING if ux > 1 else Image.LANCZOS,
+        box=(mx - P * ux, my - P * uy, W - mx + P * ux, H - my + P * uy))
+    return np.asarray(wide), P
+
+
 def cut_cells(S: dict, raw: Path, info: dict | None = None) -> list:
     """描けた紙を 1 枚ずつ切り分け、プリビズの枠（まわりを広げた台紙）の窓の位置に戻す。[(ます目, 台紙の絵 か None, 描けた所)]。
     info に、2 人ぶん入ったます目（two）と、空のます目（none）の名前を入れて返す"""
@@ -768,6 +798,9 @@ def cut_cells(S: dict, raw: Path, info: dict | None = None) -> list:
     thin = (m0 > 0) & ~np.isin(lab, np.nonzero(owner >= 0)[0])
     Wo, Ho = S["over"]
     x0, y0, s = S["box"][0], S["box"][1], S["scale"]
+    few = img[::4, ::4].reshape(-1, 3).astype(np.float32)
+    few = few[few[:, 1] - np.maximum(few[:, 0], few[:, 2]) > 100]
+    bg = np.median(few, axis=0) if len(few) else np.array([0, 255, 0], np.float32)       # この紙の、地の緑
     res = []
     for k, c in enumerate(cells):
         mk = np.isin(lab, np.nonzero(owner == k)[0]) if (owner == k).any() else np.zeros_like(m, bool)
@@ -789,6 +822,11 @@ def cut_cells(S: dict, raw: Path, info: dict | None = None) -> list:
         canvas = np.zeros((Ho, Wo, 3), np.uint8)
         canvas[:] = (0, 255, 0)
         drawn = np.zeros((Ho, Wo), bool)
+        wide, P = soft_rim(img, m0, mk, bg, (bx0, by0, bx1, by1), (nw, nh))
+        a0, b0, a1, b1 = max(0, X0 - P), max(0, Y0 - P), min(Wo, X0 + nw + P), min(Ho, Y0 + nh + P)
+        if a1 > a0 and b1 > b0:
+            canvas[b0:b1, a0:a1] = wide[b0 - Y0 + P : b1 - Y0 + P, a0 - X0 + P : a1 - X0 + P]
+        # 絵の中（型の内がわ）は、紙からじかに写す
         a0, b0, a1, b1 = max(0, X0), max(0, Y0), min(Wo, X0 + nw), min(Ho, Y0 + nh)
         sub_m = cmr[b0 - Y0 : b1 - Y0, a0 - X0 : a1 - X0]
         canvas[b0:b1, a0:a1][sub_m] = crop[b0 - Y0 : b1 - Y0, a0 - X0 : a1 - X0][sub_m]
@@ -920,10 +958,10 @@ def seq_movie(art: Path, out: Path, cfg: dict, seq: dict, name: str, mp4: Path, 
                     if bg is None:
                         im[g] = 236
                         cache[nm] = Image.fromarray(im).resize((w, h), Image.LANCZOS)
-                    else:   # 緑を抜き、ふちの緑み（緑が赤・青より強い所）を落とす
-                        mx = np.maximum(im[..., 0], im[..., 2])
-                        im[..., 1] = np.minimum(im[..., 1], mx)
-                        cache[nm] = (im, (~g).astype(np.float32)[..., None])
+                    else:   # 緑を抜く（ふちは、まざり具合で透かす）
+                        from .greenkey import key_green
+                        im, a, _ = key_green(im)
+                        cache[nm] = (im, a[..., None])
                 plate = bg(cut["name"], ii) if bg is not None else None
                 if bg is not None and plate is not None:
                     im, a = cache[nm]

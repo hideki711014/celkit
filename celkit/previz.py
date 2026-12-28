@@ -378,6 +378,9 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
         if first_size is None:
             first_size = Image.open(out / c["name"] / "0000.png").size
         idx = _label_frames(out, c, frames, bt, fps, tmp, idx, first_size, word)
+        if c["camera"].get("follow"):
+            from .previz_steps import tell_flow
+            tell_flow(c["name"], frames, motion["joints"], W)
         seen = [(fr["i"], fr["j"]["HeadTop_End"], fr["j"]["Head"]) for fr in frames if not fr.get("hold") and {"HeadTop_End", "Head"} <= set(fr["j"])]
         checks.tell_head(c["name"], [(i, a[1], math.hypot(a[0] - b[0], a[1] - b[1])) for i, a, b in seen if a[2] > 0 and 0 <= a[0] <= W], "人形の",
                          "寄りのつもりでなければ、カメラの aim の高さを上げるか、dist を大きくしてください（描いた髪は、人形の頭より上に出ます）")

@@ -114,6 +114,41 @@ def table(steps: dict, cuts: list, fps: int) -> None:
             print(f"    {c['name']}: " + "・".join(f"{k['foot']} {k['i']}" for k in got))
 
 
+def flow(rows: list, joints: list, W: int) -> list:
+    """人を横から追うカットで、足もとの地面が画面を流れる速さ [(カットの中のコマ, 1 コマに動く px（右が正）)]。床に着いて止まっている足が、画面で動いた量で測る。
+    rows: <カット>.json の frames、joints: motion.json の joints"""
+    out = []
+    for a, b in zip(rows, rows[1:]):
+        if a.get("hold") or b.get("hold") or not 0 <= a["f"] < len(joints) or b["f"] != a["f"] + 1 or b["f"] >= len(joints):
+            continue
+        p, q = joints[a["f"]], joints[b["f"]]
+        far = lambda n: float(np.hypot(*np.subtract(q[n][:2], p[n][:2])))
+        on = [n for n in ("LeftToeBase", "RightToeBase") if n in p and n in q and n in a["j"] and n in b["j"] and "Hips" in p and "Hips" in q
+              and far(n) < 0.1 * far("Hips") and a["j"][n][2] > 0]
+        if on:
+            n = min(on, key=lambda n: p[n][2])
+            dx, dy = np.subtract(b["j"][n][:2], a["j"][n][:2])
+            if abs(dx) > 3 * abs(dy) and abs(dx) > W / 1000:
+                out.append((a["i"], float(dx)))
+    return out
+
+
+def tell_flow(name: str, rows: list, joints: list, W: int) -> None:
+    """人を横から追うカットの背景を、長い絵を横に流して作る（film の path）ときの速さを出す"""
+    got, n = flow(rows, joints, W), sum(not r.get("hold") for r in rows)
+    if len(got) < max(4, n * 0.2):                     # 歩き・走りでない動き（踊りなど）
+        return
+    v = np.array([d for _, d in got])
+    run = float(np.interp(range(n - 1), [i for i, _ in got], v).sum()) if n > 1 else 0.0
+    k = max(1, len(v) // 4)
+    a, m, b = (float(np.median(q)) for q in (v[:k], v, v[-k:]))
+    side = "左" if m < 0 else "右"
+    print(f"    {name}: 横に流す背景（film の path）を使うなら、足もとの地面は {side}へ 1 コマ 約 {abs(m):.1f} px（カットの間に、path の横で {run / W:+.2f}）。"
+          f"足もとから続いて見える地面は、全部この速さの 1 層に描きます（奥の絵に地面を入れると、さかいがずれて見えます）")
+    if max(abs(a), abs(b)) > 1.15 * min(abs(a), abs(b)):
+        print(f"      速さが変わるカットです（はじめ 約 {abs(a):.1f} px、終わり 約 {abs(b):.1f} px）。path のキーを途中に足すか、背景も同じカメラで写す previz --bg を使ってください")
+
+
 def in_cut(steps: dict | None, cut: dict, fps: int) -> list:
     """カットの中で着く足: [{"i": カットの中のコマ番号, "foot", "gain": 音の大きさ（ふつうの 1 歩が 1）}]"""
     got = (steps or {}).get("contacts") or []
