@@ -105,13 +105,44 @@ def with_doll(st: dict, doll: dict) -> dict:
     return {**st, "arms": [[arm(K, "Left"), arm(K, "Right")] for K in keys]}
 
 
-def table(steps: dict, cuts: list, fps: int) -> None:
-    """足の着くコマを、カットごとに出す（セルの絵・足音・効果の時刻を決めるのに使う）"""
+def levels(joints: list, steps: dict, fps: int) -> tuple[list, list]:
+    """歩いている間の、腰がいちばん低いコマと、いちばん高いコマ（動きの頭からのコマ番号）。背の 0.4% より小さい揺れは数えない"""
+    z = [float(J["Hips"][2]) for J in joints if "Hips" in J]
+    lo, hi = [], []
+    if len(z) != len(joints) or not z:
+        return lo, hi
+    least = 0.008 * max(z)
+    for t0, t1 in steps.get("spans") or []:
+        a, b = max(0, round(t0 * fps)), min(len(z) - 1, round(t1 * fps))
+        way, best = 0, a                                      # way: いま探しているのが、低い所（-1）か高い所（+1）か
+        for i in range(a, b + 1):
+            if way >= 0 and z[best] - z[i] > least:            # 高い所から下がり始めた
+                if way > 0:
+                    hi.append(best)
+                way, best = -1, i
+            elif way <= 0 and z[i] - z[best] > least:          # 低い所から上がり始めた
+                if way < 0:
+                    lo.append(best)
+                way, best = 1, i
+            elif (z[i] - z[best]) * (way or 1) > 0:
+                best = i
+        if way < 0:
+            lo.append(best)
+    return lo, hi
+
+
+def table(steps: dict, cuts: list, fps: int, joints: list | None = None) -> None:
+    """足の着くコマと、腰のいちばん低いコマ・高いコマを、カットごとに出す（原画・足音・効果の時刻を決めるのに使う）"""
+    lo, hi = levels(joints or [], steps, fps)
     print("  足の着くコマ（カットの中のコマ番号。L は左足、R は右足。previz --edit の sfx の \"at\": \"steps\" で、足音をここに置けます）")
     for c in cuts:
         got = in_cut(steps, c, fps)
         if got:
-            print(f"    {c['name']}: " + "・".join(f"{k['foot']} {k['i']}" for k in got))
+            print(f"    {c['name']}: " + "・".join(f"{k['foot']} {k['i']}" + ("（そろえる足）" if k.get("close") else "") for k in got))
+        a, b = round(c["from"] * fps), max(round(c["from"] * fps) + 1, round(c["to"] * fps))
+        at = [(w, [str(i - a) for i in L if a <= i < b]) for w, L in (("低い", lo), ("高い", hi))]
+        if any(L for _, L in at):
+            print("      腰がいちばん" + "、いちばん".join(f"{w}コマ {'・'.join(L)}" for w, L in at if L) + "（原画は、足の着くコマと、ここに置く）")
 
 
 def flow(rows: list, joints: list, W: int) -> list:
@@ -154,11 +185,12 @@ def in_cut(steps: dict | None, cut: dict, fps: int) -> list:
     got = (steps or {}).get("contacts") or []
     if not got:
         return []
-    mid = float(np.median([k["hard"] for k in got]))
+    mid = float(np.median([k["hard"] for k in got if not k.get("close")]))       # そろえる足（close）は静かなので、ふつうの 1 歩の強さには数えない
     a, b = round(cut["from"] * fps), max(round(cut["from"] * fps) + 1, round(cut["to"] * fps))
     out = []
     for k in got:
         f = round(k["t"] * fps)
         if a <= f < b:
-            out.append({"i": f - a, "foot": k["foot"], "n": k["n"], "gain": round(min(1.9, max(0.5, (0.5 + k["hard"]) / (0.5 + mid))), 3)})
+            out.append({"i": f - a, "foot": k["foot"], "n": k["n"], "gain": round(min(1.9, max(0.5, (0.5 + k["hard"]) / (0.5 + mid))), 3),
+                        **({"close": True} if k.get("close") else {})})
     return out

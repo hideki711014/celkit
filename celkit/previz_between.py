@@ -35,7 +35,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .util import Before, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, write_json
-from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
+from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, act_of, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
                           draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, no_redo, off_pitch, old_times, out_of_step,
                           raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_held, tell_up, tell_wide, tell_yet, trail_words, view_words)
 
@@ -171,7 +171,7 @@ def ib_prompt(D: dict, S: dict) -> str:
     m = n - 2
     rows_say = (f"{n} figures in {len(per)} rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per))
                 + "), read left to right, top row first" if len(per) > 1 else f"{n} figures in one row, read left to right")
-    who, act, their = D["who"], D["action"], D["pronoun"]
+    who, act, their = D["who"], act_of(D, S["cut"]), D["pronoun"]
     note = (D.get("notes") or {}).get(S["gap"], "")   # 人形に出ない変わり方（顔・指など）。draw.notes に間の名前で書く
     parts = [
         f"Image 1 is the model sheet of the character: {who} (front, side and back views).",
@@ -444,6 +444,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     if total:
         print(f"  この回でかかったお金 およそ {total:.2f} ドル")
     if report:
+        print(f"  重なりの数で分かるのは、体の形だけです。顔の向き・目と口・手の指・ほおの色が 1 枚だけ飛んでいないかは、数に出ません。"
+              f"{ib_dir} の <原画>-<原画>_check.png を開いて、となりの絵と 1 枚ずつ見比べてください（飛んでいたら、その紙を描き直す）")
         write_json(ib_dir / "placed.json", {**read_kept(ib_dir / "placed.json"), **report})
         from .previz_bg import douga_seq
         cfg, seq = each_cut(cfg, lambda c: douga_seq(cfg, out, c), mine)      # 原画は全部入れる（描く間が [] の所の原画も、消えないように）

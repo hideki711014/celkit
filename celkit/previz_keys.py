@@ -14,6 +14,7 @@ art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（
              "trails": "her ponytail",                  人形にない、後から追う物（英語。既定は髪と服）
              "prompt": "",                              どの紙にも足す文（英語）
              "action": "a dance",                       何の動きか（英語。渡す文の「3D previz of …」に入る、a で始まる名詞の形。太鼓を打つ動きなど）
+                                                        カットごとに違うなら {"c1": "a girl running", "c2": "a girl waving"}
              "notes": {"c2k01": "..."},                 その原画だけに足す文（英語。表情・汗など、人形にない所）
              "trail_at": {"c3k05": "..."},              その原画の「後から追う物」の文を、頭の動きからの文の代わりに書く（英語）。
                                                         頭がほとんど動かない強い動き（太鼓の一打など）で、髪や鉢巻きの端の残しを決めるとき
@@ -75,10 +76,22 @@ def draw_of(cfg: dict) -> dict:
     if al is not None and not (isinstance(al, list) and al and all(isinstance(a, str) and re.fullmatch("[1-9][0-9]*:[1-9][0-9]*", a) for a in al)):
         raise SystemExit("previz の draw.aspects（描かせる道具で選べる縦横比）は、[\"1:1\", \"4:3\", \"3:2\", \"16:9\"] のように並べて書いてください"
                          f"（いまは {json.dumps(al, ensure_ascii=False)}）")
+    act, cuts = D["action"], [c["name"] for c in cfg.get("cuts") or []]
+    if isinstance(act, dict):                          # カットごとの言葉。書いていないカットは、既定のことば
+        must_know(act, cuts, "previz の draw.action", "カット")
+    if not all(isinstance(a, str) and a.strip() for a in (act.values() if isinstance(act, dict) else [act])):
+        raise SystemExit('previz の draw.action（何の動きか、英語）は、"a girl running" のような文か、カットごとの {"c1": "a girl running", "c2": "a girl waving"} で書いてください'
+                         f"（いまは {json.dumps(act, ensure_ascii=False)[:120]}）")
     D["them"] = PRONOUNS[D["pronoun"]]
     D.setdefault("trails", f"{D['pronoun']} hair and clothes")
     D["held"] = held_words(cfg, D)
     return D
+
+
+def act_of(D: dict, cut: str) -> str:
+    """カット cut の、何の動きか（draw.action）"""
+    a = D["action"]
+    return a.get(cut, "a character acting on the spot") if isinstance(a, dict) else a
 
 
 def held_words(cfg: dict, D: dict) -> str:
@@ -504,7 +517,7 @@ def key_prompt(D: dict, S: dict, earlier: bool = False) -> str:
     n, per = len(S["cells"]), S["per_row"]
     rows_say = (f"There are {n} mannequins in {len(per)} rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per))
                 + "), read left to right, top row first." if len(per) > 1 else f"There are {n} mannequins in one row, read left to right.")
-    who, act, them, their = D["who"], D["action"], D["them"], D["pronoun"]
+    who, act, them, their = D["who"], act_of(D, S["cut"]), D["them"], D["pronoun"]
     parts = [
         f"Image 1 is the model sheet of the character: {who} (front, side and back views).",
         f"Image 2 is a layout sheet made by the animator from a 3D previz of {act}, seen through the camera of one shot: "
@@ -543,14 +556,14 @@ def clean_prompt(D: dict, S: dict) -> str:
     lay = ("in " + str(len(per)) + " rows (" + ", ".join(f"{k} in row {i + 1}" for i, k in enumerate(per)) + "), read left to right, top row first"
            if len(per) > 1 else "in one row, read left to right")
     return " ".join(x for x in [
-        f"Image 1 is a finished sheet of {n} KEY DRAWINGS of ONE hand-drawn anime cel animation of {D['who']} ({D['action']}), {lay}; "
+        f"Image 1 is a finished sheet of {n} KEY DRAWINGS of ONE hand-drawn anime cel animation of {D['who']} ({act_of(D, S['cut'])}), {lay}; "
         "it is low resolution and a little blurry. Image 2 is the model sheet of the same character.",
         f"Make the clean high-resolution final version of image 1. TRACE it exactly: the same {n} drawings in exactly the same places "
         "on the sheet, at exactly the same size.",
         "In every drawing keep exactly the same pose as in image 1: the head and its turn, the face and its expression, the hair, "
         "the clothes and everything that trails, the arms, the hands and the fingers, the legs and the shoes stay at exactly the same "
         "position, size and angle as in image 1.",
-        f"Do not turn, move or resize anything: the differences between the drawings are the poses of {D['action']} "
+        f"Do not turn, move or resize anything: the differences between the drawings are the poses of {act_of(D, S['cut'])} "
         "and must not change.",
         "Only improve the drawing quality so that every drawing is crisp: clean thin even ink lines, flat cel colours with one shadow tone, "
         "well-drawn faces and hands, with exactly the design, details and colours of image 2.",

@@ -1442,7 +1442,21 @@ def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, pla
     return im
 
 
-def run(scene: Path, only=None, dry: bool = False) -> None:
+def _length(cfg: dict, E: dict, cuts: dict, bgd: Path, name: str, rough: bool = False) -> int:
+    """つなぐカットの長さ（コマ）: 露出の表（なければプリビズのカット）、層を流すカットは流すコマの数。rough: 作りかけのカットなら 0（番号を数えるだけのとき）"""
+    sp = _spec_for(E, name)
+    try:
+        if sp.get("follow"):
+            return len(read_kept(bgd / f"{sp['follow']}_follow.json", "先に python -m celkit previz <場面> --bg を動かしてください", need=("travel",))["travel"])
+        return len(parse_sheet(sp["sheet"], name)) if sp.get("sheet") else shot_frames(cuts[name], int(cfg.get("fps", 24)))
+    except SystemExit:
+        if rough:
+            return 0
+        raise
+
+
+def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, out_to=None) -> None:
+    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（out_to: 書き出す先のファイル）"""
     scene = Path(scene)
     cfg = load_cfg(scene)
     E = cfg.get("edit")
@@ -1454,18 +1468,26 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     ed.mkdir(parents=True, exist_ok=True)
     fps = int(cfg.get("fps", 24))
     W, H = cfg.get("size", [1920, 1080])
-    tell_sheets(cfg, out, only)
-    seq = douga_seq(cfg, out, only)
     cuts = {c["name"]: c for c in cfg["cuts"]}
     cache: dict = {}
     film = [c["name"] for c in cfg["cuts"]] if E.get("film") in (None, [], "") else E["film"]
     if not isinstance(film, list):
         raise SystemExit(f'previz の edit.film は、["c1", "c2"] のように、つなぐカットの名前を [ ] に並べて書いてください（いまは {json.dumps(film, ensure_ascii=False)}）')
-    E = {**E, "try": tries_of(E, cuts, only)}
+    if frames is None:
+        tell_sheets(cfg, out, only)
+        seq = douga_seq(cfg, out, only)
+    E = {**E, "try": tries_of(E, cuts, only) if frames is None else {}}
     lost = [n for n in film if not isinstance(n, str) or n not in cuts and not _spec_for(E, n).get("follow")]
     if lost:
         raise SystemExit(f"previz の edit.film の {'・'.join(map(str, lost))} が、previz の cuts にありません（ある名前: {'・'.join(cuts)}。film は [\"c1\", \"c2\"] のように、つなぐ順に書きます）")
     must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
+    shots, tag = [], ""
+    if frames is not None:                      # 選んだコマのあるカットだけを組む
+        from . import contact
+        shots, tag = contact.chosen(frames, [(n, _length(cfg, E, cuts, out / "bg", n, bool(only) and n not in only)) for n in film], only)
+        only = list(dict.fromkeys(film[q] for q, *_ in shots))
+        tell_sheets(cfg, out, only)
+        seq = douga_seq(cfg, out, only)
     shown = [n for n in dict.fromkeys([*film, *(G["cut"] for G in E["try"].values())]) if not only or n in only]
     tries = {g: G for g, G in E["try"].items() if not only or G["cut"] in only}
     for n, V in [*((n, None) for n in shown), *((G["cut"], V) for G in tries.values() for V in G["variants"].values())]:
@@ -1478,7 +1500,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
     sfx.check([s["file"] for sp in used for s in sp.get("sfx") or []], scene, "previz.edit の ")
     need_plates(out / "bg", cfg, [cuts[n] for n in shown if n in cuts and not (sp := _spec_for(E, n)).get("follow")
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
-    print(f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
+    print(f"[previz --edit --frames] {len(shots)} コマを 1 枚に並べます（動画は書き出しません）" if shots else
+          f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
     tell_look(cfg, E, shown, only)
     for n, sp in ((n, _spec_for(E, n)) for n in shown):          # 絵の枚数が足りないまま、尺をのばしていないか
         for who, s in [("", sp.get("sheet")), *((f" の {o.get('name')}", o.get("sheet")) for o in sp.get("others") or [])]:
@@ -1509,7 +1532,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         if _spec_for(E, n).get("follow"):
             continue
         e = editor(n, V)
-        raw |= e.uncut(e.stills() if dry and V is None else [] if dry else range(e.n))
+        raw |= e.uncut(sorted({i for q, i, _ in shots if film[q] == n}) if shots else e.stills() if dry and V is None else [] if dry else range(e.n))
     if raw:
         step = Steps("緑を抜く", len(raw), "枚")
         for i, _ in enumerate(in_turn(lambda j: bool(cut_cel(*j)), raw.values(), many)):
@@ -1561,6 +1584,31 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                 (cdir / f"_{i:04d}.png").replace(cdir / f"{i:04d}.png")   # 書きかけのコマを残さない
         for i in range(n):
             yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
+
+    if shots:                                   # ---- 選んだコマを 1 枚に並べる
+        eds = {n: editor(n) for n in only if not _spec_for(E, n).get("follow")}
+
+        def pictures():
+            for q in dict.fromkeys(q for q, *_ in shots):
+                n, ks = film[q], [i for p, i, _ in shots if p == q]
+                if n in eds:
+                    yield from in_turn(lambda i: (eds[n].frame(i) * 255 + 0.5).astype(np.uint8), ks, many)
+                    continue
+                for i, fr in enumerate(follow_iter(n)):          # 層を流すカットは、頭から順に作る（作ったコマは次からも使う）
+                    if i in ks:
+                        yield (fr * 255 + 0.5).astype(np.uint8)
+                    if i >= ks[-1]:
+                        break
+
+        sounds = []
+        for q in dict.fromkeys(q for q, *_ in shots):
+            at = next(0 if g is None else g - i for p, i, g in shots if p == q)      # カットの始まりの、通しのコマ
+            n = film[q]
+            for s in _spec_for(E, n).get("sfx") or []:
+                ks = [a for a, _ in eds[n].sfx_frames(s)] if n in eds else [int(s["at"])] if is_num(s["at"]) else []
+                sounds += [(at + a, Path(s["file"].split(":")[-1]).stem) for a in ks]
+        contact.lay(shots, film, pictures(), sounds, fps, Path(out_to) if out_to else ed / f"frames_{tag}.jpg")
+        return
 
     # ---- 見比べる案
     for gname, G in tries.items():

@@ -3,6 +3,7 @@
 カットごとに、背景・人・机・小道具の絵を奥から順に重ね、露出の表（どの絵を何コマ見せるか）で差し替え、
 溜め・おばけ・沈み・集中線・黒コマ・反転・画面の揺れ・寄り引きを入れてつなぎ、音をコマに合わせて混ぜる。
 お金はかからない（コードだけ。絵の中身は変えない）。できるもの: build/<場面の名前>.mp4、build/film/（表と、確かめるためのコマ）
+--frames 40-60 なら、動画は書き出さずに、続きのコマだけを 1 枚に並べる（build/film/frames_*.jpg。--only でカットを選べば、その中の番号）
 
 art/art.json の "film":
   "size": [1920, 1080], "fps": 24,
@@ -26,6 +27,10 @@ art/art.json の "film":
          "path": [[0, 0.5, 0.6], [21, 0.5, 0.6], [32, 0.5, -0.1, 0.05, 200]]},
                                                動かす小道具。[コマ, 横, 縦, 幅, 右回りの角度] をまっすぐつなぐ（横・縦は絵の真ん中。
                                                幅と角度は省ける。省くと前のキーと同じ、はじめのキーなら層の width と 0 度）
+        {"name": "hane", "file": "src/cels/hane.png", "width": 0.1, "pivot": [0.9, 0.5],
+         "path": [[0, 0.4, 0.6, 0.1, 0], [6, 0.4, 0.6, 0.1, -50], [12, 0.4, 0.6, 0.1, 20]]},
+                                               支点（翼の付け根・振り子の釘・ドアの蝶番など）で回す小道具。pivot は、絵の中の場所（絵の横・縦 0〜1。左上が [0, 0]、
+                                               書かなければ絵の真ん中）。at と path の横・縦はこの点を置く所になり、angle と path の角度はこの点のまわりに回す
         {"name": "machi", "file": "src/bg/machi.png", "solid": true, "width": 2.4, "path": [[0, 1.2, 0.5], [47, 0.3, 0.5]]}
                                                横に流す背景（並びでは、いちばん奥に書く）。solid: 地を抜かずに、そのまま見せる。要る広さは celkit bgguide で分かる
       ],
@@ -120,6 +125,8 @@ def load_cfg(scene: Path) -> dict:
         if any(r[1] <= 0 for r in c.get("zoom") or []):
             raise SystemExit(f"film の {n} の zoom は、0 より大きい数で書いてください（1 で画面ちょうど）")
         for L in c.get("layers") or []:
+            if isinstance(L, dict) and L.get("pivot") is not None and "book" in L:
+                raise SystemExit(f"film の {n} の層 {L.get('name')}: book（手前の物）は回さないので、pivot は使えません。回す小道具は、file の層にしてください")
             if isinstance(L, dict) and L.get("path") is not None:
                 _rows(f"{n} の {L.get('name')} の path", L["path"], 3, "[[コマ, 横, 縦], ...]")
     return cfg
@@ -284,6 +291,16 @@ def cut_frames(spec: dict, sheets: dict | None = None) -> int:
     return max(map(len, sheets.values()), default=0)
 
 
+def _length(name: str, spec: dict, rough: bool = False) -> int:
+    """カットの長さ（コマ）。rough: 作りかけのカットなら 0（番号を数えるだけのとき）"""
+    try:
+        return cut_frames(spec)
+    except SystemExit as e:
+        if rough:
+            return 0
+        raise SystemExit(f"{name}: {e}") from None
+
+
 class Cut:
     def __init__(self, pics: Pictures, name: str, spec: dict, W: int, H: int, fps: int):
         self.p, self.name, self.spec, self.W, self.H, self.fps = pics, name, spec, W, H, fps
@@ -414,8 +431,9 @@ class Cut:
         cx, cy = self.spec.get("zoom_at", [0.5, 0.5])
         return (_keys(z, i, ease=True)[0] if z else 1.0), cx, cy
 
-    def _put(self, key, im: Image.Image, width: float, at, i: int, angle: float = 0.0, d=(0.0, 0.0)):
-        """絵 im を、幅 width（画面の幅の倍）・真ん中 at（0〜1）に置く → (y0, y1, x0, x1, 色, 透明度) か None（画面の外）"""
+    def _put(self, key, im: Image.Image, width: float, at, i: int, angle: float = 0.0, d=(0.0, 0.0), pivot=None):
+        """絵 im を、幅 width（画面の幅の倍）・真ん中 at（0〜1）に置く → (y0, y1, x0, x1, 色, 透明度) か None（画面の外）
+        pivot（絵の横・縦 0〜1）があれば、真ん中でなくその点を at に置き、その点のまわりに angle 度（右回り）回す"""
         z, zx, zy = self._zoom(i)
         W, H = self.W, self.H
         k = width * W / im.width * z                                       # 絵の 1 px → 画面の px
@@ -423,6 +441,9 @@ class Cut:
             return None
         cx = (zx + (at[0] - zx) * z) * W + d[0] * z
         cy = (zy + (at[1] - zy) * z) * H + d[1] * z
+        if pivot:                                                           # 支点から絵の真ん中までを、同じ角度だけ回す
+            x, y, t = (0.5 - pivot[0]) * im.width * k, (0.5 - pivot[1]) * im.height * k, math.radians(angle)
+            cx, cy = cx + x * math.cos(t) - y * math.sin(t), cy + x * math.sin(t) + y * math.cos(t)
         ck = (key, round(k, 7), round(cx, 3), round(cy, 3), round(angle, 3))
         if ck in self.placed:
             self.placed.move_to_end(ck)
@@ -558,10 +579,10 @@ class Cut:
                 if nm in who:
                     x, y = E.nudge_at(e, a, i, W / 1920)
                     dx, dy = dx + x, dy + y
-            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, (dx, dy))
+            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, (dx, dy), L.get("pivot"))
             self._comp(fr, t)
             if af:
-                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, (dx, dy))
+                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, (dx, dy), L.get("pivot"))
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
@@ -612,20 +633,81 @@ def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
             checks.tell_turns(f"{c.name} の層 {L['name']}", [x or Path(L["file"]).stem for x in c.shown(L["name"])], turn, skip)
 
 
-def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None) -> Path | None:
-    from . import sfx
+def _sounds(cfg: dict, parts: dict, full: list, fps: int) -> tuple[list[dict], list[str]]:
+    """鳴らす音の全部（カットの sfx と、カットをまたぐ sound）→ ([音と、鳴らす時刻], parts にないカットに置いた sound の at)。
+    parts: 書き出す順の {(カット, 何回目か): (Cut, 始まりのコマ)}"""
+    events, out_of = [], []
+    for c, k in parts.values():
+        for s in c.spec.get("sfx") or []:
+            a = c.at(s["at"])
+            events.append({**s, "t": (k + a) / fps, "cut_end": (k + c.n) / fps, "label": f"{c.name}+{a}"})
+    for s in cfg.get("sound") or []:
+        m = re.fullmatch(r"\s*([^+/\s]+)\s*(?:/\s*(.+)|\+\s*(\d+))?\s*", str(s["at"]))
+        name, _, nth = ("", "", "") if not m else (m.group(1), "", "") if m.group(1) in cfg["cuts"] else m.group(1).partition("#")
+        if not m or name not in cfg["cuts"] or not re.fullmatch(r"([1-9]\d*)?", nth) or m.group(1).endswith("#"):
+            raise SystemExit(f"film の sound の at が読めません: {s['at']}（「カット+コマ」か「カット/層:絵+コマ」。同じカットの 2 回目なら「カット#2+コマ」）")
+        times, which = full.count(name), (name, int(nth or 1))
+        if name in full and which[1] > times:
+            raise SystemExit(f"film の sound の at: {s['at']} の {name} は、order に {times} 回しかありません")
+        if times > 1 and not nth:
+            print(f"  sound の {s['at']} は、1 回目の {name} に合わせます（2 回目なら {name}#2{str(s['at']).strip()[len(name):]}）")
+        if which in parts:
+            c, k = parts[which]
+            a = c.at(m.group(2)) if m.group(2) else int(m.group(3) or 0)
+            events.append({**s, "t": (k + a) / fps, "label": f"{c.name}+{a}"})
+        else:
+            out_of.append(str(s["at"]).strip())
+    return events, out_of
+
+
+def _strip(cfg: dict, pics: Pictures, made: dict, full: list, shots: list, fps: int, out: Path) -> Path:
+    """--frames: 選んだコマ shots（contact.chosen）を、1 枚に並べる。前のカットから置いて、ここで鳴り始める音も出す"""
+    from . import contact
+    parts = {}
+    if shots[0][2] is None:                           # 前のカットの長さが、まだ決まっていない（通しのコマが分からない）
+        q = shots[0][0]
+        parts[full[q], full[:q + 1].count(full[q])] = (made[full[q]], 0)
+    else:
+        k, cuts, me = 0, dict(made), next(iter(made.values()))
+        for i, n in enumerate(full):
+            try:                                      # 一覧に出さないカットは、作りかけでもよい
+                if n not in cuts:
+                    cuts[n] = Cut(pics, n, cfg["cuts"][n], me.W, me.H, fps)
+                    for s in cuts[n].spec.get("sfx") or []:
+                        cuts[n].at(s["at"])
+            except SystemExit:
+                cuts[n] = None
+            if cuts[n]:
+                parts[n, full[:i + 1].count(n)] = (cuts[n], k)
+            k += cut_frames(cfg["cuts"][n]) if cuts[n] is None else cuts[n].n
+            if i >= shots[-1][0]:
+                break
+    events, _ = _sounds(cfg, parts, full, fps)
+    return contact.lay(shots, full, ((made[full[q]].frame(i) * 255 + 0.5).astype(np.uint8) for q, i, _ in shots),
+                       [(round(e["t"] * fps), Path(e["file"].split(":")[-1]).stem) for e in events], fps, out)
+
+
+def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, out=None, frames: str | None = None) -> Path | None:
+    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（scale を書かなければ、並べる大きさに合わせて小さく作るので、速い）"""
+    from . import contact, sfx
     from .previz_edit import _mux, sheet_chart
     from .render import Frames
     scene = Path(scene).resolve()
     cfg = load_cfg(scene)
     fps = int(cfg.get("fps", 24))
-    W, H = out_size(*cfg.get("size", [1920, 1080]), scale)
     full = cfg.get("order") or list(cfg["cuts"])
     # カットの並び（名前, 何回目か）。同じカットを何度並べてもよいので、始まりの時刻は、名前でなく並びの順で持つ
     must_know(only, full, what="film のカットの並び")
     order = [(c, full[:i + 1].count(c)) for i, c in enumerate(full) if not only or c in only]
     if only:                                          # 確かめるだけのときは、続けて同じカットを出さない
         order = [o for i, o in enumerate(order) if not i or o[0] != order[i - 1][0]]
+    shots, tag = [], ""
+    if frames is not None:
+        shots, tag = contact.chosen(frames, [(c, _length(c, cfg["cuts"][c], bool(only) and c not in only)) for c in full], only)
+        order = [(full[q], full[:q + 1].count(full[q])) for q in dict.fromkeys(q for q, *_ in shots)]
+        if scale is None:                             # 並べる大きさの 2 倍までで作れば、絵は同じに見える
+            scale = min(1.0, 2 * contact.tile(len(shots)) / cfg.get("size", [1920, 1080])[0])
+    W, H = out_size(*cfg.get("size", [1920, 1080]), scale or 1.0)
     if not order:
         raise SystemExit("書き出すカットがありません（--only の名前を確かめてください）")
     pics = Pictures(scene)
@@ -660,31 +742,13 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
     sfx.check([s.get("file") for c in cuts for s in c.spec.get("sfx") or []] + [s.get("file") for s in cfg.get("sound") or []], scene, "film の ")
     work = scene / "build" / "film"
     work.mkdir(parents=True, exist_ok=True)
+    if shots:
+        print(f"[film --frames] {len(shots)} コマを 1 枚に並べます（動画は書き出しません）")
+        return _strip(cfg, pics, made, full, shots, fps, Path(out) if out else work / f"frames_{tag}.jpg")
     print(f"[film] {len(cuts)} カット、{sum(c.n for c in cuts)} コマ（{sum(c.n for c in cuts) / fps:.2f} 秒）、{W}×{H}" + ("（--dry: 確かめるためのコマだけ）" if dry else ""))
     start = [sum(c.n for c in cuts[:i]) for i in range(len(cuts))]
     total = sum(c.n for c in cuts)
-    events = []
-    for c, k in zip(cuts, start):
-        for s in c.spec.get("sfx") or []:
-            a = c.at(s["at"])
-            events.append({**s, "t": (k + a) / fps, "cut_end": (k + c.n) / fps, "label": f"{c.name}+{a}"})
-    out_of = []
-    for s in cfg.get("sound") or []:
-        m = re.fullmatch(r"\s*([^+/\s]+)\s*(?:/\s*(.+)|\+\s*(\d+))?\s*", str(s["at"]))
-        name, _, nth = ("", "", "") if not m else (m.group(1), "", "") if m.group(1) in cfg["cuts"] else m.group(1).partition("#")
-        if not m or name not in cfg["cuts"] or not re.fullmatch(r"([1-9]\d*)?", nth) or m.group(1).endswith("#"):
-            raise SystemExit(f"film の sound の at が読めません: {s['at']}（「カット+コマ」か「カット/層:絵+コマ」。同じカットの 2 回目なら「カット#2+コマ」）")
-        times, which = full.count(name), (name, int(nth or 1))
-        if name in full and which[1] > times:
-            raise SystemExit(f"film の sound の at: {s['at']} の {name} は、order に {times} 回しかありません")
-        if times > 1 and not nth:
-            print(f"  sound の {s['at']} は、1 回目の {name} に合わせます（2 回目なら {name}#2{str(s['at']).strip()[len(name):]}）")
-        if which in order:
-            c, k = made[name], start[order.index(which)]
-            a = c.at(m.group(2)) if m.group(2) else int(m.group(3) or 0)
-            events.append({**s, "t": (k + a) / fps, "label": f"{c.name}+{a}"})
-        else:
-            out_of.append(str(s["at"]).strip())
+    events, out_of = _sounds(cfg, dict(zip(order, zip(cuts, start))), full, fps)
     if out_of:
         print(f"  --only で書き出さない所の sound は、鳴らしません: {'、'.join(out_of)}")
     for c in made.values():

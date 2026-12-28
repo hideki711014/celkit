@@ -316,6 +316,9 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
                 if not p.is_file():
                     notes.append(f"{n} の {L['name']}: 絵がまだないので、背景かどうかが分かりません。横に流す背景なら、層に \"solid\": true を書いてください")
                 continue
+            if L.get("pivot"):
+                notes.append(f"{n} の {L['name']}: 支点（pivot）で回す広い層は、描く範囲に数えられません。絵のはしが画面に入らないかは、film --only {n} --frames 0-47 などで見てください")
+                continue
             rec = by.setdefault(f, {"file": f, "win": [], "size": (W, H), "fps": int(F.get("fps", 24)), "cuts": [], "uses": []})
             rec["cuts"] += [] if n in rec["cuts"] else [n]
             rec["uses"].append((w0, (0.5, 0.5), len(rec["win"]), len(count)))

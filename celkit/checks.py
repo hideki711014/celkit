@@ -49,7 +49,7 @@ KNOWN = {
     "draw.between": _w("from to n at names moves hint ease blink mid head lock"),
     "film": _w("size fps order cuts sound"),
     "film.cut": _w("frames bg bg_gain layers zoom zoom_at fx sfx"),
-    "film.layer": _w("name file sheet width at arms arms_for book path angle solid"),
+    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid"),
     "film.fx": _w("at white black lines center frames every nudge dx dy over by shake amp seed invert bg hide"),
     "lights": _w("base off normal wet size camera at foot split splitPower fill props residual neutral"),
     "previz": _w("""size fps set props show_set motion motion_loop character doll steps cuts beats floor grid keys inbetween sheet_every
@@ -92,7 +92,8 @@ MEANT = {
     "draw.between": {"count": "n", "moves_hint": "moves"},
     "film.cut": {"camera": "zoom・zoom_at", "duration": "frames", "length": "frames", "background": "bg", "sound": "sfx", "effects": "fx"},
     "film.layer": {"size": "width", "scale": "width", "pos": "at", "position": "at", "x": "at", "y": "at", "image": "file", "src": "file", "cel": "file",
-                   "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path"},
+                   "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path",
+                   "anchor": "pivot", "origin": "pivot", "center": "pivot（回す支点）か at（置く所）", "axis": "pivot"},
     "film": {"scenes": "cuts", "frame": "size"},
     "previz.draw": {"max_aspect": "aspects（選べる縦横比を並べる）", "aspect": "aspects（選べる縦横比を並べる）", "ratio": "aspects（選べる縦横比を並べる）"},
     "previz.finish.tint": {"strength": "amount", "color": "light・shadow"},
@@ -291,6 +292,8 @@ FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at"
                    "bg": Val(lambda v: _numbered(v) or isinstance(v, dict) and _numbered(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
                              '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で' + _ROLL, True)}
 FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY, "angle": _num(),
+                     "pivot": Val(lambda v: _nums(v, 2) and all(-3 <= x <= 4 for x in v),
+                                  "[0.9, 0.5] のように、絵の横と縦（0〜1。左上が 0, 0）の数を 2 つ並べて（px ではありません。px なら、絵の幅と高さで割って）", True),
                      "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
 
 # 効果 → 設定 → 値の決まり。新しい設定を足したら、上の EDIT_FX と、ここにも足す（lines の絵と every は effects.lines_of が見る）

@@ -4,8 +4,8 @@
   python -m celkit previz  <場面フォルダ> [--only カット --scale 0.5 --dry]  3D の人形（Mixamo の人と動きか、celkit のマネキン builtin:doll）を Blender で写して、カットごとのプリビズを作る（art.json の previz）
   python -m celkit previz  <場面フォルダ> --keys [--nb3 --clean --dry --only カット --redo カット]  プリビズから原画の下絵の紙を作る（--nb3 で Nano Banana 3 に原画を描かせる。お金がかかる）
   python -m celkit previz  <場面フォルダ> --finish [--dry --only カット]  仕上げ（背景に描いた絵を重ね、夕日などの色・ふちの光・床の影を入れて finish.mp4）
-  python -m celkit previz  <場面フォルダ> --edit [--dry --only カット]  撮影と編集（露出の表で絵を並べ、画面動・心の中・白コマ・黒コマ・集中線・光の輪・提灯・手前の幕を入れてつなぐ。組み方の案を並べて見比べる）
-  python -m celkit film    <場面フォルダ> [--dry --only カット --scale 0.5]  描いた絵と背景だけで撮る（Blender は要らない。art.json の film の露出の表で、溜め・おばけ・沈み・集中線・黒コマ・反転を入れてつなぐ）
+  python -m celkit previz  <場面フォルダ> --edit [--dry --only カット --frames 40-60]  撮影と編集（露出の表で絵を並べ、画面動・心の中・白コマ・黒コマ・集中線・光の輪・提灯・手前の幕を入れてつなぐ。組み方の案を並べて見比べる）
+  python -m celkit film    <場面フォルダ> [--dry --only カット --scale 0.5 --frames 40-60]  描いた絵と背景だけで撮る（Blender は要らない。art.json の film の露出の表で、溜め・おばけ・沈み・集中線・黒コマ・反転を入れてつなぐ）
   python -m celkit bgguide <場面フォルダ> [--only 層 --redo 層 --nb3]  カメラの動きから、背景を描く範囲・要る px・画像 AI に渡す文を出す。描けた絵の置き方も出す（無料。--nb3 で描かせるとお金がかかる）
   python -m celkit voicecut <音のファイル> [--split --gap 0.1]  まとめて録った（作った）声を、台詞ごとの秒に分ける（コマに置くため。--split で、先に声だけを抜き出す）
   python -m celkit previz  <場面フォルダ> --bg [--nb3 --dry --only カット --redo カット]  プリビズのカメラに合う背景（場所の形の下絵 → Nano Banana 3 が描く → 形に映して 1 コマずつ写す。人のまわりを回るカメラは previz.bg.rooms）
@@ -49,7 +49,7 @@ def main(argv=None):
     p.add_argument("--from", dest="t0", type=float, default=None, help="render: ここ（秒）から書き出す。contact: ここから並べる（48 コマまでなら 1 コマずつ全部）")
     p.add_argument("--to", dest="t1", type=float, default=None, help="render: ここ（秒）まで書き出す。contact: ここまで並べる")
     p.add_argument("--scale", type=float, default=None, help="render・demo・stills・previz・film: 大きさの倍率（stills は既定 0.5、ほかは既定 1）")
-    p.add_argument("--out", default=None, help="render・stills・contact・film: 書き出す先のファイル")
+    p.add_argument("--out", default=None, help="render・stills・contact・film: 書き出す先のファイル（previz --edit は、--frames のとき）")
     p.add_argument("--view", default="", help="render・stills: 撮り方（scene.json の views の名前。例 making）")
     p.add_argument("--at", type=float, nargs="+", default=None, help="stills: 撮る時刻（秒）")
     p.add_argument("--mode", default=None, help="lipsync の口の決め方: vowel / level / hybrid")
@@ -57,6 +57,7 @@ def main(argv=None):
     p.add_argument("--dry", action="store_true", help="draw・cutout・faces・split: 描かずに、次に描く絵（指示）を出す。previz: Blender を動かさずに、カットとカメラだけ出す。film: 確かめるためのコマだけ出す")
     p.add_argument("--only", nargs="+", default=None, help="draw: このポーズだけ描く。cutout・faces・split: この名前だけ。bgguide: この層だけ。previz・film: このカットだけ")
     p.add_argument("--redo", nargs="+", default=None, help="draw: 描き直す絵（人_ポーズ。例 neko_look）。cutout: 切り抜き直す名前。faces: 名前.キー（例 hikari_mouth.A）。split: 分け直す名前。bgguide: 描き直す背景の層")
+    p.add_argument("--frames", default=None, metavar="40-60", help="film・previz --edit: 動画を書き出さずに、このコマだけを 1 枚に並べる（48 コマまでは 1 コマずつ。--only でカットを 1 つ選べば、そのカットの中の番号。書かなければ、つないだ 1 本の通しの番号）")
     p.add_argument("--jobs", type=int, default=2, help="draw・cutout: 同時に描く枚数")
     p.add_argument("--place", action="store_true", help="draw・previz --keys・previz --inbetween: 描かずに、もう描けた絵（src/draw/raw/）だけを置き直す・切り分ける（Google Flow で描いた絵を置いたとき、lock や色の直しを変えたとき）")
     p.add_argument("--retry", type=int, default=1, help="draw: 中割りがねらった位置からずれていたら、描き直す回数")
@@ -80,6 +81,9 @@ def main(argv=None):
     from .util import is_num
     if a.scale is not None and not (is_num(a.scale) and a.scale > 0):
         raise SystemExit(f"--scale は、0.5 のように、0 より大きい数で書いてください（いまは {a.scale:g}）")
+
+    if a.frames is not None and not (a.cmd == "film" or a.cmd == "previz" and a.edit):
+        raise SystemExit("--frames は、film と previz --edit で使います（書き出した mp4 のコマを見るなら、contact の --from と --to）")
 
     if a.cmd == "doctor":
         from . import doctor
@@ -135,7 +139,7 @@ def main(argv=None):
 
     if a.cmd == "film":
         from . import film
-        film.run(target, only=a.only, dry=a.dry, scale=a.scale or 1.0, out=a.out)
+        film.run(target, only=a.only, dry=a.dry, scale=a.scale, out=a.out, frames=a.frames)
         return
     if a.cmd == "bgguide":
         from . import bgguide
@@ -151,7 +155,7 @@ def main(argv=None):
             raise SystemExit("previz の --place は、--keys（原画の紙）か --inbetween（中割りの紙）と一緒に書いてください")
         if a.edit:
             from . import previz_edit
-            previz_edit.run(target, only=a.only, dry=a.dry)
+            previz_edit.run(target, only=a.only, dry=a.dry, frames=a.frames, out_to=a.out)
         elif a.finish:
             from . import previz_finish
             previz_finish.run(target, only=a.only, dry=a.dry)

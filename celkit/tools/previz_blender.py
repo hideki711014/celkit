@@ -174,7 +174,7 @@ def walk(arm):
             b.keyframe_insert("rotation_quaternion", frame=f)
         hb.location = rq[hb.name].inverted() @ (back @ Vector([float(x) for x in P["hips"]]) - hb.bone.head_local)
         hb.keyframe_insert("location", frame=f)
-    say(f"足運び: {len(G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
+    say(f"足運び: {sum(not c.get('close') for c in G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
     return arm
 
 
@@ -324,7 +324,7 @@ def build_doll(D):
         C0 = P["Hips"] + l0
         G = gait_of({n: list(P[n]) for n in ["Hips"] + [s + n for s in ("Left", "Right") for n in ("UpLeg", "Leg", "Foot", "ToeBase")]}, (C0.x, C0.y), face0)
         end = max(end, walk_end(G))
-        say(f"足運び: {len(G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
+        say(f"足運び: {sum(not c.get('close') for c in G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
 
     def walked(t, rot, loc, face, j, u):
         """形に足運びを重ねる。歩いている間の腰と脚は足運び、背中と首は両方、腕は、形が立った腕のままなら足運びの振り。

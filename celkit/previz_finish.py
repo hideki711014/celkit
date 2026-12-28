@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -170,6 +171,12 @@ def rim(rgb, a, side: int, R: dict):
     band = inside & (_shift(a, -side * gap) > 0.5) & (_shift(a, -side * (gap + w)) < 0.5)
     L = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     band &= L > 0.18                                   # 黒い線そのものには塗らない
+    # 短い切れはしは外す。暗い服のすその段の角などで、ふちの続きがないのに数 px だけ光り、白い点に見える
+    import cv2
+    _, lab, st, _ = cv2.connectedComponentsWithStats(band.astype(np.uint8), connectivity=8)
+    long = np.maximum(st[:, cv2.CC_STAT_WIDTH], st[:, cv2.CC_STAT_HEIGHT]) >= 2 * (gap + w)
+    long[0] = False
+    band = long[lab]
     m = np.asarray(Image.fromarray((band * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)), np.float32) / 255
     m = (m * (L > 0.18))[..., None]
     k = m * float(R.get("strength", 0.85))
@@ -257,6 +264,38 @@ def sun_side(pos, fw, rt, sun) -> int:
     az = math.radians(sun[0])
     s = np.array([math.cos(az), math.sin(az), 0.0])
     return -1 if s @ rt < 0 else 1
+
+
+def sun_turn(yaw: float, sun) -> float:
+    """向き yaw（度。0 で +y を見て、左回りに増える）のカメラから見た日の向き（度）: 0 は画面の奥（逆光）、+ は画面の右、±180 はカメラのうしろ"""
+    return (yaw + 90 - sun[0] + 180) % 360 - 180
+
+
+def sun_words(d: float) -> tuple[str, str]:
+    """日の向き d（sun_turn）の言い方（知らせの日本語、渡す文の英語）"""
+    a, (jp, en) = abs(d), ("右", "right") if d >= 0 else ("左", "left")
+    if a < 10:
+        return "画面の奥の、ほぼまん中", "from far behind the scene, near the center of the picture"
+    if a < 70:
+        return f"画面の{jp}の奥", f"from the {en}, from behind the scene"
+    if a <= 110:
+        return f"画面の真横の{jp}", f"from the {en} side"
+    if a < 170:
+        return f"画面の{jp}の手前（カメラの側）", f"from the {en}, from the camera's side"
+    return "カメラのうしろ", "from behind the camera"
+
+
+_SUN = r"\b(?:sun|sunlight|sunset|sunrise|sunbeams?|moon|moonlight)\b"
+SUN_SAID = (_SUN + r"[^.;,]{0,30}?\b(?:from|at|in|to|toward)\b[^.;,]{0,20}?\b(left|right)\b(?!\s+(?:wall|building|house|face))",      # the sun from the far left
+            r"\b(?:sun|moon)\s+(?:is\s+|sits\s+|hangs\s+)?(?:low\s+|high\s+)?on\s+the\s+(?:far\s+)?(left|right)\b(?!\s+(?:wall|building|house|face))",
+            r"\b(left|right)(?:[- ](?:hand|side))?[- ](?:low\s+)?(?:sun|sunlight|moonlight)\b",
+            r"(?:日|太陽|月)(?:の光|差し|ざし)?(?:は|が|を)[^。、,.]{0,6}?(左|右)")
+
+
+def sun_said(say: str) -> set:
+    """場所の説明の文が、日（月）を左右のどちらと書いているか: {"left", "right"} のうち書いてあるもの"""
+    got = {m.lower() for p in SUN_SAID for m in re.findall(p, say or "", re.I)}
+    return {{"左": "left", "右": "right"}.get(g, g) for g in got}
 
 
 class Look:

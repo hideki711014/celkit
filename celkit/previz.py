@@ -357,7 +357,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     word = "beat"
     if motion.get("steps"):
         from .previz_steps import table
-        table(motion["steps"], cuts, fps)
+        table(motion["steps"], cuts, fps, motion.get("joints"))
         bt, word = (bt, word) if bt else ([k["t"] for k in motion["steps"]["contacts"]], "step")       # 下見では、拍の代わりに、足の着く所で光らせて鳴らす
 
     # つないだ下見（ラベルと拍の点、拍のクリック）と、0.5 秒ごとの紙

@@ -41,6 +41,7 @@ HZ = 240                 # 計算の細かさ（1 秒に何回）
 BRAKE, PUSH = -13.0, 20.0       # 体の傾きの限り（度。後ろ・前）
 LOWEST = 0.62            # 足を前後に開いたとき、腰をここまで下げてよい（脚の長さの何倍か）。これより下がる歩幅は、届かないとみる
 RUN_SPEED = 2.0          # 脚の長さ 0.84 m の人が、歩きから走りに変わる速さ（m/秒。脚の長さの平方根で変わる）
+SAME = 1e-6              # 同じ時刻とみる差（秒）。1 歩ずつ足していった時刻と、コマ番号 ÷ 24 は、計算の丸めでわずかに食い違う
 
 
 # ------------------------------------------------ 小さな道具
@@ -138,7 +139,7 @@ class Gait:
 
     # -------------------------------- 足の着く所・離れる時刻
     def plan(self, spec, C, a, early):
-        self.contacts: list[dict] = []                  # 足の着く所: {"n": 何歩目, "t": 秒, "foot": R か L, "at": 床の [x, y], "speed": m/秒, "hard": 着く強さ}
+        self.contacts: list[dict] = []                  # 足の着く所: {"n": 何歩目, "t": 秒, "foot": R か L, "at": 床の [x, y], "speed": m/秒, "hard": 着く強さ}（止まるときにそろえる足には "close": True）
         self.spans: list[tuple] = []                    # 歩いている間（秒。歩き出しから、足をそろえて立つまで）
         self.short: dict = {}                           # 脚が届かない歩: {何歩目: (腰から足首までの、床の上での長さ（m）, 届かなくなる時刻, 足が後ろか, 走りか)}
         big = math.sqrt(self.leg / 0.84)
@@ -175,8 +176,11 @@ class Gait:
                 r = float(np.interp(v, [0, 1.2, 2.5, 5], [1.18, 1.04, 0.74, 0.52])) if run else float(np.interp(v, [0, 1.5, 2.5], [1.32, 1.22, 1.1]))
                 s_ = r * T[j + 1]
                 if run and r < 1:
-                    s_ = min(s_, 0.26 * big, 1.02 * self.leg / max(0.1, abs(0.5 * (V[j] + V[j + 1]))))
-                    s_ = max(s_, 0.09)
+                    s_ = min(s_, 1.02 * self.leg / max(0.1, abs(0.5 * (V[j] + V[j + 1]))))
+                    # 床にいる長さの上限（残りは宙に浮く）。止まる手前の遅い歩にそのまま当てると、速い歩より高く跳ねるので、速い歩と、跳ぶ歩（sec が長い）にだけ効かせる
+                    fly = max(min(1.0, (1 - r) / 0.2599) ** 2, _ease((T[j + 1] / big - 0.45) / 0.15))
+                    top = min(s_, 0.26 * big)
+                    s_ = max(top if fly >= 1 else s_ + (top - s_) * fly, 0.09)
                 stance.append(s_)
             for j in range(m):
                 stance[j] = min(stance[j], max(0.06, early.get(n + j + 1, 1e9) - 0.004 - c[j]))
@@ -237,8 +241,10 @@ class Gait:
                 run_t.append(c[j])
                 run_v.append(runny)
                 off_prev, f = p["off"] if not last else c[m], "L" if f == "R" else "R"
-            # そろえて立つ
-            self.plants[f].append(self._plant(C, a, f, c[m], self.wide, 0, 0))
+            # そろえて立つ（この足も床に着くので、足音と、着くコマの表に入れる。静かに置く足なので、着く強さは 0）
+            p = self._plant(C, a, f, c[m], self.wide, 0, 0)
+            self.plants[f].append(p)
+            self.contacts.append({"n": n, "t": c[m], "foot": f, "at": [float(x) for x in p["p"]], "speed": 0.0, "hard": 0.0, "close": True})
             end = c[m] + 0.45
             zk.append((end, self.stand, 0.0))
             path_t += kt
@@ -421,7 +427,7 @@ class Gait:
     def foot_at(self, f, t):
         """その時刻の (足首, 傾き, 向き, 指の付け根の曲がり, 床に着いているか)"""
         P = self.plants[f]
-        j = max(i for i, p in enumerate(P) if p["on"] <= t)
+        j = max(i for i, p in enumerate(P) if p["on"] <= t + SAME)
         p = P[j]
         if t <= p["off"] or j + 1 >= len(P):
             A, phi, a = self._stance(f, p, t)

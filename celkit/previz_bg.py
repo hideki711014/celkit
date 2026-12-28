@@ -111,13 +111,37 @@ def _same_sig(saved, obj) -> bool:
     return saved in (_sig(obj), _sig(old(obj, 0)), _sig(old(obj, 1)))
 
 
-def bg_prompt(B: dict, has_style: bool, has_first: bool) -> str:
+def tell_sun(cfg: dict, n: str, P: dict) -> str:
+    """カット n の下絵で、日がどちらにあるかを出し、bg.say の左右と食い違えば知らせる → 渡す文に入れる英語（set.sun を書いていなければ空）。
+    P: 下絵を写したカメラ（<カット>_paint.json）。左右はカットのカメラで変わるので、場所全部の説明の say に書くと、食い違いやすい"""
+    from .previz_finish import sun_of, sun_said, sun_turn, sun_words
+    if not P.get("rot"):
+        return ""
+    sun, yaw = sun_of(cfg), float(np.degrees(P["rot"][2]))
+    d = sun_turn(yaw, sun)
+    jp, en = sun_words(d)
+    wrote = bool((cfg.get("set") or {}).get("sun"))
+    if wrote:
+        print(f"  {n}: 日（set.sun）は、{jp}")
+    for side in sorted(sun_said((cfg.get("bg") or {}).get("say") or "")):
+        if not 10 <= (d if side == "right" else -d) <= 170:
+            w = {"right": "右", "left": "左"}[side]
+            to = abs(d) if 10 <= abs(d) <= 170 else 40
+            back = f"日を本当に{w}へ置くなら、set.sun の azimuth を {round(yaw + 90 + (to if side == 'left' else -to)) % 360} くらいにします"
+            print(f"  ⚠ {n}: bg.say は日を{w}と書いていますが、下絵の日は{jp}です。描いた背景の日だけが変わると、人物のふちの光と床の影（finish）が逆になります。"
+                  f"say から左右の言葉を外してください（向きは、{'渡す文に自動で入ります' if wrote else 'set.sun を書けば、渡す文に自動で入ります'}）。{back}")
+    return en if wrote else ""
+
+
+def bg_prompt(B: dict, has_style: bool, has_first: bool, light: str = "") -> str:
     n = 2
     s = ("Image 1 is a 3D layout render of one shot's background for a hand-drawn Japanese TV anime (cel animation). "
          "Repaint image 1 as the finished background painting of this shot. Keep the layout exactly: every object stays at the same "
          "position, size and perspective; keep the horizon, the floor joint lines, the fence posts and rails, the walls, the building "
          "edges and the far skyline exactly where they are in image 1, so the painting lines up with image 1 pixel for pixel. "
          "Keep the light of image 1: the same lit faces, shaded faces and cast shadows, warmed and softened like a painting. ")
+    if light:
+        s += f"In image 1 the light comes {light}: paint the brightest part of the sky, the lit sides and the shadows to match it. "
     if has_style:
         s += (f"Image {n} shows the look to follow: the colors, the light, the time of day and the hand-painted anime background style "
               "(soft brush texture, clean shapes, gentle color gradients). Use only its look; do not copy its composition, its camera, "
@@ -916,8 +940,10 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
             frames_overlay(bgd / f"{n}_layout.png", meta["cuts"][n], bgd / f"{n}_layout_frames.png")
         print(f"  下絵 → {bgd}\\<カット>_layout.png（枠つき: _layout_frames.png、赤 = はじめ、青 = 終わり）")
     run_pans(scene, cfg, B, bgd, base)
+    light = {}
     for n in names:
         P = meta["cuts"][n]
+        light[n] = tell_sun(cfg, n, P)
         if P.get("hidden_max", 0) > 0.002:
             print(f"  {n}: カメラが動くと、paint カメラから隠れていた所が 最大 {P['hidden_max'] * 100:.1f}% 見える（手前の物の色が伸びる）")
 
@@ -946,7 +972,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
                 ims.append(Image.open(style).convert("RGB"))
             if has_first:
                 ims.append(Image.open(bg_dir / f"{first}.png").convert("RGB"))
-            prompt = bg_prompt(B, style is not None, has_first)
+            prompt = bg_prompt(B, style is not None, has_first, light[n])
             if dry:
                 kd = art / "src" / "draw" / "nb3" / f"bg_{n}"
                 kd.mkdir(parents=True, exist_ok=True)
@@ -955,6 +981,9 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
                 (kd / "prompt.txt").write_text(prompt, encoding="utf-8")
                 print(f"  {n}: 渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
                 print(f"    描けたら {bg_dir / f'{n}.png'} に置いて、もう一度 --bg（下絵とのずれも見ます）")
+                if n != first and not has_first:
+                    print(f"    先に描くカット {first}（bg.first）の絵がまだないので、色と形をそろえる見本は入っていません。"
+                          f"{first} を描いて置いてから、もう一度 --bg --nb3 --dry を動かすと、{first} の絵が見本に加わります")
                 return
             print(f"  {n}: Nano Banana 3 に描かせる（{B.get('size', '4K')}）…", flush=True)
             try:

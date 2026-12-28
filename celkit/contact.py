@@ -1,9 +1,87 @@
-"""書き出した mp4 から等間隔にコマを抜いて、1 枚の一覧画像にする（見直し用）。ffmpeg は使わない（OpenCV で読む）。"""
+"""書き出した mp4 から等間隔にコマを抜いて、1 枚の一覧画像にする（見直し用）。ffmpeg は使わない（OpenCV で読む）。
+film と previz --edit の --frames（動画を書き出さずに、続きのコマを 1 枚に並べる）も、コマの選び方（chosen）と並べ方（lay）をここから使う。"""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from .util import need_secs
+
+MOST = 48                                  # 1 枚に並べるコマの、いちばん多い数
+
+
+def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tuple[int, int, int | None]], str]:
+    """--frames（text）→ ([(cuts の何番目か, カットの中のコマ, 通しのコマ)], ファイルの名前に付ける字)。
+    cuts: つなぐ順の [(名前, 長さ)]。長さ 0 は、まだ決まっていないカット（それより後ろは、通しのコマが分からないので None）。
+    --only でカットを 1 つ選んだら、番号はそのカットの中のコマ（同じカットを何度も並べる作品では、1 回目）。選ばなければ、つないだ 1 本の通しのコマ"""
+    m = re.fullmatch(r"\s*(\d+)\s*(?:[-~〜～]\s*(\d+)\s*)?", str(text))
+    if not m or int(m[2] or m[1]) < int(m[1]):
+        raise SystemExit(f"--frames は、40-60 のように、はじめのコマと終わりのコマを - でつないで書いてください（1 コマだけなら 40。いまは {text}）")
+    a, b, names = int(m[1]), int(m[2] or m[1]), list(dict.fromkeys(only or []))
+    if len(names) > 1:
+        raise SystemExit("--frames と一緒に書く --only は、カット 1 つにしてください（番号は、そのカットの中のコマになります）。"
+                         "カットをまたいで見るなら、--only を書かずに、つないだ 1 本の通しのコマで書きます")
+    start, at = [], 0
+    for _, n in cuts:
+        start.append(at)
+        at = at + n if n and at is not None else None
+    qs = [next(i for i, (n, _) in enumerate(cuts) if n == names[0])] if names else [i for i, s in enumerate(start) if s is not None]
+    every = [(q, i, None if start[q] is None else start[q] + i) for q in qs for i in range(cuts[q][1])]
+    what, empty = names[0] if names else "つないだ 1 本", next((n for q in qs for n, k in [cuts[q]] if not k), None)
+    if a >= len(every):
+        raise SystemExit(f"{empty} の長さが決まっていないので、そのコマを数えられません（frames か、層の sheet を書いてください）" if empty else
+                         f"--frames の {text} のコマがありません（{what} は {len(every)} コマ。0〜{len(every) - 1} で書いてください）")
+    if b >= len(every):
+        print(f"  {what} は {len(every)} コマなので、{len(every) - 1} までを並べます")
+        b = len(every) - 1
+    step = -(-(b - a + 1) // MOST)
+    if step > 1:
+        print(f"  {b - a + 1} コマあるので、{step} コマおきに並べます（1 コマずつ見るなら、{MOST} コマまでにしてください）")
+    return every[a:b + 1:step], (f"{names[0]}_" if names else "") + (f"{a}-{b}" if b > a else f"{a}")
+
+
+def tile(n: int) -> int:
+    """n コマ並べるときの、1 コマの幅（px）。少なければ大きく"""
+    return 2880 // (2 if n <= 4 else 4 if n <= 12 else 6)
+
+
+def lay(shots: list[tuple[int, int, int | None]], names: list[str], pics, sounds: list[tuple[int, str]], fps: int, out: Path) -> Path:
+    """chosen で選んだコマ shots を、1 枚に並べる。字（カットとその中のコマ・通しのコマ・秒と、そこで鳴り始める音）は、絵を隠さないように、コマの上の帯に書く。
+    names: つなぐ順のカットの名前。pics: shots の順の画面（0〜255）。sounds: [(通しのコマ。分からなければカットの中のコマ, 音の名前)]"""
+    from PIL import Image, ImageDraw
+    from .previz_edit import _font
+    from .util import Steps
+    label = [n + (f"#{k}" if (k := names[:i + 1].count(n)) > 1 else "") for i, n in enumerate(names)]
+    pos = [i if g is None else g for _, i, g in shots]
+    step = pos[1] - pos[0] if len(pos) > 1 else 1
+    here = [list(dict.fromkeys(s for f, s in sounds if p <= f < p + step)) for p in pos]
+    w = tile(len(shots))
+    cols, fs = min(len(shots), 2880 // w), min(32, w // 24)
+    ft, line = _font(fs), round(fs * 1.45)
+    bar = line * (2 if any(here) else 1) + 4
+    sheet, h, tell = None, 0, Steps("コマを並べる", len(shots))
+    for k, ((q, i, g), ss, px) in enumerate(zip(shots, here, pics)):
+        tell(k)
+        im = Image.fromarray(px)
+        if sheet is None:
+            h = round(im.height * (w - 4) / im.width)                                                   # 隣のコマとの間に、4 px のすき間
+            sheet = Image.new("RGB", (cols * w - 4, -(-len(shots) // cols) * (h + bar)), "black")
+        x, y = k % cols * w, k // cols * (h + bar)
+        sheet.paste(im.resize((w - 4, h), Image.LANCZOS), (x, y + bar))
+        d = ImageDraw.Draw(sheet)
+        d.rectangle((x, y, x + w - 5, y + bar - 1), fill=((34, 44, 66), (70, 44, 34))[q % 2])        # カットが替わる所で、帯の色が替わる
+        rows = [(f"{label[q]}+{i}" + ("" if g is None else f"   #{g}   {g / fps:.2f} 秒"), "white"), ("♪ " + "・".join(ss) if ss else "", "#ffd977")]
+        for j, (s, c) in enumerate(rows):
+            while s and d.textlength(s, font=ft) > w - 16:
+                s = s[:-2] + "…"
+            d.text((x + 6, y + 2 + j * line), s, fill=c, font=ft)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out, quality=90)
+    if any(here):
+        print("  音: " + "、".join(f"{label[q]}+{i}" + (f"〜{i + step - 1}" if step > 1 else "") + f" {'・'.join(ss)}" for (q, i, _), ss in zip(shots, here) if ss))
+    (q0, i0, _), (q1, i1, _) = shots[0], shots[-1]
+    print(f"  {label[q0]}+{i0}" + (f" 〜 {label[q1]}+{i1}" if len(shots) > 1 else "") + f"（{len(shots)} コマ）→ {out}")
+    return out
 
 
 def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str | None = None,
