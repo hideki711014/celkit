@@ -260,15 +260,16 @@ def _trim(had: dict, n: int | None) -> None:
             had.pop(k)
 
 
-def once(had: dict, key, make, n: int | None = None):
+def once(had: dict, key, make, n=None):
     """had に key の物があればそれを、なければ make() で作って取っておく。いくつかのコマから同時に頼まれても、作るのは 1 回だけ。
-    n: 新しく使った順に、いくつまで取っておくか（書かなければ全部）"""
+    n: 新しく使った順に、いくつまで取っておくか（書かなければ全部）。数の代わりに、had を減らす関数も渡せる（新しい物ができるたびに呼ぶ）"""
     from concurrent.futures import Future
     with _ONCE:
         f = had.pop(key, None)
         new = f is None
         f = had[key] = Future() if new else f
-        _trim(had, n)
+        if not callable(n):
+            _trim(had, n)
     if new:
         try:
             f.set_result(make())
@@ -279,7 +280,7 @@ def once(had: dict, key, make, n: int | None = None):
             f.set_exception(e)
             raise
         with _ONCE:
-            _trim(had, n)
+            n(had) if callable(n) else _trim(had, n)
     return f.result()
 
 

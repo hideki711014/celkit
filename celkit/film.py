@@ -84,14 +84,17 @@ import json
 import math
 import os
 import re
+import threading
 from collections import OrderedDict
+from concurrent.futures import Future
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E
-from .util import Steps, alpha_of, is_num, load_made, must_know, off_by, out_size, picked, read_json, readable, save_made
+from .util import Steps, alpha_of, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -253,12 +256,7 @@ class Pictures:
         return p
 
     def _keep(self, key, make):
-        if key in self.mem:
-            self.mem.move_to_end(key)
-            return self.mem[key]
-        self.mem[key] = make()
-        _forget(self.mem, 40)
-        return self.mem[key]
+        return once(self.mem, key, make, lambda mem: _forget(mem, 40))
 
     def size(self, f: str) -> tuple[int, int]:
         """絵の幅と高さ（px）"""
@@ -371,6 +369,8 @@ KEEP = 400 << 20                                       # 絵を覚えておく�
 
 def _heavy(v) -> int:
     """覚えている絵 1 つの、おおよその重さ（バイト）"""
+    if isinstance(v, Future):                          # util.once の控え。作っている途中なら、まだ重さはない
+        v = v.result() if v.done() else None
     if isinstance(v, Image.Image):
         return v.width * v.height * len(v.getbands())
     return sum(x.nbytes for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, np.ndarray))
@@ -381,8 +381,16 @@ def _forget(mem: OrderedDict, least: int) -> None:
     if len(mem) <= least:
         return
     room = KEEP - sum(map(_heavy, mem.values()))
-    while len(mem) > least and (room < 0 or len(mem) > 200):
-        room += _heavy(mem.popitem(last=False)[1])
+    for k, v in list(mem.items()):
+        if len(mem) <= least or room >= 0 and len(mem) <= 200:
+            break
+        if not isinstance(v, Future) or v.done():      # ほかのコマのために作っている途中の絵は、捨てない
+            room += _heavy(mem.pop(k))
+
+
+def _hands(W: int, H: int) -> int:
+    """W×H px の画面を、同時に何コマ作るか。1920×1080 までは 8、4K は 4（CPU の数まで）。film の 1 コマは、メモリをあまり使わないので、util.hands の既定より多くする"""
+    return min(8, hands(W, H, 16))
 
 
 def cut_frames(spec: dict, sheets: dict | None = None) -> int:
@@ -457,7 +465,7 @@ class Cut:
                     raise SystemExit(f"{name}: fx の層 {w} が layers にありません")
         self.by = {L["name"]: L for L in self.layers}
         self.limbs = {x: (*L["limb"], L["name"]) for L in self.layers if L.get("limb") for x in L["limb"]}      # 曲げる層 → (付け根の側, 先の側, 届かせる層)
-        self.spots: tuple = (None, {})                  # (コマ, {層: 置く所})
+        self.spots = threading.local()                  # いま作っているコマの {層: 置く所}（いくつかのコマを同時に作るので、別々に持つ）
         self.placed: OrderedDict = OrderedDict()
         self.last = (None, None)                        # 前に作ったコマ（同じ絵が続くときは、そのまま使う）
 
@@ -558,9 +566,11 @@ class Cut:
             x, y, t = (0.5 - pivot[0]) * im.width * k, (0.5 - pivot[1]) * im.height * k, math.radians(angle)
             cx, cy = cx + x * math.cos(t) - y * math.sin(t), cy + x * math.sin(t) + y * math.cos(t)
         ck = (key, round(k, 7), round(cx, 3), round(cy, 3), round(angle, 3))
-        if ck in self.placed:
-            self.placed.move_to_end(ck)
-            return self.placed[ck]
+        return once(self.placed, ck, lambda: self._lay(im, k, cx, cy, angle), lambda had: _forget(had, 12))
+
+    def _lay(self, im: Image.Image, k: float, cx: float, cy: float, angle: float):
+        """絵 im を k 倍にして angle 度（右回り）回し、真ん中を画面の (cx, cy)（px）に置く"""
+        W, H = self.W, self.H
         src = im.rotate(-angle, resample=Image.BICUBIC, expand=True) if abs(angle) > 1e-3 else im
         fx0, fy0 = cx - src.width * k / 2, cy - src.height * k / 2
         x0, y0 = max(0, math.floor(fx0 + 1e-6)), max(0, math.floor(fy0 + 1e-6))
@@ -571,7 +581,7 @@ class Cut:
             box = ((x0 - fx0) / k, (y0 - fy0) / k, (x1 - fx0) / k, (y1 - fy0) / k)
             pad = math.ceil(max(0.0, -box[0], -box[1], box[2] - src.width, box[3] - src.height) + 1e-9)
             if pad > 256 and src.mode == "RGBA":                            # 画面の 1 px よりずっと小さい絵
-                return self._keep(ck, self._speck(src, (fx0, fy0, src.width * k, src.height * k), (x0, y0, x1, y1)))
+                return self._speck(src, (fx0, fy0, src.width * k, src.height * k), (x0, y0, x1, y1))
             if pad and src.mode == "RGBA":                                  # ふちの 1 px に満たない所は、透明を足して割る
                 src = ImageOps.expand(src, pad, (0, 0, 0, 0))
                 box = tuple(v + pad for v in box)
@@ -586,7 +596,7 @@ class Cut:
                     a = a[r[0]:r[-1] + 1, c[0]:c[-1] + 1]
                     y0, x0 = y0 + int(r[0]), x0 + int(c[0])
                     out = (y0, y0 + a.shape[0], x0, x0 + a.shape[1], a[..., :3], a[..., 3:4])
-        return self._keep(ck, out)
+        return out
 
     @staticmethod
     def _speck(src: Image.Image, at: tuple, to: tuple):
@@ -602,11 +612,6 @@ class Cut:
         box = ((x0 - x) / kx + px, (y0 - y) / ky + py, (x1 - x) / kx + px, (y1 - y) / ky + py)
         a = np.asarray(im.resize((x1 - x0, y1 - y0), Image.BOX, box=box), np.float32) / 255
         return y0, y1, x0, x1, a[..., :3], a[..., 3:4]
-
-    def _keep(self, ck, out):
-        self.placed[ck] = out
-        _forget(self.placed, 12)
-        return out
 
     @staticmethod
     def _comp(fr: np.ndarray, t, mul: np.ndarray | None = None) -> None:
@@ -647,11 +652,12 @@ class Cut:
     def spot(self, nm: str, i: int) -> tuple:
         """層 nm を、コマ i に置く所: ((横, 縦) 画面の 0〜1, 幅（画面の何倍か）, 右回りの角度, (足す横, 足す縦) nudge の px)。
         on を書いた層は、親の絵の中で数えた場所・幅・角度を、親の置く所に重ねる。limb で曲げる層の角度は、足や手の層まで届くように決める"""
-        if self.spots[0] != i:
-            self.spots = (i, {})
-        if nm not in self.spots[1]:
-            self.spots[1][nm] = self._spot(nm, i)
-        return self.spots[1][nm]
+        S = self.spots
+        if getattr(S, "i", None) != i:
+            S.i, S.at = i, {}
+        if nm not in S.at:
+            S.at[nm] = self._spot(nm, i)
+        return S.at[nm]
 
     def _spot(self, nm: str, i: int) -> tuple:
         L = self.by[nm]
@@ -680,7 +686,7 @@ class Cut:
             ang, dx, dy = ang + pa * float(L.get("follow", 1.0)), dx + ux, dy + uy
         if nm in self.limbs:
             a, b, foot = self.limbs[nm]
-            ang = self._reach(a, b, foot, (at[0] * self.W + dx, at[1] * self.H + dy), width, i)[0] if nm == a else self.spots[1][a, b]
+            ang = self._reach(a, b, foot, (at[0] * self.W + dx, at[1] * self.H + dy), width, i)[0] if nm == a else self.spots.at[a, b]
         return at, width, ang, (dx, dy)
 
     def _inside(self, nm: str, i: int, at, width: float, ang: float) -> tuple[float, float]:
@@ -704,7 +710,7 @@ class Cut:
         t = way + (-open_ if self.by[foot]["bend"] == "right" else open_)
         kx, ky = l1 * math.cos(t), l1 * math.sin(t)
         s = math.atan2(r * math.sin(way) - ky, r * math.cos(way) - kx)
-        self.spots[1][a, b] = math.degrees(s - math.atan2(q[1], q[0]))
+        self.spots.at[a, b] = math.degrees(s - math.atan2(q[1], q[0]))
         return math.degrees(t - math.atan2(p[1], p[0])), d - r
 
     def short_of(self, foot: str, i: int) -> float:
@@ -729,10 +735,11 @@ class Cut:
                 self.shake.get(i))
 
     def frame(self, i: int) -> np.ndarray:
-        st = self._state(i)
-        if self.last[0] != st:
-            self.last = (st, self._frame(i))
-        return self.last[1]
+        """コマ i の画面（0〜1）。いくつかのコマを、同時に作ってよい"""
+        st, last = self._state(i), self.last
+        if last[0] != st:
+            last = self.last = (st, self._frame(i))
+        return last[1]
 
     def _frame(self, i: int) -> np.ndarray:
         W, H = self.W, self.H
@@ -887,7 +894,8 @@ def _strip(cfg: dict, pics: Pictures, made: dict, full: list, shots: list, fps: 
             if i >= shots[-1][0]:
                 break
     events, _ = _sounds(cfg, parts, full, fps)
-    return contact.lay(shots, full, ((made[full[q]].frame(i) * 255 + 0.5).astype(np.uint8) for q, i, _ in shots),
+    W, H = next(iter(made.values())).W, next(iter(made.values())).H
+    return contact.lay(shots, full, in_turn(lambda s: (made[full[s[0]]].frame(s[1]) * 255 + 0.5).astype(np.uint8), shots, _hands(W, H)),
                        [(round(e["t"] * fps), Path(e["file"].split(":")[-1]).stem) for e in events], fps, out)
 
 
@@ -959,25 +967,34 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     for c in made.values():
         sheet_chart(c.rows(), "", 1920, 160 + 130 * len(c.rows())).save(work / f"sheet_{c.name}.png")
     if dry:
-        for c in made.values():
-            ks = {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []}
-            for i in sorted(q for q in ks if 0 <= q < c.n):
-                Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}.png")
+        def still(j):
+            c, i = j
+            Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}.png")
+        ks = {c: {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []} for c in made.values()}
+        for _ in in_turn(still, [(c, i) for c in ks for i in sorted(ks[c]) if 0 <= i < c.n], _hands(W, H)):
+            pass
         print(f"  確かめるためのコマと露出の表 → {work}")
         return None
     tmp = work / f"_film_{os.getpid()}.mp4"           # 同じ場面を 2 つ同時に書き出しても、ぶつからない
     lum = []
+
+    def shoot(run):                                   # 同じ絵が続くコマ（止め）は、1 回だけ作る
+        fr = cuts[run[0]]._frame(run[1])
+        return E.luma(fr), (fr * 255 + 0.5).astype(np.uint8)
+    runs = [(q, ks[0], len(ks)) for q, c in enumerate(cuts) for ks in ([*g] for _, g in groupby(range(c.n), c._state))]
     with Frames(tmp, W, H, fps) as pr:
-        for c, k in zip(cuts, start):
-            step = Steps(c.name, c.n)
-            for i in range(c.n):
-                step(i)
-                fr = c.frame(i)
-                lum.append(E.luma(fr))
-                pr.add((fr * 255 + 0.5).astype(np.uint8))
-            print(f"  {c.name}: {c.n} コマ（{k / fps:.2f} 秒から）", flush=True)
-            c.placed.clear()
-            c.last = (None, None)
+        for (q, i, n), (lu, px) in zip(runs, in_turn(shoot, runs, _hands(W, H))):
+            c = cuts[q]
+            if not i:
+                step = Steps(c.name, c.n)
+            step(i)
+            lum += [lu] * n
+            for _ in range(n):
+                pr.add(px)
+            if i + n == c.n:
+                print(f"  {c.name}: {c.n} コマ（{start[q] / fps:.2f} 秒から）", flush=True)
+                if c not in cuts[q + 1:]:             # あとでもう一度出すカットなら、覚えている絵をそのまま使う
+                    c.placed.clear()
     E.print_flashes(lum, fps)
     final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + ".mp4")
     final = _mux(tmp, events, total / fps, scene, final, whole=not only)

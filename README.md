@@ -250,7 +250,7 @@ python -m celkit bgguide my-scene   # 描く範囲の図と、画像 AI に渡�
 
 ```bash
 python examples/oogesa/make_art.py      # 作例の絵を、コードで描く
-python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4（5 秒の場面。20 秒ほどで書き出し）
+python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4（5 秒の場面。10 秒ほどで書き出し）
 ```
 
 - 作例の中身は [examples/oogesa/art/art.json](examples/oogesa/art/art.json) の `"film"` に、全部書いてあります。数字を変えて、もう一度動かしてみてください。

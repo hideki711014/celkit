@@ -1401,13 +1401,13 @@ Nano Banana 3 の 4K で描かせる（原画は紙のはしに貼って渡し�
 
 ```bash
 python examples/oogesa/make_art.py      # 絵を描く
-python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4（20 秒ほど）
+python -m celkit film examples/oogesa   # → examples/oogesa/build/oogesa.mp4（10 秒ほど）
 ```
 
 | コマンド | すること |
 |---|---|
 | `python -m celkit film <場面> --dry` | カットごとの、はじめ・まん中・終わりと、効果のかかるコマだけを `build/film/still_*.png` に出す |
-| `python -m celkit film <場面>` | つないだ 1 本を `build/<場面の名前>.mp4` に書き出す（音つき） |
+| `python -m celkit film <場面>` | つないだ 1 本を `build/<場面の名前>.mp4` に書き出す（音つき）。いくつかのコマを同時に作る（1920×1080 までは 8 つ、3840×2160 は 4 つ。CPU の数まで）。出来上がりは、1 コマずつ作ったときと同じ |
 | `python -m celkit film <場面> --only c2 --scale 0.5` | 1 カットだけ・半分の大きさで（決めるとき）。`build/<場面の名前>_c2.mp4` に書く。`--only c1 c2` なら `<場面の名前>_c1+c2.mp4` |
 | `python -m celkit film <場面> --only c2 --frames 40-60` | 動画を書き出さずに、c2 の 40〜60 コマ目を 1 枚に並べる（→ `build/film/frames_c2_40-60.jpg`）。数秒でできるので、直しては見るときに。下の「続きのコマを 1 枚に並べる」 |
 
