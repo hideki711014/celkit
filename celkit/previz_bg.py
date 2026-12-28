@@ -130,7 +130,7 @@ def bg_prompt(B: dict, has_style: bool, has_first: bool) -> str:
     if B.get("say"):
         s += B["say"].strip() + " "
     s += ("There are no people, characters or animals in the painting. No text, no letters, no signs with letters, no logos. "
-          "Keep the middle of the floor plain and uncluttered (a dancer will be added there later). "
+          "Keep the middle of the floor plain and uncluttered (the characters will be added there later). "
           "Fill the whole picture edge to edge; no border, no frame.")
     return s
 

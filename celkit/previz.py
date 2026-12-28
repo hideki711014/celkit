@@ -24,6 +24,8 @@ Blender（4.2 以上。4.5 で確かめた）を裏で動かして、art/art.jso
       "props": [{"bone": "RightHand", "length": 0.40, "say": "a wooden drumstick"}],
                                                     手に持つ棒（ばち・傘の柄など）。書き方は tools/previz_blender.py の add_props。
                                                     say（英語）は何の棒か。原画と中割りを描かせる文に「右手の棒は〜」と入る（人形の写しは変わらない）
+      "steps": {"at": 0.5, "list": [{"len": 0.6, "sec": 0.42}, {"len": 1.2, "sec": 0.33, "times": 4}, {"len": 0.5, "sec": 0.4}]},
+                                                    歩き・走りの足運びを、1 歩ずつ、歩幅（m）と秒で決める（motion の代わり。マネキンでも使える。celkit/gait.py）
       "show_set": true, "floor": false              set（場所の形）を人形と一緒に灰色で写す。floor: false なら床の板と線を置かない
     }
 
@@ -47,6 +49,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -94,7 +97,8 @@ def _path(art: Path, p: str | None) -> str | None:
 
 def person(art: Path, cfg: dict) -> dict:
     """人形を写すときに Blender へ渡す、人と動き。previz・--keys・--inbetween の 3 つが同じものを使う"""
-    from . import previz_doll as DOLL
+    from . import previz_doll as DOLL, previz_steps as STEPS
+    st = STEPS.spec(cfg)
     c, m = cfg.get("character"), cfg.get("motion")
     if not c:
         raise SystemExit("previz の character（人）がありません。Mixamo の人の FBX の場所か、\"builtin:doll\"（Mixamo の要らない celkit のマネキン。"
@@ -108,10 +112,14 @@ def person(art: Path, cfg: dict) -> dict:
         if m:
             raise SystemExit(f"{DOLL.BUILTIN} に、motion（Mixamo の動き）は使えません（骨の向きがちがうので、動きがくずれます）。"
                              "動きは doll の poses に書くか、character を Mixamo の人の FBX にしてください")
-        return {"character": c, "motion": None, "doll": DOLL.spec(cfg)}
+        doll = DOLL.spec(cfg)
+        return {"character": c, "motion": None, "doll": doll, **({"steps": STEPS.with_doll(st, doll)} if st else {})}
     if cfg.get("doll"):
         raise SystemExit(f"previz の doll は、character が \"{DOLL.BUILTIN}\" のときだけ使います（いまの character は {c}）")
-    return {"character": _path(art, c), "motion": _path(art, m)}
+    if st and m:
+        raise SystemExit("previz の steps（足運び）と motion（動きの FBX）は、どちらか 1 つにしてください。steps で歩かせるなら、motion を消します"
+                         "（人の FBX は、With Skin でダウンロードしたもの）")
+    return {"character": _path(art, c), "motion": _path(art, m), **({"steps": st} if st else {})}
 
 
 def measure_beats(motion: dict, lo=80.0, hi=125.0) -> dict:
@@ -176,7 +184,7 @@ def _beat_times(beats: dict, dur: float) -> list[float]:
     return out
 
 
-def _label_frames(out: Path, cut: dict, frames: list, beat_t: list[float], fps: int, tmp: Path, start_idx: int, size=None) -> int:
+def _label_frames(out: Path, cut: dict, frames: list, beat_t: list[float], fps: int, tmp: Path, start_idx: int, size=None, word: str = "beat") -> int:
     from PIL import Image, ImageDraw
     idx = start_idx
     for fr in frames:
@@ -187,7 +195,7 @@ def _label_frames(out: Path, cut: dict, frames: list, beat_t: list[float], fps: 
         t = fr["t"]
         near = [b for b in beat_t if abs(b - t) < 0.5 / fps + 1e-6] if not fr.get("hold") else []
         nb = sum(1 for b in beat_t if b <= t + 0.5 / fps)
-        label = f"{cut['name']}  t={t:5.2f}s  beat {nb}" + ("  hold" if fr.get("hold") else "")
+        label = f"{cut['name']}  t={t:5.2f}s  {word} {nb}" + ("  hold" if fr.get("hold") else "")
         sz = max(1, im.width // 640)
         d.rectangle((10, 10, 20 + 7 * len(label) * sz, 34 * sz), fill=(30, 30, 30))
         try:
@@ -237,7 +245,7 @@ def run_blender(job: dict, out: Path, name: str = "job.json", tool: Path = TOOL)
 NAMED = {     # 名前を付けて { } で書く所と、その例。[ ] の並びで書くと、とちゅうで Python のエラーになるか、書いた物が使われない
     "keys": '{"c1": [0.0, 0.5]}', "inbetween": '{"step": 3}', "inbetween.frames": '{"c1k01-c1k02": [2, 4]}',
     "draw": '{"name": "mio", "model": "src/model.png"}', "draw.notes": '{"c1k02": "..."}', "draw.trail_at": '{"c1k02": "..."}',
-    "draw.camera_words": '{"c1": "..."}', "set": '{"items": [...]}', "doll": '{"poses": [...]}', "bg": '{"rooms": {...}}',
+    "draw.camera_words": '{"c1": "..."}', "set": '{"items": [...]}', "doll": '{"poses": [...]}', "steps": '{"at": 0.5, "list": [{"len": 0.6, "sec": 0.42}]}', "bg": '{"rooms": {...}}',
     "bg.rooms": '{"heya": {"cuts": ["c1"]}}', "bg.nest": '{"c1": [{"u": 0.0, "until": 0.5}]}', "bg.layers": '{"c1": {"far": "...", "near": "..."}}',
     "bg.fg": '{"c1": {"items": ["tsukue"]}}', "bg.margins": '{"c1": 0.05}', "bg.paint": '{"c1": {"u": 1.0, "over": 1.2}}',
     "edit": '{"cuts": {"c1": {"sheet": "A 8, B 4"}}}', "edit.cuts": '{"c1": {"sheet": "A 8, B 4"}}', "edit.try": '{"ma": {"cut": "c1"}}',
@@ -335,7 +343,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     motion = json.loads((out / "motion.json").read_text())
     fps = motion["fps"]
     dur = (motion["f1"] - motion["f0"]) / fps
-    doll = "doll" in job                              # マネキンの動きは、時刻を自分で書いたもの。拍は測らない
+    doll = "doll" in job or "steps" in job            # マネキンと足運びの動きは、時刻を自分で書いたもの。拍は測らない
     beats = cfg.get("beats") or ({"bpm": None, "offset": 0.0, "rms_ms": None, "dips": []} if doll else measure_beats(motion))
     if not cfg.get("beats") and not doll:
         if beats.get("bpm"):
@@ -346,6 +354,11 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
             print("  拍: 腰が上下しないので測れない（art.json の previz に \"beats\": {\"bpm\": …, \"offset\": …} を書く）")
     bt = _beat_times(beats, max([dur] + [c["to"] for c in cuts]) if cfg.get("motion_loop") else dur)
     write_json(out / "beats.json", {**beats, "times": bt})
+    word = "beat"
+    if motion.get("steps"):
+        from .previz_steps import table
+        table(motion["steps"], cuts, fps)
+        bt, word = (bt, word) if bt else ([k["t"] for k in motion["steps"]["contacts"]], "step")       # 下見では、拍の代わりに、足の着く所で光らせて鳴らす
 
     # つないだ下見（ラベルと拍の点、拍のクリック）と、0.5 秒ごとの紙
     from PIL import Image, ImageDraw
@@ -364,7 +377,10 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
         frames = frames + [dict(frames[-1], hold=True)] * hold
         if first_size is None:
             first_size = Image.open(out / c["name"] / "0000.png").size
-        idx = _label_frames(out, c, frames, bt, fps, tmp, idx, first_size)
+        idx = _label_frames(out, c, frames, bt, fps, tmp, idx, first_size, word)
+        seen = [(fr["i"], fr["j"]["HeadTop_End"], fr["j"]["Head"]) for fr in frames if not fr.get("hold") and {"HeadTop_End", "Head"} <= set(fr["j"])]
+        checks.tell_head(c["name"], [(i, a[1], math.hypot(a[0] - b[0], a[1] - b[1])) for i, a, b in seen if a[2] > 0 and 0 <= a[0] <= W], "人形の",
+                         "寄りのつもりでなければ、カメラの aim の高さを上げるか、dist を大きくしてください（描いた髪は、人形の頭より上に出ます）")
         clicks += [t0 + b - c["from"] for b in bt if c["from"] - 1e-6 <= b < c["to"] - 1e-6]
         if hold:   # 止めている間も、拍は続ける
             per = 60.0 / beats["bpm"] if beats.get("bpm") else 0
@@ -386,7 +402,7 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
             x, y = (k % cols) * tw, (k // cols) * (th + 22)
             sheet.paste(im, (x, y + 22))
             onb = any(abs(b - fr["t"]) < 0.5 / fps + 1e-6 for b in bt)
-            ImageDraw.Draw(sheet).text((x + 6, y + 4), f"{c['name']} t={fr['t']:.2f}s" + ("  *beat" if onb else ""), fill=(0, 0, 0))
+            ImageDraw.Draw(sheet).text((x + 6, y + 4), f"{c['name']} t={fr['t']:.2f}s" + (f"  *{word}" if onb else ""), fill=(0, 0, 0))
         sheet.save(out / f"{c['name']}_sheet.png")
     wav = out / "_clicks.wav"
     _clicks(wav, clicks, t0)

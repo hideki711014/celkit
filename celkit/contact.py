@@ -53,6 +53,7 @@ def run(video: str, count: int = 12, cols: int = 4, width: int = 480, out: str |
     sheet = Image.new("RGB", (cols * w, rows * h), "black")
     for i, im in enumerate(shots):
         sheet.paste(im, ((i % cols) * w, (i // cols) * h))
+    outp.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(outp, quality=90)
     print(f"  → {outp}")
     return outp

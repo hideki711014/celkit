@@ -1,7 +1,8 @@
 """celkit のマネキン（previz の "character": "builtin:doll"）。Mixamo の人と動きがなくても、プリビズと原画・中割りの下絵を作れる。
 
 立っている・顔を向ける・手を振る・すわる・おじぎくらいの動きと、その人のまわりをカメラが回る場面のための人形。
-歩く・走る・踊るなど、全身が続けて動くものは、Mixamo の人と動きを使う（celkit/previz.py の先頭）。
+歩く・走る・跳ぶは、previz の "steps" に、1 歩ずつ歩幅と時刻を書く（celkit/gait.py の先頭）。
+踊るなど、全身が続けて動くものは、Mixamo の人と動きを使う（celkit/previz.py の先頭）。
 
     "previz": {
       "character": "builtin:doll",

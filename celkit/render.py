@@ -132,6 +132,7 @@ def ffmpeg_exe() -> str:
 def write_movie(args: list, out: Path) -> Path:
     """ffmpeg で動画 out を書く（args は、入れる物と形の指定）。書き終えてから、前の動画と入れかえる。
     音を付けるときは、先に音を動画の長さに切っておき、-shortest は使わない（音が 1 サンプルでも短いと、動画の終わりのコマが 1〜3 枚抜ける）"""
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     try:
         if subprocess.run([ffmpeg_exe(), "-y", "-loglevel", "error", *map(str, args), str(half(out))]).returncode:
             raise SystemExit(f"ffmpeg で {out} を書き出せませんでした（わけは、上の英語の知らせ）")
@@ -148,6 +149,7 @@ class Frames:
 
     def __init__(self, mp4: Path, W: int, H: int, fps: int):
         self.out = Path(mp4)
+        self.out.parent.mkdir(parents=True, exist_ok=True)
         self.ff = subprocess.Popen([ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                                     "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", str(half(self.out))],
                                    stdin=subprocess.PIPE)
@@ -361,6 +363,7 @@ def run(scene_dir: str, t0: float | None = None, t1: float | None = None, scale:
     # 一部だけ（--from・--to）のときは名前を分ける。同じ名前だと、書き出してあった本編を、短い動画で上書きしてしまう
     part = "" if t0 is None and t1 is None else f"_{_stamp(t0 or 0)}-{'end' if t1 is None else _stamp(t1)}"
     outp = Path(out) if out else scene / "build" / f"{scene.name}{'_' + view if view else ''}{part}{'.mov' if alpha else '.mp4'}"
+    outp.parent.mkdir(parents=True, exist_ok=True)
     tmp = half(outp)                                         # 書き終わってから、前の動画と入れかえる（とちゅうで止まっても、前の動画は残る）
 
     srv, port = serve(scene=scene)
@@ -452,6 +455,7 @@ def stills(scene_dir: str, times: list[float], view: str = "", scale: float = 0.
         sheet.paste(im, (x, y + 30))
         d.text((x + 8, y + 8), f"{t:.3f}s", fill="black")
     outp = Path(out) if out else scene / "build" / "stills.png"
+    outp.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(outp)
     print(f"  → {outp}")
     return outp

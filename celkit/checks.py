@@ -52,7 +52,7 @@ KNOWN = {
     "film.layer": _w("name file sheet width at arms arms_for book path angle solid"),
     "film.fx": _w("at white black lines center frames every nudge dx dy over by shake amp seed invert bg hide"),
     "lights": _w("base off normal wet size camera at foot split splitPower fill props residual neutral"),
-    "previz": _w("""size fps set props show_set motion motion_loop character doll cuts beats floor grid keys inbetween sheet_every
+    "previz": _w("""size fps set props show_set motion motion_loop character doll steps cuts beats floor grid keys inbetween sheet_every
         overscan draw bg finish edit light_yaw"""),
     "previz.cut": _w("name from to camera to_camera camera_until hold"),
     "previz.camera": _w("yaw dist height aim lens roll oval tb follow"),
@@ -509,6 +509,22 @@ def coarse(frames: list, fps: float, skip=()) -> list[dict]:
             out.append({"from": cur[0][1], "to": cur[0][1] + n, "pics": len(cur), "each": n / len(cur)})
         cur = []
     return out
+
+
+def tell_head(name: str, rows: list, stage: str, fix: str) -> None:
+    """頭の上が、画面の上から少しだけ切れているカットを知らせる。rows: [(コマ, 頭の上の y（px。画面の上が 0）, 頭の大きさ（px）)]。
+    大きく切れている（顔の寄り）カットは、ねらった構図とみて、何も言わない"""
+    cut = [(i, -y, h) for i, y, h in rows if y < -1 and h > 0]
+    if not cut or max(c / h for _, c, h in cut) > 0.35:
+        return
+    runs = []
+    for i, _, _ in cut:
+        if runs and i == runs[-1][1] + 1:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    print(f"  ⚠ {name}: {stage}頭の上が、画面の上から少しだけ切れます（{'・'.join(f'{a}〜{b}' if b > a else str(a) for a, b in runs[:6])}{' …' if len(runs) > 6 else ''} コマ目、"
+          f"いちばん大きい所で {max(c for _, c, _ in cut):.0f} px）。{fix}")
 
 
 def tell_coarse(where: str, frames: list, fps: float, skip=()) -> list[dict]:

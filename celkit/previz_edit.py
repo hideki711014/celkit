@@ -93,7 +93,7 @@ from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_pla
 from .render import Frames
 from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_num, load_made, must_have, must_know, once, open_image, picked, print_of, read_kept,
                    save_made, unmark, write_json)
-from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, tell_floor
+from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, follow_add, tell_floor
 from .previz_keys import tell_sheets
 from .previz_room import baked_ropes, rope_fix
 
@@ -118,6 +118,9 @@ def _smooth(u):
 
 
 # ---------------------------------------------------------------- 露出の表
+
+HEAD_FIX = "寄りのつもりでなければ、プリビズのカメラの aim の高さを上げるか、dist を大きくして、原画の下絵（--keys）から作り直してください"
+
 
 def parse_sheet(text: str, cut: str) -> list[str]:
     """露出の表の文 → コマごとの絵の名前（カットの名前つき。白コマは "白"、黒コマは "黒"）"""
@@ -160,9 +163,10 @@ def resolve_at(at, frames: list[str], cut: str, what: str = "fx の at") -> int:
 # ---------------------------------------------------------------- カメラと人形
 
 class Cam:
-    def __init__(self, cut: dict, i: int, fps: int, W: int, H: int):
+    def __init__(self, cut: dict, i: int, fps: int, W: int, H: int, add=None):
+        """add: 人を追うカメラ（follow）で、見る所に足す量"""
         u = cam_u(cut, i, fps)
-        self.set = self.pos, self.fw, self.rt, self.up, self.lens = cam_pose(cut["camera"], cut.get("to_camera"), u)
+        self.set = self.pos, self.fw, self.rt, self.up, self.lens = cam_pose(cut["camera"], cut.get("to_camera"), u, add)
         self.f = self.lens / 36.0 * W
         self.W, self.H = W, H
         _, sx, sy = cam_tb(cut["camera"], cut.get("to_camera"), u)   # 撮影台の T.B. の枠のずれ（tb がなければ 0）
@@ -511,7 +515,8 @@ class CutEditor:
         meta = read_kept(self.out / "keys" / "keys.json", "先に python -m celkit previz <場面> --keys を動かしてください", need=("cuts", "over", "offset"))
         self.ox, self.oy = meta["offset"]
         mp = (self.art / spec["motion"]) if spec.get("motion") else (self.out / "motion.json")   # 描いたときの人形の関節（上の "motion"）
-        self.mot = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください", need=("joints",))["joints"]
+        moved = read_kept(mp, "先に python -m celkit previz <場面> を動かしてください", need=("joints",))
+        self.mot, self.steps = moved["joints"], moved.get("steps")                    # steps: 足の着く所（previz.steps で歩かせたとき）
         cn = cut["name"]
         checks.cut_values(spec, cn)
         self.n_prev = shot_frames(cut, self.fps)
@@ -677,12 +682,14 @@ class CutEditor:
         return out
 
     def _shade(self, plate: np.ndarray, src: Path, cam: Cam, k: int, who: list, over: list) -> np.ndarray:
-        """背景に、人物の影を落とす。who: [(名前, 絵, ずらし, 画面に置いた濃さ, 関節)]。over: 人物より手前の物の濃さ（影を乗せない）。
+        """背景に、人物の影を落とす。who: [(名前, 絵, ずらし, 画面に置いた濃さ, 関節, 元のコマ)]。over: 人物より手前の物の濃さ（影を乗せない）。
         影が重なっても、二重に暗くしない。絵もカメラも動かないコマは、前の影を使い回す"""
         moves = self.cut.get("to_camera") or self.cut["camera"].get("tb")
+        walks = self.cut["camera"].get("follow")         # 人を追うカメラでは、絵は描いたコマのまま画面に置くので、影もそのコマのカメラで落とす
         sm = np.zeros((self.H, self.W), np.float32)
-        for name, nm, by, a, J in who:
-            sm = np.maximum(sm, once(self._casts, (name, nm, by, k if moves else 0), lambda: self.look.cast(a, cam.set, J, (cam.c0x, cam.c0y)), 8))
+        for name, nm, by, a, J, j in who:
+            c = self.cam(k if moves else j, j) if walks else cam
+            sm = np.maximum(sm, once(self._casts, (name, nm, by, k if moves else 0), lambda: self.look.cast(a, c.set, J, (c.c0x, c.c0y)), 8))
         for m in over:
             sm = sm * (1 - m)
         return self.look.ground(plate, sm, once(self._lit, str(src), lambda: self.look.lit(plate), 8))
@@ -692,14 +699,43 @@ class CutEditor:
         a = self._place(self.cel(nm), self.src[nm], k)
         return a[..., :3], a[..., 3:4]
 
+    def _sim(self, j: int, k: int) -> tuple:
+        """元のコマ j の絵を、カメラのコマ k の画面に合わせる (倍, ずらし)"""
+        if not (self.cut.get("to_camera") or self.cut["camera"].get("tb")) or j == k:   # カメラが動くか、枠が変わる（tb）ときだけ
+            return 1.0, np.zeros(2)
+        P = self.joints(j)
+        return fit_sim(self.cam(j).proj(P)[0], self.cam(k, j).proj(P)[0])
+
+    def cam(self, i: int, by: int | None = None) -> Cam:
+        """カットの i コマ目のカメラ。人を追うカメラ（follow）なら、by コマ目（書かなければ i）の人の所で写す"""
+        return Cam(self.cut, i, self.fps, self.W, self.H, follow_add(self.cut, i if by is None else by, self.fps, self.cfg, self.mot))
+
+    def head_tops(self) -> list[tuple]:
+        """コマごとの [(コマ, 描いた頭の上の y（画面の px）, 頭の大きさ（px）)]。頭のまわりだけを見る（上げた手は数えない）"""
+        tops, out = {}, []
+        for i, nm in enumerate(self.frames):
+            if nm in COVER:
+                continue
+            j, k = self.src[nm], self.cam_index(i)
+            if nm not in tops:
+                J = self.pose(self.mot, j)
+                tops[nm] = None
+                if {"HeadTop_End", "Head"} <= set(J):
+                    p, _ = self.cam(j).proj(np.array([J["HeadTop_End"], J["Head"]], float))
+                    h = float(np.hypot(*(p[0] - p[1])))
+                    al = np.asarray(self.cel(nm).getchannel("A"))
+                    x0, x1 = (int(np.clip(p[0][0] + self.ox + e * h, 0, al.shape[1])) for e in (-0.7, 0.7))
+                    y = np.flatnonzero((al[:, x0:x1] > 127).any(1)) if x1 > x0 else []
+                    if len(y) and h > 0:
+                        tops[nm] = (float(y[0]) - self.oy, h)
+            if tops[nm]:
+                s, t = self._sim(j, k)
+                out.append((i, tops[nm][0] * s + float(t[1]) + self._nudge(self.person, i)[1], tops[nm][1] * s))
+        return out
+
     def _place(self, im: Image.Image, j: int, k: int, d=(0.0, 0.0)) -> np.ndarray:
         """台紙の絵 im（元のコマ j）を、カメラのコマ k の画面に置く。d は画面の px のずらし"""
-        s, t = 1.0, np.zeros(2)
-        if (self.cut.get("to_camera") or self.cut["camera"].get("tb")) and j != k:   # カメラが動くか、枠が変わる（tb）
-            P = self.joints(j)
-            a, _ = Cam(self.cut, j, self.fps, self.W, self.H).proj(P)
-            b, _ = Cam(self.cut, k, self.fps, self.W, self.H).proj(P)
-            s, t = fit_sim(a, b)
+        s, t = self._sim(j, k)
         t = t + np.asarray(d, float)
         if abs(s - 1) < 1e-4 and np.abs(t).max() < 0.05:
             w = im.crop((round(self.ox), round(self.oy), round(self.ox) + self.W, round(self.oy) + self.H))
@@ -786,9 +822,7 @@ class CutEditor:
         """元のコマ j のカメラ → コマ k のカメラ（その人の人形の関節の写りから。p_k = s·p_j + t）"""
         if (self.cut.get("to_camera") or self.cut["camera"].get("tb")) and j != k:
             P = np.array(list(self.pose(O["mot"], j).values()), float)
-            a, _ = Cam(self.cut, j, self.fps, self.W, self.H).proj(P)
-            b, _ = Cam(self.cut, k, self.fps, self.W, self.H).proj(P)
-            return fit_sim(a, b)
+            return fit_sim(self.cam(j).proj(P)[0], self.cam(k, j).proj(P)[0])
         return 1.0, np.zeros(2)
 
     def _otile(self, O: dict, i: int, k: int):
@@ -839,7 +873,7 @@ class CutEditor:
         if nm in COVER:
             return EF.solid(W, H, COVER[nm])
         k = self.cam_index(i)
-        cam = Cam(self.cut, k, self.fps, W, H)
+        cam = self.cam(k)
         pp = plate_path(self.bgd, cn, k)
         plate = np.asarray(Image.open(pp).convert("RGB").resize((W, H)), np.float32) / 255
         fp = front_path(self.bgd, cn, k)
@@ -857,11 +891,11 @@ class CutEditor:
         wall = self._lift_mask(cam, self.joints(self.src[nm])[0], self._raise_at(i)) if self.lifts else None      # 手前の壁（幕）
         tiles = [t for O in self.others if (t := self._otile(O, i, k))]       # 2 人目からの人（主の人より手前）
         if self.look:
-            who = [(self.person, nm, by, al[..., 0], self.pose(self.mot, self.src[nm]))]
+            who = [(self.person, nm, by, al[..., 0], self.pose(self.mot, self.src[nm]), self.src[nm])]
             over = [m[..., 0] for m in (bk, None if wall is None else wall[..., None]) if m is not None]
             for n, (O, box, c, a, b) in enumerate(tiles):
                 a_, c_ = self._whole(box, a)[..., 0], self._whole(box, c)
-                who.append((O["name"], O["frames"][i], self._nudge(O["name"], i), a_, self.pose(O["mot"], O["src"][O["frames"][i]])))
+                who.append((O["name"], O["frames"][i], self._nudge(O["name"], i), a_, self.pose(O["mot"], O["src"][O["frames"][i]]), O["src"][O["frames"][i]]))
                 over += [] if b is None else [self._whole(box, b)[..., 0]]
                 tiles[n] = (O, box, self.look.rim(c_, a_, cam.set)[box[1]:box[3], box[0]:box[2]], a, b)
             rgb = self.look.rim(rgb, al[..., 0], cam.set)
@@ -1055,11 +1089,69 @@ class CutEditor:
             out = 1 - (1 - out) * (1 - np.clip(g[..., None] * warm, 0, 1))
         return out
 
+    def runs(self) -> list[list]:
+        """露出の表を、同じ絵が続く所ごとに: [[絵の名前, はじめのコマ, コマ数]]"""
+        out = []
+        for i, nm in enumerate(self.frames):
+            if out and out[-1][0] == nm:
+                out[-1][2] += 1
+            else:
+                out.append([nm, i, 1])
+        return out
+
+    def footfalls(self) -> list[dict]:
+        """足の着くコマ [{"i", "foot", "gain"}]（previz.steps の足運びから）。露出の表で動きの速さを変えたら、その絵の出るコマに合わせる。
+        走りの絵をくり返す表では、くり返しのたびに着く。止めた絵の間は着かない"""
+        from .previz_steps import in_cut
+        got = in_cut(self.steps, self.cut, self.fps)
+        if not got:
+            raise SystemExit(f"{self.cut['name']}: sfx の at の \"steps\"（1 歩ごとの足音）は、previz の steps（足運び）で歩かせた動きで使います。"
+                             + ("このカットの間に、着く足がありません" if self.steps else "art.json の previz に steps を書いて、python -m celkit previz <場面> から動かしてください"))
+        turns, was = [], None                            # 動きが先へ進む間ごとに、[元のコマ, 表のコマ, コマ数]
+        for nm, i, n in self.runs():
+            j = None if nm in COVER else self.src[nm]
+            if j is not None:
+                if was is None or j <= was:
+                    turns.append([])
+                turns[-1].append((j, i, n))
+            was = j
+        out = []
+        for T in turns:
+            j, i, n = T[-1]
+            tail = min(n, 4)                             # 最後の絵で止まったら、そのあとの足は着かない
+            src, to = [*(x[0] for x in T), j + tail], [*(x[1] for x in T), i + tail]
+            for k in got:
+                if src[0] <= k["i"] < src[-1]:
+                    out.append({**k, "i": min(self.n - 1, int(round(float(np.interp(k["i"], src, to)))))})
+        return out
+
+    def sfx_frames(self, s: dict) -> list[tuple]:
+        """音 s を鳴らすコマと、大きさの倍: [(コマ, 倍)]。at が "steps" なら、足の着くコマごと（強く着く足ほど大きく）"""
+        if s["at"] == "steps":
+            return [(k["i"], k["gain"]) for k in self.footfalls()]
+        return [(resolve_at(s["at"], self.frames, self.cut["name"], "sfx の at"), 1.0)]
+
+    def tell_again(self) -> None:
+        """足音を置いたコマを出す。sfx の at に書いた絵が、露出の表に何度も出るとき、鳴るのは 1 回目だけだと知らせる"""
+        for s in self.spec.get("sfx") or []:
+            if s["at"] == "steps":
+                got = self.footfalls()
+                print(f"  ・{self.cut['name']} の足音（{s['file']}）: {len(got)} 歩" + (f"（{'・'.join(k['foot'] + ' ' + str(k['i']) for k in got)} コマ目）" if got else "（足の着く絵が、露出の表にありません）"))
+            m = isinstance(s["at"], str) and re.fullmatch(r"\s*([^+\-\s]+)\s*(?:([+\-])\s*(\d+))?\s*", s["at"])
+            if m and s["at"] != "steps":
+                off = int((m.group(2) or "+") + (m.group(3) or "0"))
+                at = [i + off for nm, i, _ in self.runs() if nm == _full(m.group(1), self.cut["name"])]
+                if len(at) > 1:
+                    print(f"  ・{self.cut['name']} の sfx の at の {s['at']}（{s['file']}）: この絵は、露出の表に {len(at)} 回出ます。鳴らすのは 1 回目の {at[0]} コマ目だけです。"
+                          f"ほかの回も鳴らすなら、\"at\": {at[1]} のように、コマ番号で足してください（2 回目から: {'・'.join(map(str, at[1:9]))}{' …' if len(at) > 9 else ''}）")
+
     def sfx_events(self, t0: float) -> list[dict]:
+        self.tell_again()
         ev = []
         for s in self.spec.get("sfx", []):
-            a = resolve_at(s["at"], self.frames, self.cut["name"], "sfx の at")
-            ev.append({**s, "t": t0 + a / self.fps, "cut_end": t0 + self.n / self.fps, "label": f"{self.cut['name']}+{a}"})
+            for a, g in self.sfx_frames(s):
+                ev.append({**s, "t": t0 + a / self.fps, "cut_end": t0 + self.n / self.fps, "label": f"{self.cut['name']}+{a}",
+                           **({"gain": float(s.get("gain", 1.0)) * g} if s["at"] == "steps" else {})})
         return ev
 
 
@@ -1154,11 +1246,23 @@ def onset(y: np.ndarray, sr: int = SR_OUT) -> int:
     return int(np.argmax(r > r.max() * 10 ** (-18 / 20))) * w if r.max() > 0 else 0
 
 
-def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) -> Path:
+def _chopped(s: np.ndarray, at: int) -> bool:
+    """音 s を at サンプル目で切ると、聞こえる音が切れるか（切る所の大きさが、いちばん大きい所から 30 dB 小さい所までか、
+    切ったあとに、14 dB 小さい所までの音が残っている）"""
+    w = SR_OUT // 100
+    if at >= len(s) - w or at <= 0:
+        return False
+    r = _loud(s, w)
+    return bool(r.max() > 0 and (r[min(len(r) - 1, at // w)] > r.max() * 10 ** (-30 / 20) or r[at // w:].max(initial=0) > r.max() * 10 ** (-14 / 20)))
+
+
+def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, whole: bool = True) -> Path:
     """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。video は途中の動画で、済んだら消す。
-    align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）"""
+    align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）。
+    whole: 作品の全部か。一部だけ（--only・見比べの案）なら、終わりで音が切れても知らせない（全部をつなげば、次のカットへ続く音なので）"""
     import soundfile as sf
     from .render import write_movie
+    out.parent.mkdir(parents=True, exist_ok=True)
     y = np.zeros((int(dur * SR_OUT) + SR_OUT, 2), np.float64)
     for k, e in enumerate(events):
         s = _sfx_clip(e, scene, k)
@@ -1172,6 +1276,9 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path) ->
             a -= on
             if a < 0:
                 s, a = s[-a:], 0
+        elif whole and len(s) and _chopped(s, int(round(dur * SR_OUT)) - a):
+            print(f"  ・音 {e.get('name') or e['file']}（{e.get('label', '')} コマ目から）は、まだ鳴っているうちに動画が終わり、残りが切れます"
+                  f"（音の終わりは {a / SR_OUT + len(s) / SR_OUT:.2f} 秒、動画は {dur:.2f} 秒）。dur を {max(0.05, dur - a / SR_OUT):.2f} にして fade_out を付けるか、始まりを早めてください")
         if 0 <= a < len(y) and len(s):
             b = min(len(y), a + len(s))
             y[a:b] += s[: b - a]
@@ -1443,7 +1550,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
         marks = []
         for ri, (_, e) in enumerate(eds):
             for s in e.spec.get("sfx") or []:
-                marks.append({"row": ri, "at": resolve_at(s["at"], e.frames, cn, "sfx の at")})
+                marks += [{"row": ri, "at": a} for a, _ in e.sfx_frames(s)]
         sheet_chart(rows, cn, 1920, 540, marks=marks).save(ed / f"try_{safe}_sheet.png")
         if dry:
             continue
@@ -1457,7 +1564,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                 for _, px in shoot(e, f"{gname} の {lab}"):
                     pr.add(px)
                     small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
-            _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4")
+            _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4", whole=False)
         # 並べた 1 画面（左上・右上・左下 = 案、右下 = 露出の表）。音なし。最後のコマで止めて 0.5 秒
         f_lab = _font(30)
         hold = fps // 2
@@ -1486,6 +1593,7 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             if (E.get("cuts") or {}).get(nm, {}).get("follow"):
                 continue
             e = editor(nm)
+            checks.tell_head(nm, e.head_tops(), "描いた", HEAD_FIX)
             for i in e.stills():
                 Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}.png")
             sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
@@ -1504,10 +1612,13 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     pr.add((fr * 255 + 0.5).astype(np.uint8))
                     k += 1
                 for s in sp.get("sfx", []):
+                    if not is_num(s["at"]):
+                        raise SystemExit(f"{nm}: 層を流すカットの sfx の at は、コマ番号（数）で書いてください（いまは {s['at']}）")
                     events.append({**s, "t": t0 + float(s.get("at", 0)) / fps, "cut_end": t0 + k / fps, "label": f"{nm}+{s.get('at', 0)}"})
                 print(f"  {nm}: {k} コマ（層を流す）")
             else:
                 e = editor(nm)
+                checks.tell_head(nm, e.head_tops(), "描いた", HEAD_FIX)
                 for light, px in shoot(e, nm):
                     lum.append(light)
                     pr.add(px)
@@ -1518,5 +1629,5 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
             t0 += k / fps
             total += k
     EF.print_flashes(lum, fps)
-    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}.mp4")        # 選んだカットだけの動画で、つないだ 1 本を消さない
+    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}.mp4", whole=not only)        # 選んだカットだけの動画で、つないだ 1 本を消さない
     print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

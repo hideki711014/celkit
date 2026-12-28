@@ -419,6 +419,8 @@ class Cut:
         z, zx, zy = self._zoom(i)
         W, H = self.W, self.H
         k = width * W / im.width * z                                       # 絵の 1 px → 画面の px
+        if k <= 0:                                                          # 幅を 0 まで縮めた（消えた）
+            return None
         cx = (zx + (at[0] - zx) * z) * W + d[0] * z
         cy = (zy + (at[1] - zy) * z) * H + d[1] * z
         ck = (key, round(k, 7), round(cx, 3), round(cy, 3), round(angle, 3))
@@ -434,6 +436,8 @@ class Cut:
         if x1 > x0 and y1 > y0:
             box = ((x0 - fx0) / k, (y0 - fy0) / k, (x1 - fx0) / k, (y1 - fy0) / k)
             pad = math.ceil(max(0.0, -box[0], -box[1], box[2] - src.width, box[3] - src.height) + 1e-9)
+            if pad > 256 and src.mode == "RGBA":                            # 画面の 1 px よりずっと小さい絵
+                return self._keep(ck, self._speck(src, (fx0, fy0, src.width * k, src.height * k), (x0, y0, x1, y1)))
             if pad and src.mode == "RGBA":                                  # ふちの 1 px に満たない所は、透明を足して割る
                 src = ImageOps.expand(src, pad, (0, 0, 0, 0))
                 box = tuple(v + pad for v in box)
@@ -448,6 +452,24 @@ class Cut:
                     a = a[r[0]:r[-1] + 1, c[0]:c[-1] + 1]
                     y0, x0 = y0 + int(r[0]), x0 + int(c[0])
                     out = (y0, y0 + a.shape[0], x0, x0 + a.shape[1], a[..., :3], a[..., 3:4])
+        return self._keep(ck, out)
+
+    @staticmethod
+    def _speck(src: Image.Image, at: tuple, to: tuple):
+        """点になるほど小さく置く絵。先に絵を縮めてから、画面の px に入る広さの分だけ濃くする（もとの大きさのまま透明を足すと、
+        幅 0.01 px の絵でふちが 4 万 px になり、メモリーが足りなくなる）。1 px の 512 分の 1 より小さい絵は、色に出ないので置かない"""
+        x, y, w, h = at
+        if min(w, 1.0) * min(h, 1.0) < 1 / 512:
+            return None
+        im = src.resize((max(1, min(src.width, math.ceil(w * 4))), max(1, min(src.height, math.ceil(h * 4)))), Image.BOX)
+        kx, ky, (x0, y0, x1, y1) = w / im.width, h / im.height, to
+        px, py = math.ceil(max(x - x0, x1 - x - w, 0) / kx) + 1, math.ceil(max(y - y0, y1 - y - h, 0) / ky) + 1
+        im = ImageOps.expand(im, (px, py, px, py), (0, 0, 0, 0))
+        box = ((x0 - x) / kx + px, (y0 - y) / ky + py, (x1 - x) / kx + px, (y1 - y) / ky + py)
+        a = np.asarray(im.resize((x1 - x0, y1 - y0), Image.BOX, box=box), np.float32) / 255
+        return y0, y1, x0, x1, a[..., :3], a[..., 3:4]
+
+    def _keep(self, ck, out):
         self.placed[ck] = out
         while len(self.placed) > 12:
             self.placed.popitem(last=False)
@@ -689,6 +711,6 @@ def run(scene: Path, only=None, dry: bool = False, scale: float = 1.0, out=None)
             c.last = (None, None)
     E.print_flashes(lum, fps)
     final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + ".mp4")
-    final = _mux(tmp, events, total / fps, scene, final)
+    final = _mux(tmp, events, total / fps, scene, final, whole=not only)
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")
     return final

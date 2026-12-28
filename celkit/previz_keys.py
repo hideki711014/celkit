@@ -13,7 +13,7 @@ art.json の "previz" に、原画を置く時刻（keys）と、描かせ方（
              "model": "src/design/design_A.png",       設定画（緑の背景。前・横・後ろの絵。後ろ姿が写るなら、後ろの絵も要る）
              "trails": "her ponytail",                  人形にない、後から追う物（英語。既定は髪と服）
              "prompt": "",                              どの紙にも足す文（英語）
-             "action": "a dance",                       何の動きか（英語。渡す文の「3D previz of …」。太鼓を打つ動きなど）
+             "action": "a dance",                       何の動きか（英語。渡す文の「3D previz of …」に入る、a で始まる名詞の形。太鼓を打つ動きなど）
              "notes": {"c2k01": "..."},                 その原画だけに足す文（英語。表情・汗など、人形にない所）
              "trail_at": {"c3k05": "..."},              その原画の「後から追う物」の文を、頭の動きからの文の代わりに書く（英語）。
                                                         頭がほとんど動かない強い動き（太鼓の一打など）で、髪や鉢巻きの端の残しを決めるとき
@@ -991,7 +991,7 @@ def doll_sigs(art: Path, cfg: dict) -> dict:
     how = {k: cfg[k] for k in ("fps", "grid", "overscan", "motion_loop", "floor") if k in cfg}
     return {c["name"]: {"camera": c["camera"], "to_camera": c.get("to_camera"), "from": c["from"], "to": c["to"],
                         **({"camera_until": c["camera_until"]} if "camera_until" in c else {}),
-                        **({"fbx": fbx} if fbx else {}), **({"doll": who["doll"]} if "doll" in who else {}), **({"props": props_of(cfg)} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
+                        **({"fbx": fbx} if fbx else {}), **({k: who[k] for k in ("doll", "steps") if k in who}), **({"props": props_of(cfg)} if cfg.get("props") else {}), "how": how} for c in cfg["cuts"]}
 
 
 def same_doll(saved: dict | None, now: dict, unseen: tuple) -> bool:

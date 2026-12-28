@@ -7,6 +7,7 @@
 """Blender の中で動かす（`python -m celkit previz` から呼ぶ。直接は呼ばない）。
 Mixamo の人（With Skin の FBX）に、Mixamo の動き（Without Skin の FBX でもよい）を当てて、カットごとのカメラで写す。
 job に "doll" があれば、FBX は読まずに、celkit のマネキンを作って写す（build_doll）。
+job に "steps" があれば、動きの FBX の代わりに、1 歩ずつ決めた足運び（celkit/gait.py）で、人やマネキンを歩かせる（walk）。
 
     blender -b --factory-startup --python previz_blender.py -- <job.json>
 
@@ -29,7 +30,7 @@ import sys
 
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
-from mathutils import Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
 OUT = job["out"]
@@ -107,6 +108,74 @@ def fit_units(A, B, act, slot):
         fc.update()
     say(f"単位を合わせた: 腰の位置の動きを {k:.3g} 倍（脚の長さの比）")
     return k
+
+
+# ------------------------------------------------ 足運び（job の "steps"。celkit/gait.py）
+WALK = {}                                        # 足運び（G）と、コマの速さ。motion.json に足の着く所を書くのに使う
+
+
+def gait_of(rest, place=(0.0, 0.0), face=0.0):
+    """足運びを計算する（celkit/gait.py を、名前の重なりをさけて、ファイルから読む）。脚が届かない歩があれば止まる"""
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gait.py")
+    sp = importlib.util.spec_from_file_location("celkit_gait", p)
+    mod = importlib.util.module_from_spec(sp)
+    sys.modules["celkit_gait"] = mod
+    sp.loader.exec_module(mod)
+    st = job["steps"]
+    G = mod.Gait(st, rest, place, face)
+    why = mod.trouble(G, st, rest)
+    if why:
+        raise SystemExit(why)
+    WALK["G"] = G
+    return G
+
+
+GAIT_BONES = ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head"] + [s + n for s in ("Left", "Right") for n in ("Arm", "ForeArm", "UpLeg", "Leg", "Foot", "ToeBase")]
+
+
+def quat(R):
+    return Matrix([[float(x) for x in r] for r in R]).to_quaternion()
+
+
+def walk_end(G):
+    return max([G.spans[-1][1] + 0.2] + [c["to"] for c in job["cuts"]])
+
+
+def walk(arm):
+    """Mixamo の人（手を横に広げた形で、正面が -y）を、足運びのとおりに歩かせる。動かす前の形の軸で決めた回し方を、骨ごとの軸に直して当てる"""
+    arm.animation_data_clear()
+    names = ["Hips"] + [s + n for s in ("Left", "Right") for n in ("UpLeg", "Leg", "Foot", "ToeBase")]
+    for n in names:
+        if bone(arm, n) is None:
+            raise SystemExit(f"人の FBX に、足運び（steps）に要る骨がありません: {n}")
+    for b in arm.pose.bones:
+        b.rotation_mode = "QUATERNION"
+        b.rotation_quaternion, b.location = (1, 0, 0, 0), (0, 0, 0)
+    bpy.context.view_layer.update()
+    Mw = arm.matrix_world.copy()
+    turn, back = Mw.to_quaternion(), Mw.inverted()
+    rest = {n: list(Mw @ bone(arm, n).bone.head_local) for n in names}
+    G = gait_of(rest, (rest["Hips"][0], rest["Hips"][1]))
+    fps = int(job.get("fps", 24))
+    hb = bone(arm, "Hips")
+    rq = {b.name: b.bone.matrix_local.to_quaternion() for b in arm.pose.bones}
+    was = {}
+    for f in range(math.ceil(walk_end(G) * fps) + 1):
+        P = G.pose(f / fps)
+        for n, R in P["rot"].items():
+            b = bone(arm, n)
+            if b is None:
+                continue
+            q = rq[b.name].inverted() @ (turn.inverted() @ quat(R) @ turn) @ rq[b.name]
+            if n in was and q.dot(was[n]) < 0:
+                q.negate()
+            b.rotation_quaternion = was[n] = q
+            b.keyframe_insert("rotation_quaternion", frame=f)
+        hb.location = rq[hb.name].inverted() @ (back @ Vector([float(x) for x in P["hips"]]) - hb.bone.head_local)
+        hb.keyframe_insert("location", frame=f)
+    say(f"足運び: {len(G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
+    return arm
 
 
 def lowest(meshes, dg):
@@ -210,7 +279,7 @@ def build_doll(D):
 
     # 形: 骨ごとに、手を横に広げた形の軸のまわりの回し方を、その骨の軸の回し方に直す
     axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
-    keys, names = D["keys"], sorted({n for K in D["keys"] for n in K["bones"]} | {"Hips"})
+    keys, names = D["keys"], sorted({n for K in D["keys"] for n in K["bones"]} | {"Hips"} | (set(GAIT_BONES) if job.get("steps") else set()))
     pb = {n: arm.pose.bones["mixamorig:" + n] for n in names}
     rest = {n: b.bone.matrix_local.to_quaternion() for n, b in pb.items()}
 
@@ -224,9 +293,9 @@ def build_doll(D):
     end = keys[-1]["at"]
     if not job.get("motion_loop"):               # 最後の形のまま、いちばん長いカットの終わりまで立っている
         end = max([end] + [c["to"] for c in job["cuts"]])
-    frames = []
-    for f in range(max(1, math.ceil(end * fps - 1e-6)) + 1):
-        t = f / fps
+
+    def shape(t):
+        """形（keys）だけで決まる、時刻 t の (骨ごとの回し方, 腰の動き, 体の向き（度）, 前の形の番号, 次の形への進み)"""
         j = max([i for i, K in enumerate(keys) if K["at"] <= t + 1e-9], default=0)
         A0, B0 = keys[j], keys[min(j + 1, len(keys) - 1)]
         u = min(1.0, max(0.0, (t - A0["at"]) / (B0["at"] - A0["at"]))) if B0 is not A0 else 0.0
@@ -235,7 +304,8 @@ def build_doll(D):
         def mix(a, b):
             return a + (b - a) * u
         rot = {n: qs[j][n].slerp(qs[min(j + 1, len(keys) - 1)][n], u) for n in names}
-        rot["Hips"] = Quaternion((0, 0, 1), math.radians(mix(A0["face"], B0["face"]))) @ rot["Hips"]
+        face = mix(A0["face"], B0["face"])
+        rot["Hips"] = Quaternion((0, 0, 1), math.radians(face)) @ rot["Hips"]
         for n, b in pb.items():
             b.rotation_mode = "QUATERNION"
             b.rotation_quaternion = rest[n].inverted() @ rot[n] @ rest[n]
@@ -246,7 +316,44 @@ def build_doll(D):
         pl = mix(A0["plant"], B0["plant"])       # 1 なら両足の真ん中を、0 なら腰を、立つ所に置く
         loc = Vector((mix(A0["move"][0], B0["move"][0]) - feet.x * pl, mix(A0["move"][1], B0["move"][1]) - feet.y * pl,
                       mix(A0["lift"], B0["lift"]) - low))
-        frames.append(({n: b.rotation_quaternion.copy() for n, b in pb.items()}, rest["Hips"].inverted() @ loc))
+        return rot, loc, face, j, u
+
+    G = None
+    if job.get("steps"):                         # 足運び: 歩き出す時刻の、立っている所と向きから歩く
+        _, l0, face0, _, _ = shape(job["steps"]["at"])
+        C0 = P["Hips"] + l0
+        G = gait_of({n: list(P[n]) for n in ["Hips"] + [s + n for s in ("Left", "Right") for n in ("UpLeg", "Leg", "Foot", "ToeBase")]}, (C0.x, C0.y), face0)
+        end = max(end, walk_end(G))
+        say(f"足運び: {len(G.contacts)} 歩、{G.spans[0][0]:g}〜{G.spans[-1][1]:.2f} 秒")
+
+    def walked(t, rot, loc, face, j, u):
+        """形に足運びを重ねる。歩いている間の腰と脚は足運び、背中と首は両方、腕は、形が立った腕のままなら足運びの振り。
+        歩いたあとの形は、着いた所と向きから続ける"""
+        (x, y), yaw = G.carry(t)
+        T = Quaternion((0, 0, 1), math.radians(yaw - face0))
+        d = T @ Vector((P["Hips"].x + loc.x - C0.x, P["Hips"].y + loc.y - C0.y, 0))
+        at = Vector((x + d.x, y + d.y, P["Hips"].z + loc.z))
+        g = G.pose(t)
+        w, on = g["w"], job["steps"]["arms"]
+        free = [a + (b - a) * u for a, b in zip(on[j], on[min(j + 1, len(on) - 1)])]
+        out = {}
+        for n in names:
+            base = T @ rot[n] if n == "Hips" else rot[n]
+            q = quat(g["rot"][n]) if n in g["rot"] else None
+            if q is None:
+                out[n] = base
+            elif n in ("Spine", "Spine1", "Spine2", "Neck", "Head"):
+                out[n] = Quaternion().slerp(q, w) @ base
+            else:
+                out[n] = base.slerp(q, w * (free[0 if n.startswith("Left") else 1] if "Arm" in n else 1.0))
+        return out, at.lerp(Vector([float(v) for v in g["hips"]]), w) - P["Hips"]
+
+    frames = []
+    for f in range(max(1, math.ceil(end * fps - 1e-6)) + 1):
+        rot, loc, *more = shape(f / fps)
+        if G:
+            rot, loc = walked(f / fps, rot, loc, *more)
+        frames.append(({n: rest[n].inverted() @ rot[n] @ rest[n] for n in pb}, rest["Hips"].inverted() @ loc))
     for f, (rot, loc) in enumerate(frames):      # キーは、全部の形が決まってから打つ（打ちながら測ると、打った動きが先に当たって、測る形が変わる）
         for n, b in pb.items():
             b.rotation_quaternion = rot[n]
@@ -268,6 +375,8 @@ def load():
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     if not meshes:
         raise SystemExit(f"人の FBX に体（メッシュ）がありません。Mixamo で人を「With Skin」でダウンロードしてください: {job['character']}")
+    if job.get("steps"):
+        return walk(A), meshes, A.animation_data.action
     if job.get("motion"):
         A.animation_data_clear()   # 人の FBX に入っている T ポーズなどの動きを消す
         before = set(bpy.data.objects)
@@ -325,10 +434,10 @@ for f in range(F0, F1 + 1):
     rows.append({n: list(v) for n, v in jpos().items()})
     lows.append(lowest(MESHES, bpy.context.evaluated_depsgraph_get()))
 srt = sorted(lows)
-FLOOR = 0.0 if job.get("doll") else srt[len(srt) // 10]   # 1 割の点（踊りの間、どちらかの足はたいてい床についている）。マネキンは、もう床に合わせてある
+FLOOR = 0.0 if job.get("doll") or WALK else srt[len(srt) // 10]   # 1 割の点（踊りの間、どちらかの足はたいてい床についている）。マネキンは、もう床に合わせてある
 spread = srt[len(srt) * 9 // 10] - FLOOR
 say(f"動き {F0}〜{F1} コマ（{(F1 - F0) / FPS:.2f} 秒）。床の高さ {FLOOR:.3f} m、体の一番低い所の 9 割の点との差 {spread * 100:.1f} cm")
-if spread > 0.08 and not job.get("doll"):
+if spread > 0.08 and not job.get("doll") and not WALK:
     say(f"注意: 体の一番低い所が {spread * 100:.0f} cm 上下する（跳ぶ動きでなければ、足が浮いている）")
 for r in rows:
     for n in r:
@@ -344,7 +453,15 @@ if PLACED:
         for n in r:
             x, y = r[n][0], r[n][1]
             r[n][0], r[n][1] = _c * x - _s * y + AT[0], _s * x + _c * y + AT[1]
-write_json({"fps": FPS, "f0": F0, "f1": F1, "joints": rows}, os.path.join(OUT, "motion.json"))
+STEPPED = {}
+if WALK:                                         # 足の着く所（足音と、絵を置くコマを決めるのに使う）と、足すべりの点検
+    slip = 0.0
+    for foot, a, b in WALK["G"].slip(0.0, (F1 - F0) / FPS):
+        ps = [Vector(rows[i][("Left" if foot == "L" else "Right") + "ToeBase"][:2]) for i in range(math.ceil(a * FPS), math.floor(b * FPS) + 1) if i < len(rows)]
+        slip = max([slip] + [(p - ps[0]).length for p in ps])
+    say(f"着いている足のすべり: いちばん大きい所で {slip * 1000:.1f} mm")
+    STEPPED = {"steps": {"spans": WALK["G"].spans, "contacts": WALK["G"].contacts}}
+write_json({"fps": FPS, "f0": F0, "f1": F1, "joints": rows, **STEPPED}, os.path.join(OUT, "motion.json"))
 A.location.z -= FLOOR
 if PLACED:
     # 親の空の物で動かす。骨組みそのものに位置のキーがある動き（FBX で焼き込んだもの）は、matrix_world を変えてもコマを替えると戻る
@@ -366,7 +483,22 @@ if FLOOR_ON:
     bpy.ops.mesh.primitive_plane_add(size=40, location=(0, 0, -0.001))
     bpy.context.object.color = col_floor
 g = float(job.get("grid", 0.5)) if FLOOR_ON else 0
-if g > 0:
+if WALK and FLOOR_ON:                            # 歩いて行く先まで、床と線をのばす。足の着く所に印を置く（左はむらさき、右はだいだい）
+    lo, hi = ([fn(r["Hips"][a] for r in rows) for a in (0, 1)] for fn in (min, max))
+    fl = bpy.context.object
+    fl.scale = [1 + (hi[a] - lo[a]) / 40 for a in (0, 1)] + [1]
+    fl.location = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, -0.001)
+    span = [(math.floor((lo[a] - 6) / max(g, 0.1)), math.ceil((hi[a] + 6) / max(g, 0.1))) for a in (0, 1)]
+    for a in (0, 1) if g > 0 else ():
+        for i in range(*span[a]):
+            b0, b1 = (v * g for v in span[1 - a])
+            bpy.ops.mesh.primitive_cube_add(size=1, location=(i * g, (b0 + b1) / 2, 0) if a == 0 else ((b0 + b1) / 2, i * g, 0))
+            bpy.context.object.scale = (0.006, b1 - b0, 0.0005) if a == 0 else (b1 - b0, 0.006, 0.0005)
+            bpy.context.object.color = col_line if i else (0.55, 0.55, 0.53, 1)
+    for c in WALK["G"].contacts:
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=0.002, location=(*c["at"], 0.001))
+        bpy.context.object.color = (0.70, 0.55, 0.88, 1) if c["foot"] == "L" else (0.98, 0.72, 0.36, 1)
+elif g > 0:
     n = int(6 / g)
     for i in range(-n, n + 1):
         for ax in (0, 1):

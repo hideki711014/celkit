@@ -133,7 +133,11 @@ Improvising another path tends to give awkward motion. Stopping to show the prev
      never commit or share them.
    - celkit's own mannequin, `"character": "builtin:doll"` (Blender, nothing to download; docs/reference.ja.md
      「Mixamo なしのマネキン」): standing, looking around, waving, sitting, bowing. Use it when the camera circles a person who mostly
-     stays in place. For walking, running or dancing use Mixamo or stick figures.
+     stays in place. For dancing use Mixamo or stick figures.
+   - Walking, running, stopping, jumping or turning on the spot, for the mannequin or a Mixamo person without a motion file:
+     art.json `previz.steps`, one entry per step (stride in metres, seconds until the foot lands; docs/reference.ja.md
+     「1 歩ずつ決める足運び」). Planted feet do not slide. It prints the landing frames: put key drawings there, and in `previz --edit`
+     use `{"at": "steps", "file": "builtin:step"}` for a footstep on every landing. Shorten the last two strides for a stop with weight.
 3. **原画 (key drawings)** from the approved previz. When there are several, draw them first in one pass with Nano Banana 3,
    **show them and stop**; once the user approves, clean them up at 4K (or at the size chosen under "Drawing tool").
    For a 3D-doll previz (Mixamo or `builtin:doll`), write the key times in art.json `previz.keys` and the character in `previz.draw`, then

@@ -85,8 +85,17 @@ def _smooth(u):
     return u * u * (3 - 2 * u)
 
 
-def cam_pose(c0: dict, c1: dict | None, u: float):
-    """celkit/tools/previz_cam.py と同じカメラ（位置・前・右・上・lens）。follow と roll は使わないカット向け"""
+def follow_add(cut: dict, i: int, fps: int, cfg: dict, joints: list) -> np.ndarray | None:
+    """人を追うカメラ（follow）の、カットの i コマ目で見る所に足す量（腰の、前後 0.5 秒の平均。tools/previz_blender.py の hips_avg と同じ）"""
+    if not cut["camera"].get("follow"):
+        return None
+    f, w = motion_index(cfg, round(cut["from"] * fps) + i, len(joints)), fps // 2
+    P = np.array([J["Hips"][:2] for J in joints[max(0, f - w): f + w + 1]], float)
+    return np.array([*P.mean(0), 0.0])
+
+
+def cam_pose(c0: dict, c1: dict | None, u: float, add=None):
+    """celkit/tools/previz_cam.py と同じカメラ（位置・前・右・上・lens）。add は見る所に足す量（follow_add）。roll は使わないカット向け"""
     def get(k, d):
         a = c0.get(k, d)
         b = c1.get(k, a) if c1 else a
@@ -95,6 +104,7 @@ def cam_pose(c0: dict, c1: dict | None, u: float):
         return a + (b - a) * _smooth(u)
     yaw, dist, h, lens = get("yaw", 0.0), get("dist", 5.0), get("height", 1.0), get("lens", 35.0)
     aim = get("aim", [0.0, 0.0, 1.0])
+    aim = aim if add is None else np.asarray(aim, float) + add
     y = math.radians(yaw)
     ox, oy = get("oval", [1.0, 1.0])
     pos = aim + np.array([math.sin(y) * dist * ox, -math.cos(y) * dist * oy, 0.0])
@@ -346,7 +356,9 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     rgb = look.rim(rgb, a, cam)
                     mf = motion_index(cfg, round(cut["from"] * fps) + j, len(mot["joints"]))
                     if look.casts:
-                        bg = look.ground(bg, look.cast(a, cam, mot["joints"][mf]))
+                        near = follow_add(cut, j, fps, cfg, mot["joints"])       # 絵は、描いたコマのカメラで置いてある。影も、そのコマの足もとに合わせる
+                        at = cam if near is None else cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, j, fps), near)
+                        bg = look.ground(bg, look.cast(a, at, mot["joints"][mf]))
                     fr = bg * (1 - a[..., None]) + rgb * a[..., None]
                 else:
                     fr = bg

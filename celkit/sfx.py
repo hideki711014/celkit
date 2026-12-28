@@ -25,6 +25,7 @@ SOUNDS = {
     "whoosh": "トンネルに入るときのボッ", "taiko": "大太鼓のドン", "taiko_light": "軽い太鼓", "wind": "弱い風★", "room": "部屋の静けさ★",
     "clock": "柱時計のコチ・コチ★", "tick": "コチ（高い）", "tock": "コチ（低い）", "kettle": "やかんのピー★", "cloth": "布がこすれる★",
     "rustle": "衣ずれ 1 回★", "breath": "寝息★", "swish": "小さなさっ",
+    "step": "足音。地面を踏むタッ",
 }
 
 
@@ -226,6 +227,15 @@ def builtin(name: str, seed: int = 0, dur: float | None = None) -> np.ndarray:
         t = np.arange(n) / SR
         x = _lowpass(r.normal(0, 1, n), 2200) - _lowpass(r.normal(0, 1, n), 400)
         return 0.3 * x / (np.abs(x).max() + 1e-9) * np.sin(np.pi * t / t[-1]) ** 2
+    if name == "step":  # 足音: 低いトッ（かかと）と、短い土のザッ。seed で、1 歩ごとに少し変わる
+        n = int(0.22 * SR)
+        t = np.arange(n) / SR
+        low = np.sin(2 * np.pi * np.cumsum(62 + 70 * np.exp(-t / 0.018) + 4 * (seed % 4)) / SR) * np.exp(-t / 0.032)
+        x = r.normal(0, 1, n)
+        tap = _lowpass(x, 1400) * np.exp(-t / 0.011)
+        grit = (_lowpass(x, 5200) - _lowpass(x, 1600)) * np.minimum(1, t / 0.012) * np.exp(-t / (0.030 + 0.005 * (seed % 3)))
+        y = 0.9 * low + 0.9 * tap / (np.abs(tap).max() + 1e-9) + 0.28 * grit / (np.abs(grit).max() + 1e-9)
+        return 0.5 * np.minimum(1, t / 0.0015) * y / (np.abs(y).max() + 1e-9)
     raise SystemExit(f"知らない効果音です: builtin:{name}\n  使える音: {sound_list()}")
 
 

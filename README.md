@@ -157,7 +157,7 @@ my-scene/
 | `python -m celkit all <場面>` | art・voice・lipsync・render を順に |
 | `python -m celkit stills <場面> --at 2.5 4.0` | 決めた時刻のコマを一覧画像にする（見直し用。撮るたびに `build/stills.png` を書きかえる。残すなら `--out a.png`） |
 | `python -m celkit play <場面 か 場面をまとめたフォルダ>` | ブラウザで開く（再生・時刻・分解して見る） |
-| `python -m celkit previz <場面>` | 3D の人形を Blender で写して、カットごとのプリビズ（下見）を作る。人形は、Mixamo の人と動きか、celkit のマネキン（`"character": "builtin:doll"`）。Mixamo の動きなら拍も測る |
+| `python -m celkit previz <場面>` | 3D の人形を Blender で写して、カットごとのプリビズ（下見）を作る。人形は、Mixamo の人と動きか、celkit のマネキン（`"character": "builtin:doll"`）。Mixamo の動きなら拍も測る。歩く・走る・止まるは、1 歩ずつ歩幅と時刻を書いて作れる（`steps`） |
 | `python -m celkit previz <場面> --keys` | プリビズの原画のコマを色分けした人形で写し、下絵の紙にする。`--nb3` で Nano Banana 3 に原画を描かせて、プリビズの枠に戻して置く（お金がかかる）。Google Flow で描いた紙は `--place` で切り分けて置く（無料） |
 | `python -m celkit previz <場面> --inbetween` | 了承した原画の間（中割り）のコマを人形で写して下絵の紙にする。`--nb3` で Nano Banana 3 の 4K に描かせて、プリビズの枠に戻して置く（お金がかかる）。Google Flow で描いた紙は `--place` で切り分けて置く（無料） |
 | `python -m celkit previz <場面> --bg` | 場所の形（previz.set）をプリビズと同じカメラで写して背景の下絵にする。`--nb3` で Nano Banana 3 が背景画を描き（お金がかかる）、もう一度 `--bg` で絵を形に映して 1 コマずつ写す。人のまわりを回るカメラにも使える（下の「カメラが人のまわりを回る場面」） |

@@ -159,7 +159,7 @@ my-scene/
 | `python -m celkit all <scene>` | art, voice, lipsync and render in turn |
 | `python -m celkit stills <scene> --at 2.5 4.0` | contact sheet of chosen frames (for review) |
 | `python -m celkit play <scene or folder of scenes>` | open the player in a browser |
-| `python -m celkit previz <scene>` | render a previz (3D doll) for each cut's camera in Blender: a Mixamo person and motion (celkit also measures the beat), or celkit's own mannequin (`"character": "builtin:doll"`) |
+| `python -m celkit previz <scene>` | render a previz (3D doll) for each cut's camera in Blender: a Mixamo person and motion (celkit also measures the beat), or celkit's own mannequin (`"character": "builtin:doll"`). Walks, runs and stops can be written one step at a time: stride and landing time (`steps`) |
 | `python -m celkit previz <scene> --keys` | render the key frames of the previz as a colour-coded doll on guide sheets; with `--nb3`, Nano Banana 3 draws the key drawings and celkit places them back in the previz frame (paid); `--place` does the same with sheets you had drawn in Google Flow (free) |
 | `python -m celkit previz <scene> --inbetween` | render the in-between frames as a colour-coded doll on one guide sheet per pair of approved keys; with `--nb3`, Nano Banana 3 draws them at 4K and celkit places them back in the previz frame (paid); `--place` does the same with sheets you had drawn in Google Flow (free) |
 | `python -m celkit previz <scene> --bg` | render the place (boxes in previz.set) from the previz cameras as background layout guides; with `--nb3`, Nano Banana 3 paints them (paid); run `--bg` again to project each painting onto the boxes and render every frame. Also handles a camera that circles a person (see below) |
