@@ -194,7 +194,7 @@ def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys, c
     from .effects import COVER
     out = []
     for L in C.get("layers") or []:
-        if L is bg or "book" in L or float(L.get("width", 1)) >= 1 and L.get("path"):
+        if L is bg or "book" in L or L.get("on") or float(L.get("width", 1)) >= 1 and L.get("path"):      # 親につないだ部品は、親の動きで見る
             continue
         on = [x not in (*NONE, *COVER) for x in cut.shown(L["name"])] if cut else [True] * num
         me = [keys(L["path"], i, base=(None, None, 1.0, 0.0))[0] for i in range(num)] if L.get("path") else [0.0] * num
@@ -289,7 +289,7 @@ def _names(files: list[str]) -> dict:
 def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
     """film のカットの背景と、層で流す広い背景（path）: 寄り引き（zoom）と動きから、映る枠を出す。同じ絵を使うカットはまとめる。"""
     from .effects import COVER
-    from .film import Cut, Pictures, _keys, cut_frames, load_cfg
+    from .film import Cut, Pictures, _keys, angle_at, cut_frames, load_cfg
     F = load_cfg(scene)
     W, H = F.get("size", [1920, 1080])
     pics, by, notes = Pictures(Path(scene)), {}, []
@@ -300,10 +300,13 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
         for L in C.get("layers") or []:
             if "book" in L or L.get("sheet") or not L.get("path") or not L.get("file") or "{" in L["file"]:
                 continue
+            if L.get("on"):                                # 親につないだ部品。場所と幅は、画面でなく親の絵の中で数えてある
+                if L.get("solid"):
+                    notes.append(f"{n} の {L['name']}: ほかの層につないだ（on）背景は、描く範囲に数えられません。絵のはしが画面に入らないかは、film --only {n} --frames 0-47 などで見てください")
+                continue
             f, w = Path(L["file"]).as_posix(), float(L.get("width", 1.0))
             num = cut_frames(C) or max([48] + [int(k[0]) + 1 for k in L["path"]])
-            a0 = float(L.get("angle", 0.0))
-            at = [(v + [w, a0][len(v) - 2:])[:4] for i in range(num) for v in [_keys(L["path"], i, base=(None, None, w, a0))]]     # [横, 縦, 幅, 角度]
+            at = [(v + [w, a0][len(v) - 2:])[:4] for i in range(num) for a0 in [angle_at(L, i)] for v in [_keys(L["path"], i, base=(None, None, w, a0))]]     # [横, 縦, 幅, 角度]
             if max(v[2] for v in at) < 1:
                 continue
             grow = any(v[2] <= 0 for v in at)       # 幅 0 から広がる（0 へ縮む）絵: 画面より小さい間は、はしが見えるのが狙いなので、描く範囲に数えない

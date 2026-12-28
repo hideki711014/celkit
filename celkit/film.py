@@ -31,6 +31,17 @@ art/art.json の "film":
          "path": [[0, 0.4, 0.6, 0.1, 0], [6, 0.4, 0.6, 0.1, -50], [12, 0.4, 0.6, 0.1, 20]]},
                                                支点（翼の付け根・振り子の釘・ドアの蝶番など）で回す小道具。pivot は、絵の中の場所（絵の横・縦 0〜1。左上が [0, 0]、
                                                書かなければ絵の真ん中）。at と path の横・縦はこの点を置く所になり、angle と path の角度はこの点のまわりに回す
+        {"name": "ude", "file": "src/cels/ude.png", "on": "karada", "at": [0.7, 0.2], "width": 0.3, "pivot": [0.5, 0.1], "tip": [0.5, 0.9],
+         "angle": [[0, -30], [8, 25], [16, -30]]},
+                                               親につなぐ部品（腕・頭・尾など）。on: つなぐ相手の層。at・width・angle（と path）は、画面でなく**親の絵**の中で数える
+                                               （at: 親の絵の横・縦 0〜1、width: 親の絵の幅の何倍か、angle: 親からの角度）。親が動く・回る・大きさが変わると、ついて動く。
+                                               tip: 先の関節（ひじ・手首）の、絵の中の場所。これにつなぐ部品は、at を書かなければここにつながる。
+                                               follow: 親が回った角度の何倍を受けるか（既定 1。0 なら、つながったまま、傾かない）
+                                               angle の [コマ, 度] の並びは、間をなめらかにつなぐ（on のない層でも使える）
+        {"name": "kutsu", "file": "src/cels/kutsu.png", "width": 0.05, "pivot": [0.3, 0.5], "limb": ["momo", "sune"], "bend": "right",
+         "path": [[0, 0.4, 0.8], [8, 0.6, 0.8]]},
+                                               足や手から決める動き。kutsu を置いた所へ届くように、もも（momo）とすね（sune。on は momo）の角度が決まる
+                                               （2 つとも pivot と tip を書く）。bend: 足が付け根の真下にあるとき、ひざが画面の右（right）か左（left）のどちらへ出るか
         {"name": "machi", "file": "src/bg/machi.png", "solid": true, "width": 2.4, "path": [[0, 1.2, 0.5], [47, 0.3, 0.5]]}
                                                横に流す背景（並びでは、いちばん奥に書く）。solid: 地を抜かずに、そのまま見せる。要る広さは celkit bgguide で分かる
       ],
@@ -94,6 +105,66 @@ def _rows(where: str, a, n: int, eg: str) -> list:
     return a
 
 
+def _check_links(n: str, layers: list) -> None:
+    """層のつながり（on・tip・follow・limb・bend）の書きまちがい。つなぐ相手がない・ぐるぐる回る・曲げる層の角度を 2 か所で決めている、など"""
+    by = {L["name"]: L for L in layers if isinstance(L.get("name"), str)}
+    bent: dict = {}
+
+    def stop(L, say):
+        raise SystemExit(f"film の {n} の層 {L.get('name')}: {say}")
+    for L in layers:
+        up, limb = L.get("on"), L.get("limb")
+        if "book" in L and (bad := [k for k in ("on", "tip", "follow", "limb", "bend") if L.get(k) is not None]):
+            stop(L, f"book（手前の物）は動かさないので、{'・'.join(bad)} は使えません。動かす物は、file の層にしてください")
+        if isinstance(L.get("angle"), list) and any(len(k) > 4 for k in L.get("path") or []):
+            stop(L, "角度が、angle の並びと path の両方にあります。どちらか 1 つに書いてください（path は [コマ, 横, 縦, 幅] まで）")
+        if up:
+            must_know([up], by, f"film の {n} の層 {L.get('name')} の on", "層")
+            if "book" in by[up]:
+                stop(L, f"on の {up} は book（手前の物）なので、つなげません。動く層（file の層）につないでください")
+        elif L.get("follow") is not None:
+            stop(L, "follow は、on（つなぐ相手）と一緒に使います")
+        if not limb:
+            if L.get("bend"):
+                stop(L, 'bend は、limb（曲げる 2 つの層）と一緒に、足や手の層に書きます: "limb": ["momo", "sune"], "bend": "right"')
+            continue
+        must_know(limb, by, f"film の {n} の層 {L['name']} の limb", "層")
+        if not L.get("bend"):
+            stop(L, 'limb には、ひざやひじの出る向きも要ります: "bend": "right" か "left"（足や手が付け根の真下にあるとき、画面のどちらへ出るか）')
+        if not L.get("pivot"):
+            stop(L, "limb を書いた層には、pivot（足首・手首の、絵の中の場所）も書いてください")
+        a, b = by[limb[0]], by[limb[1]]
+        if b.get("on") != a["name"]:
+            stop(L, f'limb の {b["name"]} は、{a["name"]} につないでください: {b["name"]} に "on": "{a["name"]}"（limb は、付け根の側から順に書きます）')
+        for x in (a, b):
+            if x["name"] in bent:
+                stop(L, f"limb の {x['name']} は、{bent[x['name']]} の limb にもあります。1 つの部品が届かせられるのは、1 か所だけです")
+            bent[x["name"]] = L["name"]
+            if "book" in x:
+                stop(L, f"limb の {x['name']} は book（手前の物）なので、曲げられません")
+            if lost := [k for k in ("pivot", "tip") if not x.get(k)]:
+                stop(x, f"{L['name']} の limb で曲げるので、{'と '.join(lost)} も書いてください（pivot は付け根、tip は先の関節の、絵の中の場所 0〜1）")
+            if x["pivot"] == x["tip"]:
+                stop(x, "pivot（付け根）と tip（先の関節）が同じ所です。絵の中の、別の 2 つの場所にしてください")
+            if two := [k for k in ("path", "angle", "follow", *(("at",) if x is b else ())) if x.get(k) is not None]:
+                stop(x, f"{L['name']} の limb で角度が決まる層なので、{'・'.join(two)} は書けません"
+                        + (f"（場所は、{a['name']} の tip になります）" if "at" in two else ""))
+    # 決まる順がぐるりと回っていないか。つないだ層は親のあと、曲げる層は、届かせる層（足・手）のあとに決まる
+    after = {m: [x for x in (L.get("on"), bent.get(m)) if x] for m, L in by.items()}
+    done: set = set()
+
+    def walk(m, way):
+        if m in way:
+            ring = [*way[way.index(m):], m]
+            raise SystemExit(f"film の {n} の層のつながり（on・limb）が、ぐるりと回っています: {' → '.join(ring)}。どれか 1 つの on を外してください")
+        if m not in done:
+            for x in after[m]:
+                walk(x, [*way, m])
+            done.add(m)
+    for m in by:
+        walk(m, [])
+
+
 def load_cfg(scene: Path) -> dict:
     p = Path(scene) / "art" / "art.json"
     if not p.is_file():
@@ -129,6 +200,7 @@ def load_cfg(scene: Path) -> dict:
                 raise SystemExit(f"film の {n} の層 {L.get('name')}: book（手前の物）は回さないので、pivot は使えません。回す小道具は、file の層にしてください")
             if isinstance(L, dict) and L.get("path") is not None:
                 _rows(f"{n} の {L.get('name')} の path", L["path"], 3, "[[コマ, 横, 縦], ...]")
+        _check_links(n, c.get("layers") or [])
     return cfg
 
 
@@ -158,6 +230,12 @@ def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
     return full[-1][1]
 
 
+def angle_at(L: dict, i: int) -> float:
+    """層 L の angle の、コマ i の値（数 1 つか、[[コマ, 度], ...]。並びの間はなめらかに）"""
+    a = L.get("angle", 0.0)
+    return _keys(a, i, ease=True)[0] if isinstance(a, list) else float(a)
+
+
 class Pictures:
     """絵を読む。緑の上の絵は抜いて、1 色の地に描かせた型は型にして、art/src/film/_cache に残す（元の絵の中身が変わるまで使う）"""
 
@@ -165,6 +243,7 @@ class Pictures:
         self.scene, self.art = scene, scene / "art"
         self.dir = self.art / "src" / "film" / "_cache"
         self.mem: OrderedDict = OrderedDict()
+        self.sizes: dict = {}
 
     def path(self, f: str) -> Path:
         p = self.art / f
@@ -178,9 +257,15 @@ class Pictures:
             self.mem.move_to_end(key)
             return self.mem[key]
         self.mem[key] = make()
-        while len(self.mem) > 40:
-            self.mem.popitem(last=False)
+        _forget(self.mem, 40)
         return self.mem[key]
+
+    def size(self, f: str) -> tuple[int, int]:
+        """絵の幅と高さ（px）"""
+        if f not in self.sizes:
+            with Image.open(self.path(f)) as im:
+                self.sizes[f] = im.size
+        return self.sizes[f]
 
     def _cached(self, name: str, srcs: list[Path], make) -> Image.Image:
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -281,6 +366,25 @@ class Pictures:
         return self._keep(("book", f, bg_f), make)
 
 
+KEEP = 400 << 20                                       # 絵を覚えておく量（バイト）。この量までなら、下の数を超えても残す
+
+
+def _heavy(v) -> int:
+    """覚えている絵 1 つの、おおよその重さ（バイト）"""
+    if isinstance(v, Image.Image):
+        return v.width * v.height * len(v.getbands())
+    return sum(x.nbytes for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, np.ndarray))
+
+
+def _forget(mem: OrderedDict, least: int) -> None:
+    """古い絵から忘れる。least 個までは、重さによらず残す。部品の多い人形で、層の数が least を超えると、毎コマ全部を読み直すことになるので、軽い絵はもっと残す"""
+    if len(mem) <= least:
+        return
+    room = KEEP - sum(map(_heavy, mem.values()))
+    while len(mem) > least and (room < 0 or len(mem) > 200):
+        room += _heavy(mem.popitem(last=False)[1])
+
+
 def cut_frames(spec: dict, sheets: dict | None = None) -> int:
     """カットの長さ（コマ）: frames か、いちばん長い層の表（sheet）。どちらもなければ 0。撮る所と bgguide が、同じ数え方をする"""
     if spec.get("frames"):
@@ -351,6 +455,9 @@ class Cut:
             for w in who:
                 if w not in names:
                     raise SystemExit(f"{name}: fx の層 {w} が layers にありません")
+        self.by = {L["name"]: L for L in self.layers}
+        self.limbs = {x: (*L["limb"], L["name"]) for L in self.layers if L.get("limb") for x in L["limb"]}      # 曲げる層 → (付け根の側, 先の側, 届かせる層)
+        self.spots: tuple = (None, {})                  # (コマ, {層: 置く所})
         self.placed: OrderedDict = OrderedDict()
         self.last = (None, None)                        # 前に作ったコマ（同じ絵が続くときは、そのまま使う）
 
@@ -360,6 +467,15 @@ class Cut:
         """コマ i にかかる反転（なければ None）"""
         return next((e for a, b, e in self.inverts if a <= i < b), None)
 
+    def off(self, name: str, i: int) -> bool:
+        """層 name を、コマ i に出さないか。表が「-」のとき、反転で消すとき。つないだ相手（on）が出ていなければ、その部品も出さない"""
+        inv, nm = self.inverted(i), name
+        while nm:
+            if inv is not None and nm in inv.get("hide", []) or nm in self.sheets and self.sheets[nm][i] in NONE:
+                return True
+            nm = self.by[nm].get("on")
+        return False
+
     def lines_at(self, i: int) -> list[tuple[dict, str]]:
         """コマ i に出す集中線の [(fx, 絵)]"""
         return [(e, fs[k]) for a, b, every, fs, e in self.lines if (k := E.turn(i, a, b, every, len(fs))) is not None]
@@ -368,22 +484,19 @@ class Cut:
         """層 name の絵の並びを、画面に出るとおりに（白コマ・黒コマの裏は "白"・"黒"、反転で消す所は "-"。表のない層は ""）"""
         s, out = self.sheets.get(name) or [""] * self.n, []
         for i in range(self.n):
-            inv = self.inverted(i)
-            out.append(self.cover[i] if i in self.cover else "-" if inv is not None and name in inv.get("hide", []) else s[i])
+            out.append(self.cover[i] if i in self.cover else "-" if self.off(name, i) else s[i])
         return out
 
     def stack(self, i: int) -> list[tuple[dict, str, str | None]]:
         """コマ i に重ねる層の [(層, 絵か手前の物, 腕の型)]。奥から。反転で消す層と、表が「-」の層は入れない"""
-        inv, out = self.inverted(i), []
+        out = []
         for L in self.layers:
-            if inv is not None and L["name"] in inv.get("hide", []):
+            if self.off(L["name"], i):
                 continue
             if "book" in L:
                 out.append((L, L["book"].format(i=i) if "{" in L["book"] else L["book"], None))
                 continue
             pic = self.sheets[L["name"]][i] if L["name"] in self.sheets else ""
-            if pic in NONE:
-                continue
             arms = L.get("arms") and (not L.get("arms_for") or pic in L["arms_for"])      # 腕が机にかからない絵は、型がなくてよい
             out.append((L, L["file"].replace("{}", pic), L["arms"].replace("{}", pic) if arms else None))
         return out
@@ -492,8 +605,7 @@ class Cut:
 
     def _keep(self, ck, out):
         self.placed[ck] = out
-        while len(self.placed) > 12:
-            self.placed.popitem(last=False)
+        _forget(self.placed, 12)
         return out
 
     @staticmethod
@@ -519,7 +631,87 @@ class Cut:
     @staticmethod
     def _path(L: dict, i: int) -> list[float]:
         """動かす小道具の、コマ i の [横, 縦, 幅, 角度]"""
-        return _keys(L["path"], i, base=(None, None, float(L.get("width", 1.0)), float(L.get("angle", 0.0))))
+        return _keys(L["path"], i, base=(None, None, float(L.get("width", 1.0)), 0.0 if isinstance(L.get("angle"), list) else float(L.get("angle", 0.0))))
+
+    def _size(self, nm: str, i: int) -> tuple[int, int]:
+        """層 nm の、コマ i の絵の大きさ（px）。その層を出さないコマでは、いちばん近い、出すコマの絵"""
+        f = self.by[nm]["file"]
+        if nm in self.sheets:
+            s = self.sheets[nm]
+            k = min((k for k, x in enumerate(s) if x not in NONE and x not in E.COVER), key=lambda k: abs(k - i), default=None)
+            if k is None:
+                raise SystemExit(f"{self.name}: 層 {nm} の表に、絵が 1 枚もありません（ほかの層が on か limb でつながっています）")
+            f = f.replace("{}", s[k])
+        return self.p.size(f)
+
+    def spot(self, nm: str, i: int) -> tuple:
+        """層 nm を、コマ i に置く所: ((横, 縦) 画面の 0〜1, 幅（画面の何倍か）, 右回りの角度, (足す横, 足す縦) nudge の px)。
+        on を書いた層は、親の絵の中で数えた場所・幅・角度を、親の置く所に重ねる。limb で曲げる層の角度は、足や手の層まで届くように決める"""
+        if self.spots[0] != i:
+            self.spots = (i, {})
+        if nm not in self.spots[1]:
+            self.spots[1][nm] = self._spot(nm, i)
+        return self.spots[1][nm]
+
+    def _spot(self, nm: str, i: int) -> tuple:
+        L = self.by[nm]
+        up, P = L.get("on"), self.by.get(L.get("on"))
+        at, width, ang = L.get("at", (0.5, 0.5)), float(L.get("width", 1.0)), angle_at(L, i)
+        if up and "at" not in L:                                           # 書かなければ、親の先の関節。それもなければ、同じ台紙に描いた部品とみて、絵の中の同じ所
+            at = P.get("tip") or L.get("pivot") or (0.5, 0.5)
+        if L.get("path"):
+            v = self._path(L, i)
+            at = (v[0], v[1])
+            width = v[2] if len(v) > 2 and v[2] is not None else width
+            ang = v[3] if len(v) > 3 and v[3] is not None else ang
+        above, m = set(), up
+        while m:
+            above.add(m)
+            m = self.by[m].get("on")
+        dx = dy = 0.0
+        for a, who, e in self.nudges:
+            if nm in who and not above & who:                              # 親と一緒に書いてあれば、親の分だけ動く（2 重に動かさない）
+                x, y = E.nudge_at(e, a, i, self.W / 1920)
+                dx, dy = dx + x, dy + y
+        if up:
+            (px, py), pw, pa, (ux, uy) = self.spot(up, i)
+            x, y = self._inside(up, i, at, pw, pa)
+            at, width = (px + x / self.W, py + y / self.H), width * pw
+            ang, dx, dy = ang + pa * float(L.get("follow", 1.0)), dx + ux, dy + uy
+        if nm in self.limbs:
+            a, b, foot = self.limbs[nm]
+            ang = self._reach(a, b, foot, (at[0] * self.W + dx, at[1] * self.H + dy), width, i)[0] if nm == a else self.spots[1][a, b]
+        return at, width, ang, (dx, dy)
+
+    def _inside(self, nm: str, i: int, at, width: float, ang: float) -> tuple[float, float]:
+        """層 nm の絵の中の場所 at（絵の横・縦 0〜1）が、nm を幅 width・角度 ang で置いたとき、支点から何 px（画面）の所に来るか"""
+        w, h = self._size(nm, i)
+        k, c = width * self.W / w, self.by[nm].get("pivot") or (0.5, 0.5)
+        x, y, t = (at[0] - c[0]) * w * k, (at[1] - c[1]) * h * k, math.radians(ang)
+        return x * math.cos(t) - y * math.sin(t), x * math.sin(t) + y * math.cos(t)
+
+    def _reach(self, a: str, b: str, foot: str, root: tuple, width: float, i: int) -> tuple[float, float]:
+        """付け根が root（px）にある 2 つの部品 a・b を曲げて、foot の支点に届かせる → (a の角度, 届かない px。遠ければ +、近すぎれば -)。
+        b の角度は spots に残す。届かないときは、foot は動かさず、foot の方へのばしきる（知らせは _tell_limbs）"""
+        (fx, fy), _, _, (ux, uy) = self.spot(foot, i)
+        dx, dy = fx * self.W + ux - root[0], fy * self.H + uy - root[1]
+        p = self._inside(a, i, self.by[a]["tip"], width, 0.0)
+        q = self._inside(b, i, self.by[b]["tip"], width * float(self.by[b].get("width", 1.0)), 0.0)
+        l1, l2, d = max(1e-6, math.hypot(*p)), max(1e-6, math.hypot(*q)), math.hypot(dx, dy)
+        r = min(max(d, abs(l1 - l2), 1e-6), l1 + l2)
+        way = math.atan2(dy, dx)                                           # 付け根から足への向き（右が 0、右回り）
+        open_ = math.acos(min(1.0, max(-1.0, (l1 * l1 + r * r - l2 * l2) / (2 * l1 * r))))
+        t = way + (-open_ if self.by[foot]["bend"] == "right" else open_)
+        kx, ky = l1 * math.cos(t), l1 * math.sin(t)
+        s = math.atan2(r * math.sin(way) - ky, r * math.cos(way) - kx)
+        self.spots[1][a, b] = math.degrees(s - math.atan2(q[1], q[0]))
+        return math.degrees(t - math.atan2(p[1], p[0])), d - r
+
+    def short_of(self, foot: str, i: int) -> float:
+        """limb の 2 つの部品が、コマ i に foot へ届かない px（遠ければ +、近すぎれば -、届けば 0）"""
+        a, b = self.by[foot]["limb"]
+        (x, y), width, _, (dx, dy) = self.spot(a, i)
+        return self._reach(a, b, foot, (x * self.W + dx, y * self.H + dy), width, i)[1]
 
     # ------------------------------------------------ 1 コマ
     def _state(self, i: int) -> tuple:
@@ -530,6 +722,7 @@ class Cut:
                 _keys(self.spec["bg_gain"], i, ease=True)[0] if self.spec.get("bg_gain") else None,
                 tuple(s[i] for s in self.sheets.values()),
                 tuple(tuple(self._path(L, i)) for L in self.layers if L.get("path")),
+                tuple(angle_at(L, i) for L in self.layers if isinstance(L.get("angle"), list)),
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
                 tuple(E.turn(i, a, z, every, len(fs)) for a, z, every, fs, _ in self.lines),
@@ -568,21 +761,11 @@ class Cut:
                 continue
             solid = bool(L.get("solid"))
             im = self.p.cel(fn, solid)
-            at, width, ang = L.get("at", (0.5, 0.5)), float(L.get("width", 1.0)), float(L.get("angle", 0.0))
-            if L.get("path"):
-                v = self._path(L, i)
-                at = (v[0], v[1])
-                width = v[2] if len(v) > 2 and v[2] is not None else width
-                ang = v[3] if len(v) > 3 and v[3] is not None else ang
-            dx = dy = 0.0
-            for a, who, e in self.nudges:
-                if nm in who:
-                    x, y = E.nudge_at(e, a, i, W / 1920)
-                    dx, dy = dx + x, dy + y
-            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, (dx, dy), L.get("pivot"))
+            at, width, ang, d = self.spot(nm, i)
+            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, d, L.get("pivot"))
             self._comp(fr, t)
             if af:
-                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, (dx, dy), L.get("pivot"))
+                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, d, L.get("pivot"))
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
@@ -617,6 +800,27 @@ class Cut:
         return r or [("", [self.cover.get(k, "絵") for k in range(self.n)])]
 
 
+def _tell_limbs(c: "Cut", width: int) -> None:
+    """limb の部品が、足や手まで届かないコマを知らせる。width: 場面の幅（px。小さく作っているときも、元の大きさの px で出す）"""
+    for L in c.layers:
+        if not L.get("limb"):
+            continue
+        a, b = L["limb"]
+        got = [0.0 if i in c.cover or c.off(a, i) or c.off(b, i) or c.off(L["name"], i) else c.short_of(L["name"], i) * width / c.W for i in range(c.n)]
+        for far, say, fix in ((True, "のばしきっても届きません", "体を近づける（腰を下げる）か、足や手を近くに置いてください。歩幅が大きすぎることもあります"),
+                              (False, "たたみきっても、近すぎます", "体を離すか、足や手を遠くに置いてください")):
+            bad = [i for i, g in enumerate(got) if (g > 1 if far else g < -1)]
+            if bad:
+                runs = []
+                for i in bad:
+                    if runs and i == runs[-1][1] + 1:
+                        runs[-1][1] = i
+                    else:
+                        runs.append([i, i])
+                at = "・".join(f"{x}" if x == y else f"{x}〜{y}" for x, y in runs[:6]) + (" ほか" if len(runs) > 6 else "")
+                print(f"  ⚠ {c.name}: {L['name']} に、{a} と {b} を{say}（{at} コマ目。いちばん大きい所で {max(abs(got[i]) for i in bad):.0f} px）。{fix}")
+
+
 def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
     """絵の枚数が足りない所を知らせる: 動く間のコマ打ちが粗い所と、回り込みで同じ絵のままカメラが回りすぎる所（checks.py）"""
     skip = (*E.COVER, *NONE)
@@ -629,7 +833,7 @@ def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
     if not turn:
         return
     for L in c.layers:                                # 毎コマ替わる絵（{i:04d}）と、動かす小道具（path だけの層）は見ない
-        if "book" not in L and "{i" not in str(L.get("file")) and (L["name"] in c.sheets or not L.get("path")):
+        if "book" not in L and "{i" not in str(L.get("file")) and (L["name"] in c.sheets or not (L.get("path") or L.get("on"))):
             checks.tell_turns(f"{c.name} の層 {L['name']}", [x or Path(L["file"]).stem for x in c.shown(L["name"])], turn, skip)
 
 
@@ -736,6 +940,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
                       "絵の幅を width に合わせ、真ん中を at に置くので、絵が替わると大きさと足もとが変わります。同じ大きさの台紙に描いた、切り抜く前の絵を使ってください")
     for c in made.values():
         _tell_motion(c, scene, fps)
+        _tell_limbs(c, cfg.get("size", [1920, 1080])[0])
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
         sfx.check_list(ls, f"film の {where}", eg)
