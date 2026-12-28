@@ -501,6 +501,24 @@ def look_of(cfg: dict, sp: dict, at: str) -> Look | None:
     return Look({**cfg, "finish": F}, at if own else "previz の finish")
 
 
+def _turns(runs: list, src: dict) -> list[list]:
+    """露出の表（runs）を、動きが先へ進む間（1 周）ごとに: [[[元のコマ, 表のコマ, その絵のコマ数, 次の絵までのコマ数], ...], ...]。
+    白・黒のコマは、前の絵の続き（同じ絵へ戻れば、止めた 1 枚と同じ）"""
+    out = []
+    for nm, i, n in runs:
+        j = None if nm in COVER else src[nm]
+        if j is None:
+            if out:
+                out[-1][-1][3] += n
+        elif out and j == out[-1][-1][0]:
+            out[-1][-1][2:] = [i + n - out[-1][-1][1]] * 2
+        else:
+            if not out or j < out[-1][-1][0]:
+                out.append([])
+            out[-1].append([j, i, n, n])
+    return out
+
+
 class CutEditor:
     """1 カットぶんの撮影。frame(i) は、いくつかのコマを同時に作れる（作った物を取っておく所は、どれも once を通す）"""
 
@@ -1101,28 +1119,27 @@ class CutEditor:
 
     def footfalls(self) -> list[dict]:
         """足の着くコマ [{"i", "foot", "gain"}]（previz.steps の足運びから）。露出の表で動きの速さを変えたら、その絵の出るコマに合わせる。
-        走りの絵をくり返す表では、くり返しのたびに着く。止めた絵の間は着かない"""
+        走りの絵をくり返す表では、くり返しのたびに着く。止めた絵の間は着かない（着いた絵を止めたなら、その絵の出るコマ。
+        着く前の絵を止めたなら、止めが終わって次の絵が出るコマ。次の絵がなければ、着いていない）"""
         from .previz_steps import in_cut
         got = in_cut(self.steps, self.cut, self.fps)
         if not got:
             raise SystemExit(f"{self.cut['name']}: sfx の at の \"steps\"（1 歩ごとの足音）は、previz の steps（足運び）で歩かせた動きで使います。"
                              + ("このカットの間に、着く足がありません" if self.steps else "art.json の previz に steps を書いて、python -m celkit previz <場面> から動かしてください"))
-        turns, was = [], None                            # 動きが先へ進む間ごとに、[元のコマ, 表のコマ, コマ数]
-        for nm, i, n in self.runs():
-            j = None if nm in COVER else self.src[nm]
-            if j is not None:
-                if was is None or j <= was:
-                    turns.append([])
-                turns[-1].append((j, i, n))
-            was = j
+        turns = _turns(self.runs(), self.src)
+        gaps = [(b[0] - a[0], a[3]) for T in turns for a, b in zip(T, T[1:])]
+        step = float(np.median([d for d, _ in gaps])) if gaps else 1.0                 # 1 枚の絵が受け持つ、元の動きのコマ数（最後の絵のため）
+        pace = float(np.median([n / d for d, n in gaps for _ in range(max(1, round(d)))])) if gaps else 1.0      # 元の 1 コマに、表で何コマ使うか
         out = []
         for T in turns:
-            j, i, n = T[-1]
-            tail = min(n, 4)                             # 最後の絵で止まったら、そのあとの足は着かない
-            src, to = [*(x[0] for x in T), j + tail], [*(x[1] for x in T), i + tail]
-            for k in got:
-                if src[0] <= k["i"] < src[-1]:
-                    out.append({**k, "i": min(self.n - 1, int(round(float(np.interp(k["i"], src, to)))))})
+            for (j, i, own, n), after in zip(T, [*T[1:], None]):
+                d = after[0] - j if after else step
+                held = own > 2 * min(d, 2 * step) * min(1.0, pace) + 1      # 元の動きの 2 倍の遅さより、さらに長く見せた絵は、止めた絵（動きが何枚分も先へ飛ぶ所も）
+                rate = n / d if after and n == own else pace
+                on = [(k, 0.0 if k["i"] - j < 0.5 else own if held else (k["i"] - j) * rate) for k in got if j <= k["i"] < j + d]
+                if held:                                      # 止めの間に動きが進んで、足が何度か着いていても、見えるのは次の絵で着いている足だけ
+                    on = [x for x in on if not x[1]] + ([x for x in on if x[1]][-1:] if after else [])
+                out += [{**k, "i": min(self.n - 1, int(round(i + min(x, n))))} for k, x in on if after or x < n]
         return out
 
     def sfx_frames(self, s: dict) -> list[tuple]:
@@ -1259,14 +1276,21 @@ def _chopped(s: np.ndarray, at: int) -> bool:
 def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, whole: bool = True) -> Path:
     """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。video は途中の動画で、済んだら消す。
     align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）。
-    whole: 作品の全部か。一部だけ（--only・見比べの案）なら、終わりで音が切れても知らせない（全部をつなげば、次のカットへ続く音なので）"""
+    whole: 作品の全部か。一部だけ（--only・見比べの案）なら、終わりで音が切れても、終わりより後に始まっても知らせない
+    （全部をつなげば、次のカットで鳴る音なので）"""
     import soundfile as sf
     from .render import write_movie
+    from .sfx import lost
     out.parent.mkdir(parents=True, exist_ok=True)
     y = np.zeros((int(dur * SR_OUT) + SR_OUT, 2), np.float64)
     for k, e in enumerate(events):
         s = _sfx_clip(e, scene, k)
         a = int(round(e["t"] * SR_OUT))
+        early = 0.0 if e.get("align") == "voice" else e["t"]                    # 声は、始まりより前にはみ出しても、残りを鳴らす（下）
+        gone = lost(max(e["t"], early), dur, len(s) / SR_OUT, float(e.get("start", 0))) if whole or not len(s) else ""
+        if gone:
+            print(f"  ⚠ 音 {e.get('name') or e['file']}（{e.get('label', '')} コマ目から）は、{gone}")
+            continue
         if e.get("align") == "voice" and len(s):
             on = onset(s)
             end = e["t"] + (len(s) - on) / SR_OUT

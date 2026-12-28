@@ -272,6 +272,17 @@ def need_voice(scene_dir: Path) -> Path:
     return v
 
 
+def lost(t: float, end: float, sec: float, start: float = 0.0) -> str:
+    """t 秒から鳴らす音（長さ sec 秒。ファイルの start 秒目から）が、end 秒の動画で 1 度も鳴らないなら、そのわけと直し方。鳴るなら \"\" """
+    if sec <= 0:
+        return f"start（{start:g} 秒目から）が音の終わりより後なので、鳴りません。start を小さくしてください" if start > 0 else "長さが 0 なので、鳴りません。音のファイルを確かめてください"
+    if t > end - 1e-4:
+        return f"動画（{end:.2f} 秒）が終わってから始まる（{t:.2f} 秒から）ので、1 度も鳴りません。尺を詰めたなら、始まりを早めるか、いらない音なら消してください"
+    if t < -1e-4:
+        return f"動画が始まる前（{t:.2f} 秒）に始まるので、鳴りません。始まりを 0 秒より後にしてください"
+    return ""
+
+
 def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
     v = need_voice(scene_dir)
     voice, sr = sf.read(v, dtype="float32")
@@ -287,7 +298,10 @@ def mix(scene_dir: Path, events: list[dict], out: Path) -> Path:
             cache[key] = load(e["file"], scene_dir, seed=i % 4, dur=e.get("dur"))
         s = cache[key] * float(e.get("gain", 1))
         a = int(e["t"] * SR)
-        if a >= len(y) or a < 0:
+        gone = lost(e["t"], len(y) / SR, len(s) / SR)
+        if gone and e.get("own"):                      # own: 台本の sfx に書いた音（しずくやゆれに合わせて自動で置く音は、終わりの外へ出てもよい）
+            print(f"  ⚠ sfx の音 {e['file']} は、{gone}")
+        if gone or a >= len(y):
             continue
         b = min(len(y), a + len(s))
         y[a:b] += s[: b - a] if y.ndim == 1 else s[: b - a, None]

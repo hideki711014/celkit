@@ -1647,7 +1647,7 @@ async function main() {
     }
   }
   for (const d of drops) if (d.sound) events.push({ t: d.t + d.dur * 0.9, file: d.sound, gain: 0.6 });
-  for (const s of view.sfx || []) events.push({ t: T(s.t), file: s.file, gain: s.gain || 1, dur: s.to !== undefined ? T(s.to) - T(s.t) : s.dur });
+  for (const s of view.sfx || []) events.push({ t: T(s.t), file: s.file, gain: s.gain || 1, dur: s.to !== undefined ? T(s.to) - T(s.t) : s.dur, own: true });
   for (const b of bumpTimes) events.push(b);
   for (const w of waveTicks) events.push(w);
 
