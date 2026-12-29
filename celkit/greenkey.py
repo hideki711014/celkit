@@ -1,7 +1,7 @@
 """緑（#00FF00）の上に描かせた絵から、緑を抜いて透明度つきの絵にする（AI を使わない、手元だけの抜き）。
 
 緑らしさ（G − R と B の大きい方）が t0 以下は絵、t1 以上は抜く。間はまぜ、まじった縁は緑を引いて元の色に戻す。
-線画の縁に乗った緑みは、緑が赤と青の大きい方を越えないように抑える。
+線画の縁に乗った緑みは、緑が赤と青の大きい方を越えないように抑える。1〜2 px の細い線は、内側の肌や服の色にせず、線の色のまま残す。
 
     from celkit.greenkey import key_file
     key_file("fg_green.png", "fg.png")                    元の大きさで
@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 T0, T1 = 40.0, 150.0
+HOW = "細い線"           # 抜いた絵の控えに残す、抜き方の印。見える所が変わる直しをしたら替える（前の抜き方の控えを使わない）
 
 
 def _ground(f: np.ndarray, gr: np.ndarray) -> np.ndarray:
@@ -32,8 +33,33 @@ def _box(x: np.ndarray, r: int) -> np.ndarray:
     return x
 
 
-def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | None = None):
-    """(H, W, 3) の絵 → (色 float, 透明度 0〜1, 見つけた緑の色)。bg: 地の緑の色（書かなければ、この絵から見つける）"""
+def _lum(c: np.ndarray) -> np.ndarray:
+    return c[..., 0] * 0.3 + c[..., 1] * 0.59 + c[..., 2] * 0.11
+
+
+def _cap(c: np.ndarray) -> np.ndarray:
+    """縁の色の緑の上限: 赤と青の大きい方まで。暗い縁（線）は、赤と青の間まで下げる（暗い線は緑みが目立ち、黄緑の線になる）"""
+    k = np.clip((_lum(c) - 60) / 120, 0, 1)
+    return np.minimum(c[..., 1], k * np.maximum(c[..., 0], c[..., 2]) + (1 - k) * (c[..., 0] + c[..., 2]) / 2)
+
+
+def _keep_lines(f: np.ndarray, raw: np.ndarray, fg: np.ndarray, bg: np.ndarray, flip: bool) -> np.ndarray:
+    """まじった画素 f（N, 3）の色。fg は「すぐ内側の色」、raw は「緑を引いて戻した色」。
+    内側の色と緑をどうまぜても f にならず、f の方が暗ければ、そこには細い線がある。線の色は黒に近いので、緑を引いて戻しても当たる。
+    赤い物の縁などは、内側の色と緑のまざりで説明がつくので、内側の色のまま（緑を引くと黄緑によごれる）"""
+    raw = raw.copy()
+    raw[..., 1] = _cap(raw)
+    d = fg - bg
+    t = np.clip(((f - bg) * d).sum(-1) / np.maximum((d * d).sum(-1), 1), 0, 1)
+    off = np.linalg.norm(f - bg - t[..., None] * d, axis=-1)
+    dark = (_lum(fg) - _lum(raw)) * (-1 if flip else 1)
+    w = np.clip((off - 25) / 35, 0, 1) * np.clip((dark - 20) / 40, 0, 1)
+    return fg + (raw - fg) * w[..., None]
+
+
+def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | None = None, flip: bool = False):
+    """(H, W, 3) の絵 → (色 float, 透明度 0〜1, 見つけた緑の色)。bg: 地の緑の色（書かなければ、この絵から見つける）。
+    flip: 色を反対にして渡した絵（マゼンタの地）。黒い線が白い線になっている"""
     f = rgb.astype(np.float32)
     r, g, b = f[..., 0], f[..., 1], f[..., 2]
     gr = g - np.maximum(r, b)
@@ -47,6 +73,8 @@ def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | 
     fg = (f - (1 - ac)[..., None] * bg) / ac[..., None]
     fg = np.where((a > 0.999)[..., None], f, fg)
     fg = np.clip(fg, 0, 255)
+    mixed = (a > 0) & (a < 0.98)
+    raw = fg[mixed]
     # 縁（まじった所）の色は、すぐ内側の絵の色（たいてい線の色）を使う。緑を引いて戻す色は、
     # 絵の色の緑の量が分からないので、赤い物の縁が黄緑によごれる（提灯・綱など）
     solid = (a >= 0.98).astype(np.float32)[..., None]
@@ -60,11 +88,8 @@ def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | 
         left = left & ~ok
     soft = a < 0.999                    # まじった所と、そのまわり 3 px
     soft = np.asarray(Image.fromarray(soft.astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(7))) > 0
-    # 緑は赤と青の大きい方まで。暗い縁（線）は、赤と青の間まで下げる（暗い線は緑みが目立ち、黄緑の線になる）
-    lum = fg[..., 0] * 0.3 + fg[..., 1] * 0.59 + fg[..., 2] * 0.11
-    k = np.clip((lum - 60) / 120, 0, 1)
-    gcap = k * np.maximum(fg[..., 0], fg[..., 2]) + (1 - k) * (fg[..., 0] + fg[..., 2]) / 2
-    fg[..., 1] = np.where(soft, np.minimum(fg[..., 1], gcap), fg[..., 1])
+    fg[..., 1] = np.where(soft, _cap(fg), fg[..., 1])
+    fg[mixed] = _keep_lines(f[mixed], raw, fg[mixed], np.asarray(bg, np.float32), flip)
     return fg, a, bg
 
 

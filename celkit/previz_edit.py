@@ -454,9 +454,10 @@ def own_green(im: np.ndarray, ex: np.ndarray, Wd: np.ndarray) -> np.ndarray:
     return inside | body | around & (ex < T1) & ~tail
 
 
-def mix_how(mix: str | None) -> str | None:
+def mix_how(mix: str | None) -> str:
     """抜いた絵の控えに残す、抜き方の印（抜き方を変えたら、前の版で抜いた控えを使わない）"""
-    return f"{mix} 色合い" if mix else None
+    from .greenkey import HOW
+    return f"{mix} 色合い {HOW}" if mix else HOW
 
 
 # ---------------------------------------------------------------- 1 カット

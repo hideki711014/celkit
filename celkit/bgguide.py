@@ -188,11 +188,19 @@ def _whole_picture(p: Path) -> bool:
     return bool((e[:, 3] > 250).all() and key_green(e[None, :, :3])[1].min() > 0.5)
 
 
+def _steps(xs: list[float]) -> list[float]:
+    """横の場所の並び xs → 1 コマごとに流れた量。1 周の終わりで頭へ戻る所のように、1 コマだけ逆へとぶ継ぎ目は、流れたのではないので 0 にする"""
+    d = [b - a for a, b in zip(xs, xs[1:])]
+    way = 1 if sum(v > 0 for v in d) >= sum(v < 0 for v in d) else -1
+    back = [False, *(v * way < 0 for v in d), False]
+    return [0.0 if back[i + 1] and not back[i] and not back[i + 2] else abs(v) for i, v in enumerate(d)]
+
+
 def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys, cut) -> list[str]:
     """背景が流れている間、動いていない層と、その間に背景が流れる px。画面に出ている間だけを見る（cut: film の Cut。長さが決まっていなければ None）"""
     from .film import NONE
     from .effects import COVER
-    out = []
+    out, went = [], _steps([v[0] * W for v in at])
     for L in C.get("layers") or []:
         if L is bg or "book" in L or L.get("on") or float(L.get("width", 1)) >= 1 and L.get("path"):      # 親につないだ部品は、親の動きで見る
             continue
@@ -200,8 +208,8 @@ def _still_people(n: str, C: dict, bg: dict, at: list, W: int, num: int, keys, c
         me = [keys(L["path"], i, base=(None, None, 1.0, 0.0))[0] for i in range(num)] if L.get("path") else [0.0] * num
         best, cur = (0.0, 0, 0), None
         for i in range(1, num):
-            d = abs(at[i][0] - at[i - 1][0]) * W
-            if on[i] and on[i - 1] and d > 0.05 and abs(me[i] - me[i - 1]) * W < 0.05:
+            d = went[i - 1]
+            if on[i] and on[i - 1] and abs(at[i][0] - at[i - 1][0]) * W > 0.05 and abs(me[i] - me[i - 1]) * W < 0.05:
                 cur = (cur[0] + d, cur[1], i) if cur else (d, i - 1, i)
                 best = max(best, cur)
             else:
@@ -314,7 +322,7 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
             w0 = at[count[0]][2]
             p = Path(scene) / "art" / f
             if max(v[0] for v in at) - min(v[0] for v in at) > 0.1:       # 地を抜いた層（手前の道・草など）も、流れていれば数える
-                flows[L["name"]] = max(abs(b[0] - a[0]) * W for a, b in zip(at, at[1:]))
+                flows[L["name"]] = max(_steps([v[0] * W for v in at]), default=0.0)
             if not L.get("solid") and (not _whole_picture(p) if p.is_file() else Path(f).stem not in said):
                 if not p.is_file():
                     notes.append(f"{n} の {L['name']}: 絵がまだないので、背景かどうかが分かりません。横に流す背景なら、層に \"solid\": true を書いてください")

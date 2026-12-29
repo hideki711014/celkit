@@ -336,14 +336,14 @@ class Pictures:
                 self.sizes[f] = im.size
         return self.sizes[f]
 
-    def _cached(self, name: str, srcs: list[Path], make) -> Image.Image:
+    def _cached(self, name: str, srcs: list[Path], make, how=None) -> Image.Image:
         self.dir.mkdir(parents=True, exist_ok=True)
         whole = "|".join([name, *(p.relative_to(self.art).as_posix() for p in srcs)])     # 記号を _ に替えると同じ名前になる絵（d/x.png と d_x.png）を分ける
         q = self.dir / (re.sub(r"[^\w.\-]+", "_", name) + f"_{hashlib.md5(whole.encode()).hexdigest()[:6]}.png")
-        im = load_made(q, srcs)
+        im = load_made(q, srcs, how)
         if im is None:
             im = make()
-            save_made(im, q, srcs)
+            save_made(im, q, srcs, how=how)
         return im
 
     @staticmethod
@@ -365,7 +365,7 @@ class Pictures:
             im = Image.open(p)
             if self._has_alpha(im):
                 return im.convert("RGBA")
-            from .greenkey import cut_green
+            from .greenkey import HOW, cut_green
 
             def key():
                 got = cut_green(im)
@@ -373,7 +373,7 @@ class Pictures:
                     raise SystemExit(f"{p} は、透明度つきの PNG でも、緑（#00FF00）の上の絵でもありません。\n"
                                      "  地を抜かずにそのまま見せる絵（横に流す背景など）なら、その層に \"solid\": true を書いてください")
                 return got
-            return self._cached(f"cel_{f}", [p], key).convert("RGBA")
+            return self._cached(f"cel_{f}", [p], key, HOW).convert("RGBA")
         return self._keep(("cel", f), make)
 
     def check_cel(self, f: str, solid: bool = False) -> None:

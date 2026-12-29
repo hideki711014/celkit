@@ -153,7 +153,7 @@ def find(bg_dir: Path, stem: str) -> Path | None:
                 if not made_from(out, [g]):
                     from .greenkey import key_green, to_rgba
                     x = np.asarray(Image.open(g).convert("RGB"))
-                    fg, a, _ = key_green(x if ground == "green" else 255 - x)      # 色を反対にすると、マゼンタは緑になる
+                    fg, a, _ = key_green(x if ground == "green" else 255 - x, flip=ground != "green")      # 色を反対にすると、マゼンタは緑になる
                     before = Before(bg_dir.parents[1])
                     save_made(to_rgba(fg if ground == "green" else 255 - fg, a, None), out, [g], before)
                     print(f"  {stem}: 地の色（{ground}）を抜いた → {out.name}")

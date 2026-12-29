@@ -759,7 +759,7 @@ RIM = 8           # 線の外がわを見る幅（描けた紙の px）。4K の
 def soft_rim(img: np.ndarray, m0: np.ndarray, mk: np.ndarray, bg: np.ndarray, box: tuple, size: tuple) -> tuple[np.ndarray, int]:
     """絵 mk（紙 img の中の box）を、まわり P px ぶん広く、線が緑にとけていくふちごと写した絵と、P。box が size（台紙の px）になる倍率で写す。
     mk（緑みの弱い所）で切っただけでは、線のふちの半分まざった画素が落ちて、等倍で見せるとふちが階段になる。
-    - ふちに入れるのは、RIM px 以内に地の緑がある所だけ（足もとに描かれた影や、くすんだ緑の広がりは入れない）。ほかの絵とごみ（m0 の残り）のまわりも入れない
+    - ふちに入れるのは、RIM px 以内に地の緑がある所と、髪の房の間のような狭いすきまだけ（足もとに描かれた影や、くすんだ緑の広がりは入れない）。ほかの絵とごみ（m0 の残り）のまわりも入れない
     - 地の緑 bg が #00FF00 からずれている紙は、まざっている分だけ #00FF00 へ寄せる（寄せないと、ふちに色の薄い輪が残る）"""
     import cv2
     bx0, by0, bx1, by1 = box
@@ -775,7 +775,8 @@ def soft_rim(img: np.ndarray, m0: np.ndarray, mk: np.ndarray, bg: np.ndarray, bo
     other[on] = (m0[b0:b1, a0:a1] > 0) & ~mk[b0:b1, a0:a1]
     mix = np.clip((f[..., 1] - np.maximum(f[..., 0], f[..., 2])) / max(1.0, float(bg[1] - max(bg[0], bg[2]))), 0, 1)
     q = np.ones((2 * RIM + 1,) * 2, np.uint8)
-    rim = (cv2.dilate(me, q) > 0) & (cv2.dilate((mix > 0.85).astype(np.uint8), q) > 0) & (cv2.dilate(other, np.ones((5, 5), np.uint8)) == 0)
+    slit = cv2.morphologyEx(me, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, q.shape)) > 0      # 狭いすきま: 両側の線がまざって、地の緑まで明るくならない
+    rim = (cv2.dilate(me, q) > 0) & ((cv2.dilate((mix > 0.85).astype(np.uint8), q) > 0) | slit) & (cv2.dilate(other, np.ones((5, 5), np.uint8)) == 0)
     f = np.where((me > 0)[..., None], f, np.where(rim[..., None], f + mix[..., None] * (green - bg), green))
     wide = Image.fromarray(np.clip(f, 0, 255).round().astype(np.uint8)).resize(
         (size[0] + 2 * P, size[1] + 2 * P), Image.HAMMING if ux > 1 else Image.LANCZOS,
