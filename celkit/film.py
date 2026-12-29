@@ -42,6 +42,10 @@ art/art.json の "film":
          "path": [[0, 0.4, 0.8], [8, 0.6, 0.8]]},
                                                足や手から決める動き。kutsu を置いた所へ届くように、もも（momo）とすね（sune。on は momo）の角度が決まる
                                                （2 つとも pivot と tip を書く）。bend: 足が付け根の真下にあるとき、ひざが画面の右（right）か左（left）のどちらへ出るか
+        {"name": "hashiru", "file": "src/cels/hashiru_{}.png", "sheet": "1 2, 2 2, 3 2, 4 2", "loop": 8}
+                                               1 周だけ書いて、カットの終わりまでくり返す（loop: 1 周のコマ数。sheet・path・angle の並びに効く。カットに frames が要る）。
+                                               {"every": 8, "times": 3, "delay": 4, "carry": true}: 3 回くり返す（8 コマより後ろに書いた分は、そのあとに続く）・
+                                               4 コマ遅らせる（反対の足など）・1 周で進んだ分を足していく（画面を横切る人など）
         {"name": "machi", "file": "src/bg/machi.png", "solid": true, "width": 2.4, "path": [[0, 1.2, 0.5], [47, 0.3, 0.5]]}
                                                横に流す背景（並びでは、いちばん奥に書く）。solid: 地を抜かずに、そのまま見せる。要る広さは celkit bgguide で分かる
       ],
@@ -168,6 +172,65 @@ def _check_links(n: str, layers: list) -> None:
         walk(m, [])
 
 
+def _unroll(n: str, c: dict, L: dict) -> None:
+    """1 周だけ書いた層 L の動き（loop）を、カットの長さまで書き広げる。露出の表・path・angle の並びをここで直すので、撮る所も bgguide も、くり返しを知らなくてよい"""
+    o = {"every": L["loop"]} if is_num(L["loop"]) else L["loop"]
+    every, times, delay, carry = int(o["every"]), int(o.get("times") or 0), int(o.get("delay") or 0), bool(o.get("carry"))
+
+    def stop(say):
+        raise SystemExit(f"film の {n} の層 {L.get('name')} の loop: {say}")
+    if "book" in L:
+        stop("book（手前の物）は動かさないので、使えません。動かす物は、file の層にしてください")
+    if not c.get("frames"):
+        stop("どこまでくり返すかを決めるので、カットに frames（長さ）も書いてください")
+    if not (L.get("sheet") or L.get("path") or isinstance(L.get("angle"), list)):
+        stop("くり返す動きがありません。同じ層に、1 周ぶんの sheet（絵の差し替え）か path（場所）か angle の並び（角度）を書いてください")
+    N, gap = int(c["frames"]), []
+
+    def spread(what: str, ks: list, base: tuple, adds: tuple) -> list:
+        """1 周ぶんのキー → カットの長さまでのキー。adds: carry で足していく値（path の横・縦・角度など）"""
+        full = _fill(ks, base)
+        one, rest = [k for k in full if k[0] <= every], [k for k in full if k[0] > every]
+        if not one or full[0][0] < 0 or times and full[0][0] > 0:
+            stop(f"{what} は、0 コマ目から書いてください（1 周は 0〜{every} コマ目。いまのはじめのキーは {full[0][0]:g} コマ目）")
+        if rest and not times:
+            stop(f"{what} の {rest[0][0]:g} コマ目は、1 周（{every} コマ）より後ろです。1 周ぶんだけを書いてください。"
+                 "くり返したあとに続ける動きなら、くり返す回数（times）も書きます")
+        (f0, first), (f1, last) = one[0], one[-1]
+        closed, step = f0 == 0 and f1 == every, [0.0] * len(first)
+        if carry and closed:
+            step = [b - a if j in adds else 0.0 for j, (a, b) in enumerate(zip(first, last))]
+            if any(abs(a - b) > 1e-6 for j, (a, b) in enumerate(zip(first, last)) if j not in adds):
+                stop(f"carry（進んだ分を足す）では、{what} の幅を、0 コマ目と {every} コマ目で同じにしてください")
+        elif carry and what == "path":
+            stop(f"carry（進んだ分を足す）では、1 周でどれだけ進むかを見るので、path に 0 コマ目と {every} コマ目の両方のキーを書いてください")
+        elif closed:
+            gap.append((what, [b - a for a, b in zip(first, last)]))
+        put = lambda f, v, m: [f + m * every + delay, *(x + s * (m + delay / every) for x, s in zip(v, step))]      # 遅らせても、進む量は同じにする
+        out = [put(f, v, m) for m in range(-(delay // every) - 2, times or (N - delay) // every + 2) for f, v in one]
+        if times:                                      # 終わりのキーがなければ、はじめの形へ戻って終わる
+            out += [put(every, last if closed else first, times - 1), *(put(f, v, times - 1) for f, v in rest)]
+        return out
+    if L.get("path"):
+        turn = 0.0 if isinstance(L.get("angle"), list) else float(L.get("angle", 0.0))
+        L["path"] = spread("path", L["path"], (None, None, float(L.get("width", 1.0)), turn), (0, 1, 3))
+    if isinstance(L.get("angle"), list):
+        L["angle"] = spread("angle", L["angle"], (), (0,))
+    if L.get("sheet"):
+        from .previz_edit import parse_sheet
+        s = parse_sheet(L["sheet"], "")
+        if len(s) != N:                                # カットの長さちょうどの表は、くり返さずにそのまま使う（動きだけをくり返す）
+            if len(s) != every and not (times and len(s) > every):
+                stop(f"sheet は合わせて {len(s)} コマで、1 周の {every} コマと合いません")
+            end = delay + times * every if times else N
+            s = [s[(f - delay) % every] for f in range(end)] + s[every:]
+            if len(s) != N:
+                stop(f"sheet は、{f'{delay} コマ遅らせて ' if delay else ''}{times} 回くり返すと、合わせて {len(s)} コマです（カットは {N} コマ）。"
+                     + (f"残りの {N - len(s)} コマに見せる絵を、1 周のあとに書き足してください" if len(s) < N else "times か frames を直してください"))
+            L["sheet"] = ", ".join(f"{x} {len([*g])}" for x, g in groupby(s))
+    L["loop"] = {"every": every, "times": times, "delay": delay, "carry": carry, "gap": gap}
+
+
 def load_cfg(scene: Path) -> dict:
     p = Path(scene) / "art" / "art.json"
     if not p.is_file():
@@ -204,6 +267,9 @@ def load_cfg(scene: Path) -> dict:
             if isinstance(L, dict) and L.get("path") is not None:
                 _rows(f"{n} の {L.get('name')} の path", L["path"], 3, "[[コマ, 横, 縦], ...]")
         _check_links(n, c.get("layers") or [])
+        for L in c.get("layers") or []:
+            if L.get("loop") is not None:
+                _unroll(n, c, L)
     return cfg
 
 
@@ -211,8 +277,8 @@ def _smooth(u: float) -> float:
     return u * u * (3 - 2 * u)
 
 
-def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
-    """[[コマ, 値, ...], ...] のコマ i の値。間はまっすぐ（ease ならなめらかに）。省いた値は前のものを使う。
+def _fill(ks, base: tuple = ()) -> list[tuple[float, list]]:
+    """[[コマ, 値, ...], ...] をコマの順に並べ、省いた値を埋める → [(コマ, [値, ...]), ...]。省いた値は前のものを使う。
     はじめのキーで省いた値は base のもの（path の幅と角度なら、層の width と angle）"""
     full, last = [], None
     for k in sorted(ks, key=lambda r: r[0]):
@@ -222,7 +288,12 @@ def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
         full.append((float(k[0]), v))
         last = v
     m = max(len(v) for _, v in full)
-    full = [(f, v + [base[j] if j < len(base) else None for j in range(len(v), m)]) for f, v in full]
+    return [(f, v + [base[j] if j < len(base) else None for j in range(len(v), m)]) for f, v in full]
+
+
+def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
+    """[[コマ, 値, ...], ...] のコマ i の値。間はまっすぐ（ease ならなめらかに）。省いた値は _fill のとおり"""
+    full = _fill(ks, base)
     if i <= full[0][0]:
         return full[0][1]
     for (f0, a), (f1, b) in zip(full, full[1:]):
@@ -689,6 +760,16 @@ class Cut:
             ang = self._reach(a, b, foot, (at[0] * self.W + dx, at[1] * self.H + dy), width, i)[0] if nm == a else self.spots.at[a, b]
         return at, width, ang, (dx, dy)
 
+    def seen(self, nm: str, i: int) -> bool:
+        """層 nm の絵が、コマ i に、画面に少しでもかかるか（寄る前の画面で。絵の対角線を半径にして、おおまかに）"""
+        if i in self.cover or self.off(nm, i):
+            return False
+        (x, y), width, ang, (dx, dy) = self.spot(nm, i)
+        a, b = self._inside(nm, i, (0.5, 0.5), width, ang)
+        w, h = self._size(nm, i)
+        r = math.hypot(w, h) * width * self.W / w / 2
+        return -r < x * self.W + dx + a < self.W + r and -r < y * self.H + dy + b < self.H + r
+
     def _inside(self, nm: str, i: int, at, width: float, ang: float) -> tuple[float, float]:
         """層 nm の絵の中の場所 at（絵の横・縦 0〜1）が、nm を幅 width・角度 ang で置いたとき、支点から何 px（画面）の所に来るか"""
         w, h = self._size(nm, i)
@@ -828,6 +909,29 @@ def _tell_limbs(c: "Cut", width: int) -> None:
                 print(f"  ⚠ {c.name}: {L['name']} に、{a} と {b} を{say}（{at} コマ目。いちばん大きい所で {max(abs(got[i]) for i in bad):.0f} px）。{fix}")
 
 
+def _tell_loops(c: "Cut", width: int) -> None:
+    """loop の 1 周の終わりと始まりがちがって、画面の中でとぶ層を知らせる。横に流す背景（solid）は、とばして継ぐ使い方があるので見ない"""
+    for L in c.layers:
+        o, nm = L.get("loop"), L["name"]
+        if not o or L.get("solid"):
+            continue
+        t = next((t for t in range(o["delay"] % o["every"] or o["every"], c.n, o["every"]) if not o["times"] or t < o["delay"] + o["times"] * o["every"]), None)
+        if t is None or not all(c.seen(nm, i) for i in (t - 1, t)):
+            continue
+        up = L.get("on")
+        a, b = c._size(up, t) if up else (c.W, c.H)
+        w = width * (c.spot(up, t)[1] if up else 1.0)            # path の 1.0 が何 px か（つないだ部品なら、親の絵の幅）
+        h, say = w * b / a, []
+        for what, d in o["gap"]:
+            px, turn = (math.hypot(d[0] * w, d[1] * h), d[3] if len(d) > 3 else 0.0) if what == "path" else (0.0, d[0])
+            say += [f"場所が {px:.0f} px"] if px > 2 else []
+            say += [f"大きさが {abs(d[2]) / float(L.get('width', 1.0)):.0%}"] if what == "path" and len(d) > 2 and abs(d[2]) > 0.02 * float(L.get("width", 1.0)) else []
+            say += [f"角度が {abs((turn + 180) % 360 - 180):.0f} 度"] if abs((turn + 180) % 360 - 180) > 1 else []
+        if say:
+            print(f"  ⚠ {c.name}: {nm} は、1 周の終わり（{o['every']} コマ目のキー）と始まりで、{'、'.join(say)} ちがうので、{o['every']} コマごとにとびます。"
+                  f"もとの形へ戻る動きなら、{o['every']} コマ目のキーを消してください（始まりの形へ、なめらかに戻ります）。進んでいく動きなら、loop に \"carry\": true を書きます")
+
+
 def _tell_motion(c: "Cut", scene: Path, fps: int) -> None:
     """絵の枚数が足りない所を知らせる: 動く間のコマ打ちが粗い所と、回り込みで同じ絵のままカメラが回りすぎる所（checks.py）"""
     skip = (*E.COVER, *NONE)
@@ -949,6 +1053,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     for c in made.values():
         _tell_motion(c, scene, fps)
         _tell_limbs(c, cfg.get("size", [1920, 1080])[0])
+        _tell_loops(c, cfg.get("size", [1920, 1080])[0])
     for where, eg, ls in [*((f"cuts.{n} の sfx", '{"at": 6, "file": "builtin:tick"}', (C or {}).get("sfx")) for n, C in cfg["cuts"].items()),
                           ("sound", '{"at": "c1+0", "file": "sound/room.wav"}', cfg.get("sound"))]:
         sfx.check_list(ls, f"film の {where}", eg)

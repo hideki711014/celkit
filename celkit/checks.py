@@ -49,7 +49,8 @@ KNOWN = {
     "draw.between": _w("from to n at names moves hint ease blink mid head lock"),
     "film": _w("size fps order cuts sound"),
     "film.cut": _w("frames bg bg_gain layers zoom zoom_at fx sfx"),
-    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid on tip follow limb bend"),
+    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid on tip follow limb bend loop"),
+    "film.layer.loop": _w("every times delay carry"),
     "film.fx": _w("at white black lines center frames every nudge dx dy over by shake amp seed invert bg hide"),
     "lights": _w("base off normal wet size camera at foot split splitPower fill props residual neutral"),
     "previz": _w("""size fps set props show_set motion motion_loop character doll steps cuts beats floor grid keys inbetween sheet_every
@@ -94,7 +95,10 @@ MEANT = {
     "film.layer": {"size": "width", "scale": "width", "pos": "at", "position": "at", "x": "at", "y": "at", "image": "file", "src": "file", "cel": "file",
                    "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path",
                    "anchor": "pivot", "origin": "pivot", "center": "pivot（回す支点）か at（置く所）", "axis": "pivot",
-                   "parent": "on", "attach": "on", "attach_to": "on", "bone": "on", "joint": "tip", "end": "tip", "ik": "limb", "chain": "limb", "knee": "bend", "elbow": "bend"},
+                   "parent": "on", "attach": "on", "attach_to": "on", "bone": "on", "joint": "tip", "end": "tip", "ik": "limb", "chain": "limb", "knee": "bend", "elbow": "bend",
+                   "repeat": "loop", "cycle": "loop", "period": "loop", "every": 'loop（"loop": 16）', "delay": 'loop の delay（"loop": {"every": 16, "delay": 8}）'},
+    "film.layer.loop": {"period": "every", "cycle": "every", "length": "every", "frames": "every", "count": "times", "repeat": "times", "n": "times",
+                        "offset": "delay（遅らせるコマ）か carry（進んだ分を足す）", "shift": "delay", "phase": "delay", "start": "delay", "add": "carry", "accumulate": "carry"},
     "film": {"scenes": "cuts", "frame": "size"},
     "previz.draw": {"max_aspect": "aspects（選べる縦横比を並べる）", "aspect": "aspects（選べる縦横比を並べる）", "ratio": "aspects（選べる縦横比を並べる）"},
     "previz.finish.tint": {"strength": "amount", "color": "light・shadow"},
@@ -292,6 +296,13 @@ _ROLL = '（1 コマずつ替わる絵は、番号の所だけを "src/bg/{i:04d
 FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),
                    "bg": Val(lambda v: _numbered(v) or isinstance(v, dict) and _numbered(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
                              '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で' + _ROLL, True)}
+def _loop(v) -> bool:
+    whole = lambda x, lo: is_num(x) and x >= lo and x == int(x)
+    if not isinstance(v, dict):
+        return whole(v, 1)
+    return whole(v.get("every"), 1) and (v.get("times") is None or whole(v["times"], 1)) and whole(v.get("delay") or 0, 0) and isinstance(v.get("carry") or False, bool)
+
+
 _IN_PICTURE = Val(lambda v: _nums(v, 2) and all(-3 <= x <= 4 for x in v),
                   "[0.9, 0.5] のように、絵の横と縦（0〜1。左上が 0, 0）の数を 2 つ並べて（px ではありません。px なら、絵の幅と高さで割って）", True)
 FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY,
@@ -302,6 +313,8 @@ FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "
                      "limb": Val(lambda v: _NAMES.ok(v) and len(v) == 2 and v[0] != v[1], '["momo", "sune"] のように、曲げる 2 つの層の名前を、付け根の側から順に並べて', True),
                      "bend": Val(lambda v: v in ("left", "right"), '"right" か "left" で（足や手が付け根の真下にあるとき、ひざやひじが画面のどちらへ出るか）', True),
                      "pivot": _IN_PICTURE,
+                     "loop": Val(_loop, '16 のような 1 周のコマ数（1 以上の整数）か、{"every": 16, "times": 3, "delay": 8, "carry": true} の形で'
+                                        '（every: 1 周のコマ数、times: くり返す回数、delay: 遅らせるコマ数、carry: 進んだ分を 1 周ごとに足す）'),
                      "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
 
 # 効果 → 設定 → 値の決まり。新しい設定を足したら、上の EDIT_FX と、ここにも足す（lines の絵と every は effects.lines_of が見る）
@@ -449,6 +462,7 @@ def art_names(D) -> list[str]:
         out += odd("film.cut", C, f"film の {n}")
         for m, L in _maps(C.get("layers")):
             out += odd("film.layer", L, f"film の {n} の層 {L.get('name') or m}")
+            out += odd("film.layer.loop", L.get("loop"), f"film の {n} の層 {L.get('name') or m} の loop")
         for m, E in _maps(C.get("fx")):
             out += odd("film.fx", E, f"film の {n} の fx の {m} つ目")
     for n, L in _named(D.get("lights")):
