@@ -871,6 +871,34 @@ def measure(doll: np.ndarray, drawn: np.ndarray) -> dict:
             "h": round(float((py.max() - py.min()) / dh), 3)}
 
 
+def off_doll(r: dict) -> str:
+    """置いた絵の記録 r（measure の数）が、人形から大きくずれているときの、わけの文（ずれていなければ空）"""
+    if not r["ok"]:
+        return r.get("why", "")
+    if r["cover"] < 0.7 or abs(r["dx"]) > 0.08 or abs(r["dy"]) > 0.08:
+        return f"人形との重なり {r['cover']:.2f}、ずれ 横 {r['dx']:+.2f} 縦 {r['dy']:+.2f}（背の高さに対して）"
+    return ""
+
+
+def tell_off(art: Path, out: Path, name: str, used) -> None:
+    """--edit: 画面に出る絵（used。<カット>k02 など）に、置いたとき人形から大きくずれていた絵があれば、もう一度知らせる。置いたあとに描き直した絵は言わない"""
+    rows = {}
+    for d in ("keys", "inbetween"):
+        p = out / d / "placed.json"
+        for v in read_kept(p).values():
+            for r in v if isinstance(v, list) else (v.get("figs") or []) if isinstance(v, dict) else []:
+                f = art / "src" / "draw" / f"{name}_{r.get('name')}.png"
+                if r.get("ok") and r.get("name") in used and f.exists() and "cover" in r and off_doll(r) \
+                        and (print_of([f]) == r["print"] if "print" in r else f.stat().st_mtime <= p.stat().st_mtime + 2):
+                    rows[r["name"]] = r
+    if rows:
+        top = sorted(rows.values(), key=lambda r: r["cover"] - 2 * max(abs(r["dx"]), abs(r["dy"])))
+        print(f"  ⚠ 置いたときに、人形から大きくずれていた絵を、{len(top)} 枚使っています（ずれは、背の高さに対して）:\n"
+              + "\n".join(f"      {r['name']}: 重なり {r['cover']:.2f}、ずれ 横 {r['dx']:+.2f} 縦 {r['dy']:+.2f}" + (f"、絵の高さは人形の {r['h']:.2f} 倍" if abs(r.get("h", 1) - 1) > 0.1 else "") for r in top[:8])
+              + (f"\n      ほか {len(top) - 8} 枚" if len(top) > 8 else "")
+              + "\n    動かして、となりの絵と、人の大きさ・位置・足もとがそろっているかを見てください（髪や服で大きくなっただけなら、このままで構いません）。そろわなければ、その紙を描き直します")
+
+
 def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | None = None) -> list[dict] | str:
     """描けた原画の紙を切り分けて、art/src/draw/<name>_<ます目>.png に置き、人形との重なりを測る。並びがずれた紙は置かずに、わけの文を返す"""
     before, info = before or Before(art), {}
@@ -888,7 +916,7 @@ def place(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before | 
         f = dd / f"{name}_{c['name']}.png"
         dx, dy = c.get("fix", [0, 0])   # 下絵の写しのずれ（tb_fix）。人形と比べるのは動かす前（下絵と同じ所）
         before.image(Image.fromarray(shift_canvas(canvas, dx, dy, (0, 255, 0))), f)
-        res.append({"name": c["name"], "ok": True, "file": f.name, **({"fix": [dx, dy]} if dx or dy else {}),
+        res.append({"name": c["name"], "ok": True, "file": f.name, "print": print_of([f]), **({"fix": [dx, dy]} if dx or dy else {}),
                     **measure(doll_mask(out, S, c), drawn)})
     slide = off_pitch(out, S, got)
     if slide:
@@ -1197,12 +1225,11 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, clean
             wrong.append(cname)
             continue
         report[cname] = res
-        bad = [r for r in res if not r["ok"] or r["cover"] < 0.7 or abs(r["dx"]) > 0.08 or abs(r["dy"]) > 0.08]
         print(f"  {cname}: {'清書' if src == big else '下書き'}から置いた {sum(r['ok'] for r in res)} / {len(res)} 枚。人形との重なり "
               + " ".join(f"{r['name'][-3:]} {r['cover']:.2f}" if r["ok"] else f"{r['name'][-3:]} なし" for r in res))
-        for r in bad:
-            print(f"    注意 {r['name']}: " + (r.get("why", "") if not r["ok"] else
-                  f"人形との重なり {r['cover']:.2f}、ずれ 横 {r['dx']:+.2f} 縦 {r['dy']:+.2f}（背の高さに対して）"))
+        for r in res:
+            if off_doll(r):
+                print(f"    注意 {r['name']}: {off_doll(r)}")
         small = tell_up(S, src, f"原画を 2 枚の紙に分けて、1 枚の紙の絵を減らしてください（keys の \"{S['cut']}@2\"）",
                         **({"fix": "動きを見る下書きなら、このままで構いません。仕上げまでに、<4K>で描き直すか、--keys --nb3 --clean で清書してください（清書は、お金がかかります）"} if src == raw else {}))
         if small:

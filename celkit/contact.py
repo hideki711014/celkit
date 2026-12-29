@@ -10,8 +10,8 @@ from .util import need_secs
 MOST = 48                                  # 1 枚に並べるコマの、いちばん多い数
 
 
-def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tuple[int, int, int | None]], str]:
-    """--frames（text）→ ([(cuts の何番目か, カットの中のコマ, 通しのコマ)], ファイルの名前に付ける字)。
+def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tuple[int, int, int | None]], str, list[tuple[int, int, int | None]]]:
+    """--frames（text）→ (並べるコマ [(cuts の何番目か, カットの中のコマ, 通しのコマ)], ファイルの名前に付ける字, 間引く前の、頼まれたコマの全部)。
     cuts: つなぐ順の [(名前, 長さ)]。長さ 0 は、まだ決まっていないカット（それより後ろは、通しのコマが分からないので None）。
     --only でカットを 1 つ選んだら、番号はそのカットの中のコマ（同じカットを何度も並べる作品では、1 回目）。選ばなければ、つないだ 1 本の通しのコマ"""
     m = re.fullmatch(r"\s*(\d+)\s*(?:[-~〜～]\s*(\d+)\s*)?", str(text))
@@ -37,7 +37,7 @@ def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tupl
     step = -(-(b - a + 1) // MOST)
     if step > 1:
         print(f"  {b - a + 1} コマあるので、{step} コマおきに並べます（1 コマずつ見るなら、{MOST} コマまでにしてください）")
-    return every[a:b + 1:step], (f"{names[0]}_" if names else "") + (f"{a}-{b}" if b > a else f"{a}")
+    return every[a:b + 1:step], (f"{names[0]}_" if names else "") + (f"{a}-{b}" if b > a else f"{a}"), every[a:b + 1]
 
 
 def tile(n: int) -> int:
@@ -45,16 +45,20 @@ def tile(n: int) -> int:
     return 2880 // (2 if n <= 4 else 4 if n <= 12 else 6)
 
 
-def lay(shots: list[tuple[int, int, int | None]], names: list[str], pics, sounds: list[tuple[int, str]], fps: int, out: Path) -> Path:
+def lay(shots: list[tuple[int, int, int | None]], names: list[str], pics, sounds: list[tuple[int, str]], fps: int, out: Path, span=None) -> Path:
     """chosen で選んだコマ shots を、1 枚に並べる。字（カットとその中のコマ・通しのコマ・秒と、そこで鳴り始める音）は、絵を隠さないように、コマの上の帯に書く。
-    names: つなぐ順のカットの名前。pics: shots の順の画面（0〜255）。sounds: [(通しのコマ。分からなければカットの中のコマ, 音の名前)]"""
+    names: つなぐ順のカットの名前。pics: shots の順の画面（0〜255）。sounds: [(通しのコマ。分からなければカットの中のコマ, 音の名前)]
+    span: chosen の、間引く前のコマの全部。間引いて飛ばしたコマの音は、その前の絵に、鳴るコマの名前を付けて書く（span の外の音は書かない）"""
     from PIL import Image, ImageDraw
     from .previz_edit import _font
     from .util import Steps
     label = [n + (f"#{k}" if (k := names[:i + 1].count(n)) > 1 else "") for i, n in enumerate(names)]
     pos = [i if g is None else g for _, i, g in shots]
     step = pos[1] - pos[0] if len(pos) > 1 else 1
-    here = [list(dict.fromkeys(s for f, s in sounds if p <= f < p + step)) for p in pos]
+    own = {i if g is None else g: (q, i) for q, i, g in span or shots}                                  # 頼まれたコマ → そのコマのカットと、カットの中のコマ
+    rings = [list(dict.fromkeys((f, s) for f, s in sounds if p <= f < p + step and f in own)) for p in pos]
+    call = lambda f: f"{label[own[f][0]]}+{own[f][1]}"
+    here = [[*dict.fromkeys(s if f == p else f"{call(f)} {s}" for f, s in ss)] for p, ss in zip(pos, rings)]
     w = tile(len(shots))
     cols, fs = min(len(shots), 2880 // w), min(32, w // 24)
     ft, line = _font(fs), round(fs * 1.45)
@@ -78,7 +82,10 @@ def lay(shots: list[tuple[int, int, int | None]], names: list[str], pics, sounds
     out.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out, quality=90)
     if any(here):
-        print("  音: " + "、".join(f"{label[q]}+{i}" + (f"〜{i + step - 1}" if step > 1 else "") + f" {'・'.join(ss)}" for (q, i, _), ss in zip(shots, here) if ss))
+        at: dict = {}
+        for f, s in (r for ss in rings for r in ss):
+            at.setdefault(f, []).append(s)
+        print("  音: " + "、".join(f"{call(f)} {'・'.join(ss)}" for f, ss in sorted(at.items())))
     (q0, i0, _), (q1, i1, _) = shots[0], shots[-1]
     print(f"  {label[q0]}+{i0}" + (f" 〜 {label[q1]}+{i1}" if len(shots) > 1 else "") + f"（{len(shots)} コマ）→ {out}")
     return out

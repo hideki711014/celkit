@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 from .util import is_num
 
@@ -139,3 +140,39 @@ def spec(cfg: dict) -> dict:
                      "face": now["face"], "move": list(_pair(f"{w} の move", now["move"], "[0.5, 0]")), "lift": now["lift"],
                      "plant": 0 if any(n in LEGS for n in now["bones"]) else 1})   # 脚を自分で曲げた形は、足の所にそろえない（片足を上げるなど）
     return {"height": height, "heads": heads, "keys": keys}
+
+
+SPIN = 30        # 足を床に着けたまま、体がこれより大きく回ったら知らせる（度）
+
+
+def spins(keys: list[dict], a: float, b: float) -> list[dict]:
+    """a〜b 秒のあいだに、足を床に着けたまま、face で体が大きく回る所: [{"from", "to", "deg"（その中で見える分）, "whole", "at"（回り始める秒）}]。
+    座った形・浮いている形・脚を自分で曲げた形（片足で回るなど）の間は数えない"""
+    def stands(k):
+        return not k["lift"] and k["plant"] and not all(any(x == "x" and abs(v) > 60 for x, v in k["bones"].get(s + "UpLeg", [])) for s in ("Left", "Right"))
+    out = []
+    for p, q in zip(keys, keys[1:]):
+        d = q["face"] - p["face"]
+        if not d or not (stands(p) and stands(q)):
+            continue
+        s, e = max(a, p["at"]), min(b, q["at"])
+        if e <= s:
+            continue
+        ease = lambda t: (u := (t - p["at"]) / (q["at"] - p["at"])) * u * (3 - 2 * u)      # Blender 側の、形から形への変わり方と同じ
+        r = {"from": s, "to": e, "deg": d * (ease(e) - ease(s)), "whole": d, "at": p["at"]}
+        if out and out[-1]["to"] == s and out[-1]["whole"] * d > 0:                      # 同じ向きに回り続けている
+            out[-1].update(to=e, deg=out[-1]["deg"] + r["deg"], whole=out[-1]["whole"] + d)
+        else:
+            out.append(r)
+    return [r for r in out if abs(r["deg"]) >= SPIN]
+
+
+def tell_spins(doll: dict | None, cuts: list[dict]) -> None:
+    """その場で向きを変えるのに、足を踏みかえていないカットを知らせる"""
+    for c in cuts:
+        for r in spins((doll or {}).get("keys") or [], c["from"], c["to"]):
+            n = math.ceil(abs(r["whole"]) / 45 - 0.01)
+            step = json.dumps({"len": 0, "sec": 0.4, "turn": round(r["whole"] / n), **({"times": n} if n > 1 else {})})
+            print(f"  ⚠ {c['name']}: {r['from']:.2f}〜{r['to']:.2f} 秒で、体が {abs(r['deg']):.0f} 度回りますが、足は床に着いたまますべります（回る台に乗ったように見えます）。\n"
+                  f"    足を踏みかえて回すには、doll の poses の face は変えずに、steps に \"at\": {r['at']}, \"list\": [{step}, {{\"stand\": 0.5}}] と書きます。"
+                  "続けて歩く・走るなら、stand の後ろに歩を並べます（gait は書かなくて構いません）。足もとが映らないカットや、わざとなら、このままで構いません")

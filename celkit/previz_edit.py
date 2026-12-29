@@ -42,8 +42,11 @@ art.json の previz.edit:
           主の人より手前（カメラに近い）の人だけ。心の中（sink）・光の輪（ring）はこの人を見ない
     }
   },
+  "light": {"at": [1.05, -0.2]}, "bloom": true,
+      撮影の仕上げ（差し込む光・にじみ）。書いたときだけ入る。ここに書けば全部のカットに、cuts の中のカットに書けばそのカットに入り、
+      カットに false と書けば、そのカットには入れない。try の案ごとにも書ける。書き方は celkit/optics.py の先頭
   "try": {"c3 組み方": {"cut": "c3", "variants": {"A 台本どおり": {}, "B タメを長く": {"sheet": "..."}}}}
-      見比べる案。variants の中身で、カットの sheet・fx・sfx・src・finish を替える（"shake": "hand" は画面動の種類だけ替える）。
+      見比べる案。variants の中身で、カットの sheet・fx・sfx・src・finish・light・bloom を替える（"shake": "hand" は画面動の種類だけ替える）。
       try_<組>.mp4 に 2〜3 案と露出の表を 1 画面に並べ、案ごとの等倍 try_<組>_<案>.mp4（音つき）も作る
 
 fx の at はカットの中のコマ番号か、露出の表の絵の名前（その絵が最初に出るコマ）。"k05+2" のように足せる。
@@ -87,14 +90,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from . import checks, effects as EF
+from . import checks, effects as EF, optics
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import _file_sig, douga_seq, follow_frames, front_path, need_plates, plate_path, push_start
 from .render import Frames
 from .util import (Steps, alpha_of, drop, hands, has_made, hex_rgb, in_turn, is_num, load_made, must_have, must_know, once, open_image, picked, print_of, read_kept,
                    save_made, unmark, write_json)
 from .previz_finish import DEF, Look, cam_pose, cam_tb, finish_of, follow_add, tell_floor
-from .previz_keys import tell_sheets
+from .previz_keys import tell_off, tell_sheets
 from .previz_room import baked_ropes, rope_fix
 
 WHITE, BLACK, COVER = EF.WHITE, EF.BLACK, EF.COVER
@@ -502,6 +505,11 @@ def look_of(cfg: dict, sp: dict, at: str) -> Look | None:
     return Look({**cfg, "finish": F}, at if own else "previz の finish")
 
 
+def shine_of(cfg: dict, sp: dict, at: str) -> dict:
+    """カット（sp）に入れる、撮影の仕上げ（差し込む光・にじみ）"""
+    return optics.settings(cfg.get("edit") or {}, sp, at, "previz の edit")
+
+
 def _turns(runs: list, src: dict) -> list[list]:
     """露出の表（runs）を、動きが先へ進む間（1 周）ごとに: [[[元のコマ, 表のコマ, その絵のコマ数, 次の絵までのコマ数], ...], ...]。
     白・黒のコマは、前の絵の続き（同じ絵へ戻れば、止めた 1 枚と同じ）"""
@@ -539,7 +547,8 @@ class CutEditor:
         cn = cut["name"]
         checks.cut_values(spec, cn)
         self.n_prev = shot_frames(cut, self.fps)
-        src = {nm: i for i, nm in seq.get(cn, [])}
+        self.drawn = seq.get(cn, [])
+        src = {nm: i for i, nm in self.drawn}
         self.frames = parse_sheet(spec["sheet"], cn) if spec.get("sheet") else self._default_sheet(seq.get(cn, []))
         self.n = len(self.frames)
         self.src = {}
@@ -563,6 +572,7 @@ class CutEditor:
                 raise SystemExit(f"絵がありません: art/src/draw/{self.person}_{nm}.png")
         self.cache = keyed_cache
         self.look = look_of(cfg, spec, f"previz の edit.cuts.{cn}.finish")      # 人物の色・ふちの光・床の影
+        self.shine = shine_of(cfg, spec, f"previz の edit.cuts.{cn}")            # 差し込む光・にじみ
         self._tints, self._casts, self._lit = {}, {}, {}
         self.fx = checks.fx_list(spec.get("fx"), cn)
         self._prep_fx()
@@ -711,7 +721,7 @@ class CutEditor:
             sm = np.maximum(sm, once(self._casts, (name, nm, by, k if moves else 0), lambda: self.look.cast(a, c.set, J, (c.c0x, c.c0y)), 8))
         for m in over:
             sm = sm * (1 - m)
-        return self.look.ground(plate, sm, once(self._lit, str(src), lambda: self.look.lit(plate), 8))
+        return self.look.ground(plate, sm, once(self._lit, str(src), lambda: self.look.lit(plate, cam.set, (cam.c0x, cam.c0y)), 8))
 
     def place(self, nm: str, k: int):
         """絵 nm（元のコマ j）を、カメラのコマ k の画面に置いた (色 0〜1, 透明度)"""
@@ -944,6 +954,8 @@ class CutEditor:
         # 光の輪
         for a, e in self.rings:
             fr = self._ring(fr, cam, i - a, e, (al[..., 0], self.joints(self.src[nm])))
+        if not any(a <= i < b for a, b in self.inverts):          # 光は、集中線より先に（線の黒をうすめない）。反転（ネガ）の間は入れない
+            fr = optics.shine(fr, self.shine, i, self.fps)
         for a, b, every, maps in self.lines:
             q = EF.turn(i, a, b, every, len(maps))
             if q is not None:
@@ -1117,6 +1129,14 @@ class CutEditor:
             else:
                 out.append([nm, i, 1])
         return out
+
+    def tell_rush(self, but=()) -> None:
+        """走り・跳びを、3 コマ打ちより粗い絵で見せている所を知らせる"""
+        from .previz_between import hot_pics
+        at = sorted(set(self.src.values()) | {i for i, _ in self.drawn})
+        hot = hot_pics(self.cfg, self.cut, at, self.mot)
+        checks.tell_rushes(self.cut["name"], [(a, math.inf if nm in COVER else k, hot.get(self.src.get(nm), False)) for nm, a, k in self.runs()], self.fps,
+                           f"露出の表（sheet）で 1 枚を {max(1, round(self.fps / 12))} コマにするか、絵が足りなければ中割りを足します（previz の inbetween の step か frames）", but)
 
     def footfalls(self) -> list[dict]:
         """足の着くコマ [{"i", "foot", "gain"}]（previz.steps の足運びから）。露出の表で動きの速さを変えたら、その絵の出るコマに合わせる。
@@ -1324,7 +1344,7 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, wh
 def _spec_for(E: dict, name: str, variant: dict | None = None) -> dict:
     sp = dict((E.get("cuts") or {}).get(name) or {})
     if variant:
-        for k in ("sheet", "fx", "sfx", "src", "finish"):
+        for k in ("sheet", "fx", "sfx", "src", "finish", "light", "bloom"):
             if k in variant:
                 sp[k] = variant[k]
         if "shake" in variant:
@@ -1361,8 +1381,8 @@ def tries_of(E: dict, cuts, only=None) -> dict:
     return out
 
 
-def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
-    """人物の色・ふちの光・床の影（finish）を、どのカットに入れるかを知らせる。書きまちがいは、書き出す前に止める"""
+def tell_look(cfg: dict, E: dict, shown: list, only=None, plain: bool = False) -> None:
+    """人物の色・ふちの光・床の影（finish）と、撮影の仕上げ（light・bloom）を、どのカットに入れるかを知らせる。書きまちがいは、書き出す前に止める"""
     looks = {n: None if (sp := _spec_for(E, n)).get("follow") else look_of(cfg, sp, f"previz の edit.cuts.{n}.finish") for n in shown}
     tries = [look_of(cfg, _spec_for(E, G["cut"], V), f"previz の edit.try.{g}.variants.{v}.finish")
              for g, G in (E.get("try") or {}).items() if not only or G["cut"] in only for v, V in G["variants"].items()]
@@ -1373,6 +1393,14 @@ def tell_look(cfg: dict, E: dict, shown: list, only=None) -> None:
         print(f"  finish（人物の色・ふちの光・床の影）を入れるカット: {'・'.join(on) or 'なし'}" + (f"。入れないカット: {'・'.join(off)}" if off else "")
               + (f"。層を流すカット（{'・'.join(flow)}）には入りません" if flow else ""))
     tell_floor([*looks.values(), *tries])
+    glow = {n: shine_of(cfg, _spec_for(E, n), f"previz の edit.cuts.{n}") for n in shown}
+    glow |= {f"見比べ {g} の {v}": shine_of(cfg, _spec_for(E, G["cut"], V), f"previz の edit.try.{g}.variants.{v}")
+             for g, G in (E.get("try") or {}).items() if not only or G["cut"] in only for v, V in G["variants"].items() if "light" in V or "bloom" in V}
+    optics.tell({n: [w for k, w in (("light", "差し込む光"), ("bloom", "にじみ")) if S[k]] for n, S in glow.items()}, plain)
+    if plain:
+        for d in [cfg["edit"], E, *(E.get("cuts") or {}).values(), *(V for G in (E.get("try") or {}).values() for V in G["variants"].values())]:
+            for k in ("light", "bloom") if isinstance(d, dict) else ():
+                d.pop(k, None)
 
 
 def tell_lanterns(cfg: dict, bgd: Path, fx: dict) -> None:
@@ -1397,12 +1425,16 @@ def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, pla
     """露出の表を帯で描く（行 = 案、横 = コマ）。原画は濃く、中割りはうすく、白コマは白、黒コマは黒、うその絵は橙"""
     im = Image.new("RGB", (W, H), (24, 24, 28))
     d = ImageDraw.Draw(im)
-    f1, f2 = _font(max(12, H // 22)), _font(max(10, H // 34))
     n = max(len(r[1]) for r in rows)
-    left, right, top = int(W * 0.03), int(W * 0.97), int(H * 0.12)
-    rh = (H - top - int(H * 0.06)) / len(rows)
+    left, right, top, foot, sec = int(W * 0.03), int(W * 0.97), min(110, int(H * 0.12)), min(56, int(H * 0.06)), min(47, int(H * 0.05))
+    rh = (H - top - foot) / len(rows)
+    s1 = max(12, min(H // 22, int((rh * 0.38 - 2) / 1.3)))                                    # 行が多く、紙が高くても、字は 1 行の高さに収める（行の名前が、下の帯に隠れないように）
+    f1, f2 = _font(s1), _font(max(10, H // 34 if s1 >= H // 22 else s1 * 22 // 34))
     cw = (right - left) / n
-    d.text((left, int(H * 0.025)), f"露出の表 {cut}（横 = コマ、1 マス = 1/24 秒）", fill=(230, 230, 230), font=f1)
+    title, s0 = f"露出の表 {cut}（横 = コマ、1 マス = 1/24 秒）", s1
+    while s0 > 12 and d.textlength(title, font=_font(s0)) > right - left:                      # 幅のせまい紙（縦長の動画の、並べた画面）
+        s0 -= 1
+    d.text((left, int(top * 0.21)), title, fill=(230, 230, 230), font=_font(s0))
     for ri, (lab, fr) in enumerate(rows):
         y0 = top + ri * rh
         d.text((left, y0 + 2), lab, fill=(240, 240, 240), font=f1)
@@ -1435,11 +1467,11 @@ def sheet_chart(rows: list[tuple[str, list[str]]], cut: str, W: int, H: int, pla
                 d.polygon([(x, by1 + 2), (x - 6, by1 + 12), (x + 6, by1 + 12)], fill=mk.get("color", (255, 210, 60)))
     for s in range(0, n + 1, 24):
         x = left + s * cw
-        d.line([x, top - 6, x, H - int(H * 0.05)], fill=(90, 90, 100), width=1)
-        d.text((x + 2, H - int(H * 0.05)), f"{s // 24}秒", fill=(150, 150, 160), font=f2)
+        d.line([x, top - 6, x, H - sec], fill=(90, 90, 100), width=1)
+        d.text((x + 2, H - sec), f"{s // 24}秒", fill=(150, 150, 160), font=f2)
     if playhead is not None:
         x = left + (playhead + 0.5) * cw
-        d.line([x, top - 8, x, H - int(H * 0.06)], fill=(255, 70, 70), width=2)
+        d.line([x, top - 8, x, H - foot], fill=(255, 70, 70), width=2)
     return im
 
 
@@ -1456,8 +1488,10 @@ def _length(cfg: dict, E: dict, cuts: dict, bgd: Path, name: str, rough: bool = 
         raise
 
 
-def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, out_to=None) -> None:
-    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（out_to: 書き出す先のファイル）"""
+def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, out_to=None, plain: bool = False) -> None:
+    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（out_to: 書き出す先のファイル）
+    plain: 撮影の仕上げ（light・bloom）を入れずに撮る。いつもの版を消さないように、名前に .plain を付ける"""
+    tail = ".plain" if plain else ""
     scene = Path(scene)
     cfg = load_cfg(scene)
     E = cfg.get("edit")
@@ -1482,11 +1516,11 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
     if lost:
         raise SystemExit(f"previz の edit.film の {'・'.join(map(str, lost))} が、previz の cuts にありません（ある名前: {'・'.join(cuts)}。film は [\"c1\", \"c2\"] のように、つなぐ順に書きます）")
     must_know(only, [*film, *(G["cut"] for G in (E.get("try") or {}).values())], what="previz.edit の film と try ")
-    shots, tag = [], ""
+    shots, tag, span = [], "", []
     if frames is not None:                      # 選んだコマのあるカットだけを組む
         from . import contact
-        shots, tag = contact.chosen(frames, [(n, _length(cfg, E, cuts, out / "bg", n, bool(only) and n not in only)) for n in film], only)
-        only = list(dict.fromkeys(film[q] for q, *_ in shots))
+        shots, tag, span = contact.chosen(frames, [(n, _length(cfg, E, cuts, out / "bg", n, bool(only) and n not in only)) for n in film], only)
+        only = list(dict.fromkeys(film[q] for q, *_ in span))
         tell_sheets(cfg, out, only)
         seq = douga_seq(cfg, out, only)
     shown = [n for n in dict.fromkeys([*film, *(G["cut"] for G in E["try"].values())]) if not only or n in only]
@@ -1503,11 +1537,12 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
                                   and not (sp.get("sheet") and set(parse_sheet(sp["sheet"], n)) <= set(COVER))])      # 白コマ・黒コマだけのカットは、背景が要らない
     print(f"[previz --edit --frames] {len(shots)} コマを 1 枚に並べます（動画は書き出しません）" if shots else
           f"[previz --edit] {len(film)} カット" + ("（--dry: 決めるためのコマだけ）" if dry else ""))
-    tell_look(cfg, E, shown, only)
+    tell_look(cfg, E, shown, only, plain)
+    slow = {}
     for n, sp in ((n, _spec_for(E, n)) for n in shown):          # 絵の枚数が足りないまま、尺をのばしていないか
         for who, s in [("", sp.get("sheet")), *((f" の {o.get('name')}", o.get("sheet")) for o in sp.get("others") or [])]:
             if s:
-                checks.tell_coarse(n + who, parse_sheet(s, n), fps, COVER)
+                slow[n + who] = checks.tell_coarse(n + who, parse_sheet(s, n), fps, COVER)
 
     names = [nm for nm in film if not only or nm in only]
     tell_lanterns(cfg, out / "bg", {n: [e for sp in [_spec_for(E, n), *(_spec_for(E, n, V) for G in tries.values() if G["cut"] == n for V in G["variants"].values())]
@@ -1528,12 +1563,16 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
             yield got
 
     # 書き出す前に、どのカットと案も一度組み立てる（書きまちがいや足りない絵を、長い書き出しのとちゅうで知らせない）。そのとき、まだの絵の緑をまとめて抜く
-    raw = {}
+    raw, used = {}, set()
     for n, V in [*((G["cut"], V) for G in tries.values() for V in G["variants"].values()), *((n, None) for n in dict.fromkeys(names))]:
         if _spec_for(E, n).get("follow"):
             continue
         e = editor(n, V)
+        if V is None:                                            # 走り・跳びの絵の枚数と、置いたときに人形とずれていた絵
+            e.tell_rush(slow.get(n, ()))
+            used |= set(e.frames)
         raw |= e.uncut(sorted({i for q, i, _ in shots if film[q] == n}) if shots else e.stills() if dry and V is None else [] if dry else range(e.n))
+    tell_off(scene / "art", out, (cfg.get("draw") or {}).get("name", "dancer"), used)
     if raw:
         step = Steps("緑を抜く", len(raw), "枚")
         for i, _ in enumerate(in_turn(lambda j: bool(cut_cel(*j)), raw.values(), many)):
@@ -1583,8 +1622,9 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
                     im = im.resize((W, H), Image.LANCZOS)
                 im.save(cdir / f"_{i:04d}.png")
                 (cdir / f"_{i:04d}.png").replace(cdir / f"{i:04d}.png")   # 書きかけのコマを残さない
+        glow = shine_of(cfg, sp, f"previz の edit.cuts.{name}")
         for i in range(n):
-            yield np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255
+            yield optics.shine(np.asarray(Image.open(cdir / f"{i:04d}.png").convert("RGB"), np.float32) / 255, glow, i, fps)
 
     if shots:                                   # ---- 選んだコマを 1 枚に並べる
         eds = {n: editor(n) for n in only if not _spec_for(E, n).get("follow")}
@@ -1602,13 +1642,13 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
                         break
 
         sounds = []
-        for q in dict.fromkeys(q for q, *_ in shots):
-            at = next(0 if g is None else g - i for p, i, g in shots if p == q)      # カットの始まりの、通しのコマ
+        for q in dict.fromkeys(q for q, *_ in span):
+            at = next(0 if g is None else g - i for p, i, g in span if p == q)      # カットの始まりの、通しのコマ
             n = film[q]
             for s in _spec_for(E, n).get("sfx") or []:
                 ks = [a for a, _ in eds[n].sfx_frames(s)] if n in eds else [int(s["at"])] if is_num(s["at"]) else []
                 sounds += [(at + a, Path(s["file"].split(":")[-1]).stem) for a in ks]
-        contact.lay(shots, film, pictures(), sounds, fps, Path(out_to) if out_to else ed / f"frames_{tag}.jpg")
+        contact.lay(shots, film, pictures(), sounds, fps, Path(out_to) if out_to else ed / f"frames_{tag}{tail}.jpg", span)
         return
 
     # ---- 見比べる案
@@ -1637,12 +1677,12 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
                 for _, px in shoot(e, f"{gname} の {lab}"):
                     pr.add(px)
                     small[lab].append(Image.fromarray(px).resize((W // 2, H // 2), Image.LANCZOS))
-            _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}.mp4", whole=False)
+            _mux(tmp, e.sfx_events(0.0), e.n / fps, scene, ed / f"try_{safe}_{sl}{tail}.mp4", whole=False)
         # 並べた 1 画面（左上・右上・左下 = 案、右下 = 露出の表）。音なし。最後のコマで止めて 0.5 秒
         f_lab = _font(30)
         hold = fps // 2
         step = Steps(f"{gname} の並べた画面", n + hold)
-        with Frames(ed / f"try_{safe}.mp4", W, H, fps) as pr:
+        with Frames(ed / f"try_{safe}{tail}.mp4", W, H, fps) as pr:
             for i in range(n + hold):
                 step(i)
                 ii = min(i, n - 1)
@@ -1655,7 +1695,7 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
                     canvas.paste(fr, ((pi % 2) * (W // 2), (pi // 2) * (H // 2)))
                 canvas.paste(sheet_chart(rows, cn, W // 2, H // 2, playhead=ii, marks=marks), (W // 2, H // 2))
                 pr.add(np.asarray(canvas))
-        print(f"    → {ed / f'try_{safe}.mp4'}（並べた画面）と try_{safe}_<案>.mp4（等倍・音つき）")
+        print(f"    → {ed / f'try_{safe}{tail}.mp4'}（並べた画面）と try_{safe}_<案>{tail}.mp4（等倍・音つき）")
 
     # ---- つないだ 1 本
     if not names:
@@ -1668,7 +1708,7 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
             e = editor(nm)
             checks.tell_head(nm, e.head_tops(), "描いた", HEAD_FIX)
             for i in e.stills():
-                Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}.png")
+                Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}{tail}.png")
             sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
         print(f"  決めるためのコマ → {ed}")
         return
@@ -1702,5 +1742,5 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
             t0 += k / fps
             total += k
     EF.print_flashes(lum, fps)
-    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}.mp4", whole=not only)        # 選んだカットだけの動画で、つないだ 1 本を消さない
+    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}{tail}.mp4", whole=not only)        # 選んだカットだけの動画で、つないだ 1 本を消さない
     print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

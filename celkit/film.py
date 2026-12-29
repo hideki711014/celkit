@@ -51,6 +51,8 @@ art/art.json の "film":
       ],
       "zoom": [[0, 1], [2, 1.4], [10, 1.4], [14, 1]],     寄り引き [コマ, 倍]（間はなめらかに）
       "zoom_at": [0.44, 0.5],                             寄る所（画面の横・縦 0〜1。既定は真ん中）
+      "light": {"at": [1.05, -0.2]}, "bloom": true,       撮影の仕上げ（差し込む光・にじみ）。書いたカットにだけ入る。"film" のすぐ下に書けば全部のカットに入り、
+                                                          カットに false と書けば、そのカットには入れない。層の "blur": 6 でボケ。書き方は celkit/optics.py の先頭
       "fx": [...],  "sfx": [...]                          下
     }
   },
@@ -97,7 +99,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import checks, effects as E
+from . import checks, effects as E, optics
 from .util import Steps, alpha_of, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
 
 NONE = ("-", "なし")
@@ -252,6 +254,9 @@ def load_cfg(scene: Path) -> dict:
     checks.values(cfg, checks.SHOW_VALUES, "film")
     for n, c in cfg["cuts"].items():
         checks.values(c, checks.FILM_CUT_VALUES, f"film の {n}")
+        c.update(optics.settings(cfg, c, f"film の {n}", "film"))
+        if isinstance(c.get("bg"), dict):
+            checks.values(c["bg"], {"blur": checks.BLUR}, f"film の {n} の bg")
         if twin := checks.same_name(c.get("layers")):
             raise SystemExit(f"film の {n} に、同じ名前の層 {twin} が 2 つあります。露出の表や効果は名前で決めるので、別の名前にしてください")
         for m, L in enumerate(c.get("layers") or [], 1):
@@ -444,7 +449,9 @@ def _heavy(v) -> int:
         v = v.result() if v.done() else None
     if isinstance(v, Image.Image):
         return v.width * v.height * len(v.getbands())
-    return sum(x.nbytes for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, np.ndarray))
+    if isinstance(v, tuple):
+        return sum(map(_heavy, v))
+    return v.nbytes if isinstance(v, np.ndarray) else 0
 
 
 def _forget(mem: OrderedDict, least: int) -> None:
@@ -537,6 +544,7 @@ class Cut:
         self.by = {L["name"]: L for L in self.layers}
         self.limbs = {x: (*L["limb"], L["name"]) for L in self.layers if L.get("limb") for x in L["limb"]}      # 曲げる層 → (付け根の側, 先の側, 届かせる層)
         self.spots = threading.local()                  # いま作っているコマの {層: 置く所}（いくつかのコマを同時に作るので、別々に持つ）
+        self.shine = {k: spec.get(k) for k in ("light", "bloom")}          # 撮影の仕上げ（load_cfg が、全部のカットの設定と合わせてある）
         self.placed: OrderedDict = OrderedDict()
         self.last = (None, None)                        # 前に作ったコマ（同じ絵が続くときは、そのまま使う）
 
@@ -704,6 +712,26 @@ class Cut:
         b = {"file": b} if isinstance(b, str) else b
         return b["file"].format(i=i) if "{" in b["file"] else b["file"], float(b.get("width", 1.0)), b.get("at", (0.5, 0.5))
 
+    def _wide(self, L: dict) -> float:
+        """層 L が、カットの中でいちばん大きく映るときの幅（画面の幅の何倍か）"""
+        w = float(L.get("width", 1.0))
+        if L.get("path"):
+            w = max(v[2] if len(v) > 2 else w for _, v in _fill(L["path"], (None, None, w)))
+        return w * (self._wide(self.by[L["on"]]) if L.get("on") else 1.0)
+
+    def _soft(self, blur, key: tuple, im: Image.Image, wide: float, width: float, pivot=None):
+        """blur をかけた絵 → (控えの名前, 絵, 置く幅, 支点)。ぼけて広がる分の余白を足したら、絵の中身の大きさと場所が変わらないように、幅と支点を直す。
+        wide: ぼけの大きさを決める幅（カットの中で動かさない。毎コマぼかし直さずにすむ）"""
+        b = optics.blur_of(blur)
+        if not b or wide <= 0:
+            return key, im, width, pivot
+        key = (*key, b, round(wide, 5))
+        new, m = self.p._keep(key, lambda: optics.lens(im, b[0] * im.width / (wide * 1920), *b[1:]))
+        if m:
+            width = width * new.width / im.width
+            pivot = pivot and ((pivot[0] * im.width + m) / new.width, (pivot[1] * im.height + m) / new.height)
+        return key, new, width, pivot
+
     @staticmethod
     def _path(L: dict, i: int) -> list[float]:
         """動かす小道具の、コマ i の [横, 縦, 幅, 角度]"""
@@ -813,7 +841,7 @@ class Cut:
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
                 tuple(E.turn(i, a, z, every, len(fs)) for a, z, every, fs, _ in self.lines),
-                self.shake.get(i))
+                self.shake.get(i), i if optics.moves(self.shine) and i not in self.cover and self.inverted(i) is None else None)
 
     def frame(self, i: int) -> np.ndarray:
         """コマ i の画面（0〜1）。いくつかのコマを、同時に作ってよい"""
@@ -833,7 +861,8 @@ class Cut:
         if inv is not None and inv.get("bg"):
             self._comp(fr, self._put(("bg", inv["bg"]), self.p.rgb(inv["bg"]), 1.0, (0.5, 0.5), i))
         elif f:
-            self._comp(fr, self._put(("bg", f), self.p.rgb(f), bw, bat, i))
+            key, im, w, _ = self._soft(self.spec["bg"].get("blur") if isinstance(self.spec["bg"], dict) else None, ("bg", f), self.p.rgb(f), bw, bw)
+            self._comp(fr, self._put(key, im, w, bat, i))
             if self.spec.get("bg_gain"):
                 gain = _keys(self.spec["bg_gain"], i, ease=True)[0]
                 fr = np.clip(fr * gain, 0, 1)
@@ -842,7 +871,9 @@ class Cut:
         for L, fn, af in self.stack(i):
             nm = L["name"]
             if "book" in L:
-                t = self._put(("book", fn), self.p.book(fn, f), float(L.get("width", bw)), L.get("at", bat), i)
+                w = float(L.get("width", bw))
+                key, im, w, _ = self._soft(L.get("blur"), ("book", fn), self.p.book(fn, f), w, w)
+                t = self._put(key, im, w, L.get("at", bat), i)
                 if gain is not None and t is not None:                      # 手前の物は背景の絵の一部なので、背景と同じ明るさにする
                     t = (*t[:4], np.clip(t[4] * gain, 0, 1), t[5])
                 self._comp(fr, t, None if hole is None else 1 - hole)
@@ -850,10 +881,12 @@ class Cut:
             solid = bool(L.get("solid"))
             im = self.p.cel(fn, solid)
             at, width, ang, d = self.spot(nm, i)
-            t = shown[nm] = self._put(("cel", fn, solid), im, width, at, i, ang, d, L.get("pivot"))
+            key, im, w, pivot = self._soft(L.get("blur"), ("cel", fn, solid), im, self._wide(L), width, L.get("pivot"))
+            t = shown[nm] = self._put(key, im, w, at, i, ang, d, pivot)
             self._comp(fr, t)
             if af:
-                q = self._put(("arm", af, fn, solid), self.p.arms(af, fn, solid), width, at, i, ang, d, L.get("pivot"))
+                key, im, w, pivot = self._soft(L.get("blur"), ("arm", af, fn, solid), self.p.arms(af, fn, solid), self._wide(L), width, L.get("pivot"))
+                q = self._put(key, im, w, at, i, ang, d, pivot)
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
@@ -872,6 +905,8 @@ class Cut:
                     fr[y0:y1, x0:x1] += t[5][ti] * d
                     tc = tc.copy()
                     tc[ti] += d
+        if inv is None:                                                     # 光は、集中線より先に（線の黒をうすめない）。反転（ネガ）の間は入れない
+            fr = optics.shine(fr, self.shine, i, self.fps)
         for e, lf in self.lines_at(i):
             fr = fr * self.p._keep(("lines", lf, tuple(e.get("center", (0.5, 0.5))), e.get("spread", 1.35), W),
                                    lambda: E.lines_map(self.p.rgb(lf), e.get("center", (0.5, 0.5)), W, H, e.get("spread", 1.35)))
@@ -975,8 +1010,8 @@ def _sounds(cfg: dict, parts: dict, full: list, fps: int) -> tuple[list[dict], l
     return events, out_of
 
 
-def _strip(cfg: dict, pics: Pictures, made: dict, full: list, shots: list, fps: int, out: Path) -> Path:
-    """--frames: 選んだコマ shots（contact.chosen）を、1 枚に並べる。前のカットから置いて、ここで鳴り始める音も出す"""
+def _strip(cfg: dict, pics: Pictures, made: dict, full: list, shots: list, span: list, fps: int, out: Path) -> Path:
+    """--frames: 選んだコマ shots（contact.chosen。span は、間引く前の全部）を、1 枚に並べる。前のカットから置いて、ここで鳴り始める音も出す"""
     from . import contact
     parts = {}
     if shots[0][2] is None:                           # 前のカットの長さが、まだ決まっていない（通しのコマが分からない）
@@ -995,16 +1030,17 @@ def _strip(cfg: dict, pics: Pictures, made: dict, full: list, shots: list, fps: 
             if cuts[n]:
                 parts[n, full[:i + 1].count(n)] = (cuts[n], k)
             k += cut_frames(cfg["cuts"][n]) if cuts[n] is None else cuts[n].n
-            if i >= shots[-1][0]:
+            if i >= span[-1][0]:
                 break
     events, _ = _sounds(cfg, parts, full, fps)
     W, H = next(iter(made.values())).W, next(iter(made.values())).H
     return contact.lay(shots, full, in_turn(lambda s: (made[full[s[0]]].frame(s[1]) * 255 + 0.5).astype(np.uint8), shots, _hands(W, H)),
-                       [(round(e["t"] * fps), Path(e["file"].split(":")[-1]).stem) for e in events], fps, out)
+                       [(round(e["t"] * fps), Path(e["file"].split(":")[-1]).stem) for e in events], fps, out, span)
 
 
-def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, out=None, frames: str | None = None) -> Path | None:
-    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（scale を書かなければ、並べる大きさに合わせて小さく作るので、速い）"""
+def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, out=None, frames: str | None = None, plain: bool = False) -> Path | None:
+    """frames（"40-60"）: 動画は書き出さずに、そのコマだけを 1 枚に並べる（scale を書かなければ、並べる大きさに合わせて小さく作るので、速い）
+    plain: 撮影の仕上げ（light・bloom・blur）を入れずに撮る。いつもの版を消さないように、名前に .plain を付ける"""
     from . import contact, sfx
     from .previz_edit import _mux, sheet_chart
     from .render import Frames
@@ -1017,15 +1053,17 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     order = [(c, full[:i + 1].count(c)) for i, c in enumerate(full) if not only or c in only]
     if only:                                          # 確かめるだけのときは、続けて同じカットを出さない
         order = [o for i, o in enumerate(order) if not i or o[0] != order[i - 1][0]]
-    shots, tag = [], ""
+    shots, tag, span = [], "", []
     if frames is not None:
-        shots, tag = contact.chosen(frames, [(c, _length(c, cfg["cuts"][c], bool(only) and c not in only)) for c in full], only)
+        shots, tag, span = contact.chosen(frames, [(c, _length(c, cfg["cuts"][c], bool(only) and c not in only)) for c in full], only)
         order = [(full[q], full[:q + 1].count(full[q])) for q in dict.fromkeys(q for q, *_ in shots)]
         if scale is None:                             # 並べる大きさの 2 倍までで作れば、絵は同じに見える
             scale = min(1.0, 2 * contact.tile(len(shots)) / cfg.get("size", [1920, 1080])[0])
     W, H = out_size(*cfg.get("size", [1920, 1080]), scale or 1.0)
     if not order:
         raise SystemExit("書き出すカットがありません（--only の名前を確かめてください）")
+    optics.film_look({c: cfg["cuts"][c] for c in dict.fromkeys(c for c, _ in order)}, plain)
+    tail = ".plain" if plain else ""
     pics = Pictures(scene)
     made = {c: Cut(pics, c, cfg["cuts"][c], W, H, fps) for c, _ in order}
     cuts = [made[c] for c, _ in order]
@@ -1062,7 +1100,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     work.mkdir(parents=True, exist_ok=True)
     if shots:
         print(f"[film --frames] {len(shots)} コマを 1 枚に並べます（動画は書き出しません）")
-        return _strip(cfg, pics, made, full, shots, fps, Path(out) if out else work / f"frames_{tag}.jpg")
+        return _strip(cfg, pics, made, full, shots, span, fps, Path(out) if out else work / f"frames_{tag}{tail}.jpg")
     print(f"[film] {len(cuts)} カット、{sum(c.n for c in cuts)} コマ（{sum(c.n for c in cuts) / fps:.2f} 秒）、{W}×{H}" + ("（--dry: 確かめるためのコマだけ）" if dry else ""))
     start = [sum(c.n for c in cuts[:i]) for i in range(len(cuts))]
     total = sum(c.n for c in cuts)
@@ -1074,7 +1112,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     if dry:
         def still(j):
             c, i = j
-            Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}.png")
+            Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}{tail}.png")
         ks = {c: {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []} for c in made.values()}
         for _ in in_turn(still, [(c, i) for c in ks for i in sorted(ks[c]) if 0 <= i < c.n], _hands(W, H)):
             pass
@@ -1101,7 +1139,7 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
                 if c not in cuts[q + 1:]:             # あとでもう一度出すカットなら、覚えている絵をそのまま使う
                     c.placed.clear()
     E.print_flashes(lum, fps)
-    final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + ".mp4")
+    final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + tail + ".mp4")
     final = _mux(tmp, events, total / fps, scene, final, whole=not only)
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")
     return final

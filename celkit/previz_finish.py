@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 
 from .previz import cam_u, load_cfg, motion_index, shot_frames
 from .previz_bg import douga_seq, front_path, need_plates, plate_path
@@ -260,6 +260,88 @@ def lit_factor(bg) -> np.ndarray:
     return np.clip((r - 0.72) / 0.18, 0, 1)
 
 
+def solids_of(items: list[dict]) -> list[tuple]:
+    """場所の形のうち、床に大きな影を落とす物（箱・壁・円柱）を、向きのある箱に: [(真ん中の x, y, 向き（rad）, 長さの半分, 厚みの半分, 下の z, 上の z)]"""
+    out = []
+    for it in items:
+        t = it.get("type")
+        if it.get("cel"):                                  # セルで描く物は、背景の絵に入らない
+            continue
+        if t == "box":
+            (x0, x1), (y0, y1), (z0, z1) = it["x"], it["y"], it["z"]
+            out.append(((x0 + x1) / 2, (y0 + y1) / 2, 0.0, abs(x1 - x0) / 2, abs(y1 - y0) / 2, min(z0, z1), max(z0, z1)))
+        elif t == "wall" or t == "cylinder" and "from" in it:
+            a, b = it["from"], it["to"]
+            r = float(it.get("thick", 0.3)) / 2 if t == "wall" else float(it.get("radius", 0.2))
+            z0, z1 = (it.get("z") or (0.0, float(it.get("height", 0.5)))) if t == "wall" else (min(a[2], b[2]) - r, max(a[2], b[2]) + r)
+            out.append(((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, math.atan2(b[1] - a[1], b[0] - a[0]), math.hypot(b[0] - a[0], b[1] - a[1]) / 2, r, z0, z1))
+        elif t == "cylinder":
+            r = float(it["radius"])
+            out.append((*it["at"], 0.0, r, r, *it["z"]))
+    return [tuple(float(v) for v in s) for s in out]
+
+
+def _blocked(P: np.ndarray, D: np.ndarray, far: float, solids: list[tuple], grow: float = 0.0) -> np.ndarray:
+    """点 P から D の向きへ、far（D の何倍）までの間に、solids のどれかがあるか。grow: 物を横へ広げる分（m）"""
+    hit = np.zeros(len(P), bool)
+    for cx, cy, turn, hx, hy, z0, z1 in solids:
+        c, s = math.cos(turn), math.sin(turn)
+        lo, hi = np.zeros(len(P)), np.full(len(P), far)
+        x, y = P[:, 0] - cx, P[:, 1] - cy
+        for p, d, a, b in ((c * x + s * y, c * D[:, 0] + s * D[:, 1], -hx - grow, hx + grow), (c * y - s * x, c * D[:, 1] - s * D[:, 0], -hy - grow, hy + grow),
+                           (P[:, 2], D[:, 2], z0, z1)):
+            d = np.where(np.abs(d) < 1e-9, 1e-9, d)
+            u, v = (a - p) / d, (b - p) / d
+            lo, hi = np.maximum(lo, np.minimum(u, v)), np.minimum(hi, np.maximum(u, v))
+        hit |= lo <= hi
+    return hit
+
+
+def set_shade(bg, cam, sun, floors, solids, mid=None) -> np.ndarray | None:
+    """建物など、場所の形（previz.set）が床に落とす広い影が、背景の絵にも描かれていれば、その影の所を 1 にした絵（0〜1）。なければ None。
+    lit_factor は、まわりとくらべて影を見つけるので、画面の 1/12 より広い影の中ほどは、日なたとまちがえる。ここでは、形から影の落ちるはずの所を出し、
+    そこの色が日なたの床より暗いかを、絵で確かめる（描かれていない影のために、人物の影を消さない）"""
+    if not solids or not floors:
+        return None
+    H, W = bg.shape[:2]
+    w = min(W, 240)
+    h = max(1, round(H * w / W))
+    pos, fw, rt, up, lens = cam
+    f, (cx, cy) = lens / 36.0 * W, mid or (W / 2, H / 2)
+    X, Y = np.meshgrid((np.arange(w) + 0.5) * W / w, (np.arange(h) + 0.5) * H / h)
+    D = (fw + ((X - cx) / f)[..., None] * rt - ((Y - cy) / f)[..., None] * up).reshape(-1, 3)
+    near = np.full(len(D), np.inf)
+    for x0, x1, y0, y1, z in floors:                       # 画素ごとに、写っている床までの遠さ
+        t = np.where(D[:, 2] < -1e-6, (z - pos[2]) / np.minimum(D[:, 2], -1e-6), np.inf)
+        t = np.where(np.isfinite(t) & (t > 0.05), t, np.inf)
+        p = pos[None, :2] + np.where(np.isfinite(t), t, 0)[:, None] * D[:, :2]
+        ok = np.isfinite(t) & (p[:, 0] >= x0) & (p[:, 0] <= x1) & (p[:, 1] >= y0) & (p[:, 1] <= y1)
+        near = np.where(ok & (t < near), t, near)
+    k = np.nonzero(np.isfinite(near))[0]
+    if len(k) == 0:
+        return None
+    P = pos[None, :] + near[k][:, None] * D[k]
+    seen = ~_blocked(np.repeat(pos[None, :], len(k), 0), P - pos, 0.999, solids)      # 物にかくれていない床
+    k, P = k[seen], P[seen]
+    az, el = math.radians(sun[0]), math.radians(max(1.0, sun[1]))
+    v = np.repeat(np.array([[math.cos(az) / math.tan(el), math.sin(az) / math.tan(el), 1.0]]), len(k), 0)
+    top, Q = max(s[6] for s in solids), P + [0, 0, 0.01]
+    dark, wide = _blocked(Q, v, top + 10, solids), _blocked(Q, v, top + 10, solids, grow=1.0)      # wide: 描いた影のふちは、形とぴったりは合わない
+    L = np.asarray(Image.fromarray((np.clip(bg @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0, 1) * 255).astype(np.uint8)).resize((w, h), Image.BOX), np.float32).ravel()[k]
+    if min(dark.sum(), (~wide).sum()) < 0.004 * w * h:     # 影か日なたが、ほとんど写っていない（くらべられない）
+        return None
+    d, b = float(np.median(L[dark])), float(np.median(L[~wide]))
+    if d > 0.85 * b:                                       # 絵には、その影が描かれていない
+        return None
+    out, floor = np.zeros(w * h, np.float32), np.zeros(w * h, bool)
+    out[k], floor[k] = np.where(wide, 1 - _smooth(np.clip(((L - d) / (b - d) - 0.35) / 0.3, 0, 1)), 0), True
+    im = Image.fromarray((out.reshape(h, w) * 255).astype(np.uint8))
+    im = Image.fromarray(np.where(floor.reshape(h, w), np.asarray(im), np.asarray(im.filter(ImageFilter.MaxFilter(3)))).astype(np.uint8))      # 物のきわで、ふちが細く残らないように
+    im = im.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(3))                                                                  # 床の目地のような細い線は、影ではない
+    core = im.filter(ImageFilter.MinFilter(9)).filter(ImageFilter.MaxFilter(15))                                                               # 床のよごれのような小さな暗い所も数えない（せまい影は lit_factor が見る）
+    return np.asarray(ImageChops.darker(im, core).resize((W, H), Image.BILINEAR), np.float32) / 255
+
+
 def sun_side(pos, fw, rt, sun) -> int:
     az = math.radians(sun[0])
     s = np.array([math.cos(az), math.sin(az), 0.0])
@@ -306,7 +388,8 @@ class Look:
         self.light, self.shade, self.amount = _rgb(F["tint"]["light"]), _rgb(F["tint"]["shadow"]), float(F["tint"]["amount"])
         self.edge, self.dark, self.soft = F["rim"], _rgb(F["shadow"]["color"]), float(F["shadow"]["soft"])
         self.painted = F["shadow"]["painted"]
-        self.floors = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in (cfg.get("set") or {}).get("items") or [] if it.get("type") == "floor"]
+        items = (cfg.get("set") or {}).get("items") or []
+        self.floors, self.solids = [(*it["x"], *it["y"], float(it.get("z", 0))) for it in items if it.get("type") == "floor"], solids_of(items)
         self.casts = bool((self.dark < 1).any() and self.floors)
 
     def color(self, rgb, a):
@@ -322,9 +405,12 @@ class Look:
             sm = np.asarray(Image.fromarray((sm * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(self.soft)), np.float32) / 255
         return sm
 
-    def lit(self, bg):
-        """影を落としてよい所（1）と、もう影が描かれている所（0）。painted が false なら、どこにも落とす"""
-        return lit_factor(bg) if self.painted else 1.0
+    def lit(self, bg, cam=None, mid=None):
+        """影を落としてよい所（1）と、もう影が描かれている所（0）。painted が false なら、どこにも落とす。cam・mid: 背景を写したカメラ（cast と同じ。建物の広い影も見る）"""
+        if not self.painted:
+            return 1.0
+        wide = set_shade(bg, cam, self.sun, self.floors, self.solids, mid) if cam is not None else None
+        return lit_factor(bg) if wide is None else lit_factor(bg) * (1 - wide)
 
     def ground(self, bg, sm, lit=None):
         """背景に影 sm を落とす（lit: self.lit(bg)）"""
@@ -397,7 +483,8 @@ def run(scene: Path, only=None, dry: bool = False) -> None:
                     if look.casts:
                         near = follow_add(cut, j, fps, cfg, mot["joints"])       # 絵は、描いたコマのカメラで置いてある。影も、そのコマの足もとに合わせる
                         at = cam if near is None else cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, j, fps), near)
-                        bg = look.ground(bg, look.cast(a, at, mot["joints"][mf]))
+                        back = cam if near is None else cam_pose(cut["camera"], cut.get("to_camera"), cam_u(cut, ii, fps), follow_add(cut, ii, fps, cfg, mot["joints"]))
+                        bg = look.ground(bg, look.cast(a, at, mot["joints"][mf]), look.lit(bg, back))
                     fr = bg * (1 - a[..., None]) + rgb * a[..., None]
                 else:
                     fr = bg

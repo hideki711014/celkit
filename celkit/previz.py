@@ -336,6 +336,8 @@ def run(scene: Path, only=None, scale: float | None = None, dry: bool = False) -
     for c in cuts:
         print(f"  {c['name']}: 動きの {c['from']}〜{c['to']} 秒、カメラ {json.dumps(c['camera'], ensure_ascii=False)}"
               + (f" → {json.dumps(c['to_camera'], ensure_ascii=False)}" if c.get("to_camera") else ""))
+    from .previz_doll import tell_spins
+    tell_spins(job.get("doll"), [c for c in cuts if not only or c["name"] in only])
     if dry:
         return
     run_blender(job, out)

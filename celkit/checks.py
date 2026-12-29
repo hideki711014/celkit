@@ -20,6 +20,7 @@ from .util import is_num, strip_comments
 
 HOLD = 0.5            # 秒。同じ絵がこれより長く続けば「止め」とみる（24 コマなら 12 コマ）
 ROUGH = 4 / 24        # 秒。動く間の 1 枚の平均がこれより長ければ粗い（24 コマなら 4 コマ打ちより粗い）
+RUSH = 2.5 / 24       # 秒。走り・跳びは、1 枚の平均がこれより長ければ知らせる（24 コマなら 3 コマ打ち）
 TURN = 10.0           # 度。同じ絵を見せている間に、カメラが人のまわりをこれより回れば、床や壁と合わなくなる
 TURN_OK = 5.0         # 度。1 枚で回ってよい目安
 
@@ -47,9 +48,13 @@ KNOWN = {
     "draw.moves": _w("guide grid names say prompt align ends ref refs clean head marks copy"),
     "draw.cycles": _w("count perSheet sheets facing guide prompt from head swing step holds glue puppet details names ease size quality move foot_y head_top head_x height"),
     "draw.between": _w("from to n at names moves hint ease blink mid head lock"),
-    "film": _w("size fps order cuts sound"),
-    "film.cut": _w("frames bg bg_gain layers zoom zoom_at fx sfx"),
-    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid on tip follow limb bend loop"),
+    "film": _w("size fps order cuts sound light bloom"),
+    "film.cut": _w("frames bg bg_gain layers zoom zoom_at fx sfx light bloom"),
+    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid on tip follow limb bend loop blur"),
+    "film.layer.blur": _w("r shine area"),
+    "film.bg": _w("file width at blur"),
+    "light": _w("at color strength size rays sway"),
+    "bloom": _w("amount size start"),
     "film.layer.loop": _w("every times delay carry"),
     "film.fx": _w("at white black lines center frames every nudge dx dy over by shake amp seed invert bg hide"),
     "lights": _w("base off normal wet size camera at foot split splitPower fill props residual neutral"),
@@ -60,14 +65,14 @@ KNOWN = {
     "previz.bg": _w("say style size rooms cuts set first layers layout_size margins nest fg paint pans"),
     "previz.draw": _w("""name who pronoun model trails prompt action notes trail_at camera_words size aspects clean_prompt"""),
     "previz.props": _w("bone length radius grip tilt grip_at palm color axis say"),
-    "previz.edit": _w("film cuts try tried"),
-    "previz.edit.cut": _w("sheet src finish motion fx sfx book others mix_key follow push layer_files"),
+    "previz.edit": _w("film cuts try tried light bloom"),
+    "previz.edit.cut": _w("sheet src finish motion fx sfx book others mix_key follow push layer_files light bloom"),
     "previz.edit.others": _w("name sheet src keys motion book"),
     "previz.edit.book": _w("image at arms arms_for"),
     "previz.edit.push": _w("at keys ease"),
     "previz.edit.sfx": _w("at file gain gain_db start dur fade_in fade_out env lowpass align level loop"),
     "previz.edit.try": _w("cut variants"),
-    "previz.edit.variant": _w("sheet src fx sfx finish shake amp"),
+    "previz.edit.variant": _w("sheet src fx sfx finish shake amp light bloom"),
     "previz.finish": _w("tint rim shadow"),
     "previz.finish.tint": _w("light shadow amount"),
     "previz.finish.rim": _w("color width line strength"),
@@ -91,15 +96,19 @@ MEANT = {
     "anim": {"target": "layer", "id": "layer", "property": "prop"},
     "draw.moves": {"cols": 'grid（[横, 縦]）', "rows": 'grid（[横, 縦]）', "columns": 'grid（[横, 縦]）', "anchor": "align", "poses": "say", "count": "say（1 枚に 1 つの文）"},
     "draw.between": {"count": "n", "moves_hint": "moves"},
-    "film.cut": {"camera": "zoom・zoom_at", "duration": "frames", "length": "frames", "background": "bg", "sound": "sfx", "effects": "fx"},
+    "film.cut": {"camera": "zoom・zoom_at", "duration": "frames", "length": "frames", "background": "bg", "sound": "sfx", "effects": "fx", "glow": "bloom", "diffusion": "bloom", "flare": "light", "rays": "light", "blur": "層（か、{ } で書いた bg）の blur"},
     "film.layer": {"size": "width", "scale": "width", "pos": "at", "position": "at", "x": "at", "y": "at", "image": "file", "src": "file", "cel": "file",
                    "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path",
                    "anchor": "pivot", "origin": "pivot", "center": "pivot（回す支点）か at（置く所）", "axis": "pivot",
                    "parent": "on", "attach": "on", "attach_to": "on", "bone": "on", "joint": "tip", "end": "tip", "ik": "limb", "chain": "limb", "knee": "bend", "elbow": "bend",
+                   "defocus": "blur", "bokeh": "blur", "focus": "blur",
                    "repeat": "loop", "cycle": "loop", "period": "loop", "every": 'loop（"loop": 16）', "delay": 'loop の delay（"loop": {"every": 16, "delay": 8}）'},
     "film.layer.loop": {"period": "every", "cycle": "every", "length": "every", "frames": "every", "count": "times", "repeat": "times", "n": "times",
                         "offset": "delay（遅らせるコマ）か carry（進んだ分を足す）", "shift": "delay", "phase": "delay", "start": "delay", "add": "carry", "accumulate": "carry"},
     "film": {"scenes": "cuts", "frame": "size"},
+    "film.layer.blur": {"radius": "r", "size": "r", "px": "r", "strength": "r", "amount": "r", "gain": "shine", "bokeh": "shine", "sparkle": "shine", "box": "area", "region": "area"},
+    "light": {"from": "at", "pos": "at", "position": "at", "dir": "at（光の元の場所）", "amount": "strength", "gain": "strength", "radius": "size", "beams": "rays"},
+    "bloom": {"strength": "amount", "gain": "amount", "radius": "size", "blur": "size", "threshold": "start"},
     "previz.draw": {"max_aspect": "aspects（選べる縦横比を並べる）", "aspect": "aspects（選べる縦横比を並べる）", "ratio": "aspects（選べる縦横比を並べる）"},
     "previz.finish.tint": {"strength": "amount", "color": "light・shadow"},
     "previz.finish.rim": {"amount": "strength"},
@@ -296,6 +305,25 @@ _ROLL = '（1 コマずつ替わる絵は、番号の所だけを "src/bg/{i:04d
 FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),
                    "bg": Val(lambda v: _numbered(v) or isinstance(v, dict) and _numbered(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
                              '"src/bg.png" か {"file": "src/bg.png", "width": 1.1} の形で' + _ROLL, True)}
+# 撮影の仕上げ（celkit/optics.py）
+_PART = lambda hi=1: Val(lambda v: is_num(v) and 0 <= v <= hi, f"0〜{hi} の数で")
+LIGHT_VALUES = {"at": Val(lambda v: _nums(v, 2) and all(-5 <= x <= 6 for x in v), "[1.05, -0.2] のように、光の元の場所を、画面の横と縦（0〜1。画面の外でもよい）の数 2 つで（px ではありません）"),
+                "color": _COLOR, "strength": _PART(), "size": _num(above=0), "rays": _PART(), "sway": _num(0)}
+BLOOM_VALUES = {"amount": _PART(), "size": _num(above=0), "start": Val(lambda v: is_num(v) and 0 <= v < 1, "0 以上 1 未満の数で（どの明るさから光を広げるか）")}
+
+
+def _blur(v) -> bool:
+    px = lambda x: is_num(x) and 0 <= x <= 200
+    if not isinstance(v, dict):
+        return px(v)
+    a = v.get("area") or [0, 0, 1, 1]
+    return px(v.get("r")) and is_num(v.get("shine") or 0) and (v.get("shine") or 0) >= 0 and _nums(a, 4) and 0 <= a[0] < a[2] <= 1 and 0 <= a[1] < a[3] <= 1
+
+
+BLUR = Val(_blur, '6 のような数（レンズの丸の半径。1920 幅の画面の px、200 まで）か、{"r": 18, "shine": 14, "area": [0, 0.6, 1, 1]} の形で'
+                  '（shine: きらめきを何倍に光らせるか、area: きらめきを探す所。絵の [左, 上, 右, 下] 0〜1）', True)
+
+
 def _loop(v) -> bool:
     whole = lambda x, lo: is_num(x) and x >= lo and x == int(x)
     if not isinstance(v, dict):
@@ -315,7 +343,7 @@ FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "
                      "pivot": _IN_PICTURE,
                      "loop": Val(_loop, '16 のような 1 周のコマ数（1 以上の整数）か、{"every": 16, "times": 3, "delay": 8, "carry": true} の形で'
                                         '（every: 1 周のコマ数、times: くり返す回数、delay: 遅らせるコマ数、carry: 進んだ分を 1 周ごとに足す）'),
-                     "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True)}
+                     "arms": _PATH._replace(blank=True), "arms_for": _NAMES._replace(blank=True), "blur": BLUR}
 
 # 効果 → 設定 → 値の決まり。新しい設定を足したら、上の EDIT_FX と、ここにも足す（lines の絵と every は effects.lines_of が見る）
 FX_VALUES = {
@@ -406,9 +434,14 @@ def fx_values(e: dict, where: str, film: bool = False) -> None:
     values(e[kind] if inside else {}, inside, f"{where}: fx の {kind}")
 
 
+def _shine_names(D, where: str) -> list[str]:
+    """撮影の仕上げ（light・bloom）の { } の中の、読まない名前"""
+    return [m for k in ("light", "bloom") if isinstance(D, dict) for m in odd(k, D.get(k), f"{where} の {k}")]
+
+
 def edit_names(E) -> list[str]:
     """previz.edit（露出の表と撮影の効果）のうち、読まない名前"""
-    out = odd("previz.edit", E, "previz の edit")
+    out = odd("previz.edit", E, "previz の edit") + _shine_names(E, "previz の edit")
     if not isinstance(E, dict):
         return out
     specs = [("previz.edit.cut", f"previz の edit.cuts の {n}", C) for n, C in _named(E.get("cuts"))]
@@ -416,7 +449,7 @@ def edit_names(E) -> list[str]:
         out += odd("previz.edit.try", G, f"previz の edit.try の {g}")
         specs += [("previz.edit.variant", f"previz の edit.try の {g} の {n}", V) for n, V in _named(G.get("variants"))]
     for kind, who, C in specs:
-        out += odd(kind, C, who) + edit_fx(C.get("fx"), who)
+        out += odd(kind, C, who) + edit_fx(C.get("fx"), who) + _shine_names(C, who)
         out += odd("previz.edit.push", C.get("push"), f"{who} の push") + odd("previz.edit.book", C.get("book"), f"{who} の book")
         for m, S in _maps(C.get("sfx")):
             out += odd("previz.edit.sfx", S, f"{who} の sfx の {m} つ目")
@@ -457,12 +490,14 @@ def art_names(D) -> list[str]:
         for m, S in _maps(R.get("between")):
             out += odd("draw.between", S, f"{who} の draw.between の {m} つ目")
     F = D.get("film")
-    out += odd("film", F, "film")
+    out += odd("film", F, "film") + _shine_names(F, "film")
     for n, C in _named((F or {}).get("cuts") if isinstance(F, dict) else None):
-        out += odd("film.cut", C, f"film の {n}")
+        out += odd("film.cut", C, f"film の {n}") + _shine_names(C, f"film の {n}") + odd("film.bg", C.get("bg"), f"film の {n} の bg")
+        out += odd("film.layer.blur", C["bg"].get("blur") if isinstance(C.get("bg"), dict) else None, f"film の {n} の bg の blur")
         for m, L in _maps(C.get("layers")):
             out += odd("film.layer", L, f"film の {n} の層 {L.get('name') or m}")
             out += odd("film.layer.loop", L.get("loop"), f"film の {n} の層 {L.get('name') or m} の loop")
+            out += odd("film.layer.blur", L.get("blur"), f"film の {n} の層 {L.get('name') or m} の blur")
         for m, E in _maps(C.get("fx")):
             out += odd("film.fx", E, f"film の {n} の fx の {m} つ目")
     for n, L in _named(D.get("lights")):
@@ -560,6 +595,46 @@ def tell_coarse(where: str, frames: list, fps: float, skip=()) -> list[dict]:
         print(f"  ⚠ {where}: {b['from']}〜{b['to'] - 1} コマ目は、絵 {b['pics']} 枚で平均 {b['each']:.1f} コマ打ち（1 秒に {fps / b['each']:.1f} 枚）です。動きがぎくしゃくして見えます。\n"
               f"    この枚数なら {b['pics'] * two}" + (f"〜{b['pics'] * three} コマ（1 秒 8〜12 枚）" if three > two else " コマ（1 コマに 1 枚）") + "が目安です。尺を短くするか、間の絵（中割り）を足してください。"
               f"止めて見せる絵なら、{math.ceil(HOLD * fps)} コマ以上にするか、このままでかまいません")
+    return bad
+
+
+def off_floor(joints: list[dict], fps: float) -> list[bool]:
+    """人形の関節（motion.json）のコマごとに、両足が床からはなれているか（走りと跳びの、宙にいる間）。
+    前と後ろの 1 秒ずつで足のいちばん低い所をとり、その高い方より上なら、宙にいるとみる（階段や、台の上に乗ったあとは数えない）"""
+    toe = ("LeftToeBase", "RightToeBase")
+    if not joints or not all(k in joints[0] for k in (*toe, "HeadTop_End")):
+        return []
+    z, w = [min(j[k][2] for k in toe) for j in joints], max(1, round(fps))
+    tall = max(j["HeadTop_End"][2] - q for j, q in zip(joints, z))
+    return [q - max(min(z[max(0, i - w):i + 1]), min(z[i:i + w + 1])) > 0.03 * tall for i, q in enumerate(z)]
+
+
+def rushes(shown: list[tuple], fps: float) -> list[dict]:
+    """走り・跳びを、3 コマ打ちより粗い絵で見せている所。shown: コマの順の [(始まりのコマ, コマ数, 宙にいる間の絵か)]。長い止め（HOLD 以上）で区切る"""
+    out, cur = [], []
+    for r in [*shown, (0, math.inf, False)]:
+        if r[1] < HOLD * fps:
+            cur.append(r)
+            continue
+        hot = [k for k, q in enumerate(cur) if q[2]]
+        while hot:
+            n = 1
+            while n < len(hot) and cur[hot[n]][0] - sum(cur[hot[n - 1]][:2]) <= HOLD * fps:      # 走りの、足が着いている間はつなげる
+                n += 1
+            part, hot = cur[max(0, hot[0] - 1):hot[n - 1] + 2], hot[n:]                         # ふみ切りと着地の絵まで
+            frames = sum(q[1] for q in part)
+            if len(part) >= 3 and frames / len(part) >= RUSH * fps - 1e-6:
+                out.append({"from": part[0][0], "to": part[0][0] + frames, "pics": len(part), "each": frames / len(part)})
+        cur = []
+    return out
+
+
+def tell_rushes(where: str, shown: list[tuple], fps: float, how: str, but=()) -> list[dict]:
+    """but: もう tell_coarse で知らせた所（同じ所を 2 度言わない）"""
+    bad = [r for r in rushes(shown, fps) if not any(b["from"] < r["to"] and r["from"] < b["to"] for b in but)]
+    for r in bad:
+        print(f"  注意 {where}: {r['from']}〜{r['to'] - 1} コマ目は、走るか跳ぶ所ですが、絵 {r['pics']} 枚で平均 {r['each']:.1f} コマ打ち（1 秒に {fps / r['each']:.0f} 枚）です。"
+              f"速い動きは、{max(1, round(fps / 12))} コマ打ち（1 秒 12 枚）のほうが、なめらかに見えます。\n    {how}。わざと粗く見せるなら、このままで構いません")
     return bad
 
 

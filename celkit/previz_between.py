@@ -36,7 +36,7 @@ from PIL import Image, ImageDraw
 
 from .util import Before, in_order, is_num, lacking, must_have, must_know, open_image, print_of, read_kept, write_json
 from .previz_keys import (JPG_NOTE, NB3_THINKING, SHEET_LONG, _layout, act_of, camera_words, check_sheet, cut_cells, cuts_of, doll_files, doll_mask, doll_sigs,
-                          draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, no_redo, off_pitch, old_times, out_of_step,
+                          draw_of, drawn_at, each_cut, gap_in, key_sheet, load_key_sheets, measure, misfit, name_tag, need_model, no_redo, off_doll, off_pitch, old_times, out_of_step,
                           raw_sheet, same_doll, seq_movie, sheet_trouble, tell_film, tell_held, tell_up, tell_wide, tell_yet, trail_words, view_words)
 
 
@@ -78,6 +78,34 @@ def gaps_of(cfg: dict, key_sheets: dict, step: int) -> list[dict]:
     if unknown and key_sheets:
         raise SystemExit(f"previz.inbetween.frames に、ない原画の間の名前: {', '.join(unknown)}（となりあう原画を <原画>-<原画> で書く）")
     return out
+
+
+def hot_pics(cfg: dict, cut: dict, at: list[int], joints: list[dict]) -> dict[int, bool]:
+    """描いた絵のコマ at（カットの中）ごとに、次の絵までの間に、両足が床からはなれているか"""
+    from .checks import off_floor
+    from .previz import motion_index, shot_frames
+    fps = int(cfg.get("fps", 24))
+    air, at = off_floor(joints, fps), sorted(at)
+    ends = [*at[1:], max(shot_frames(cut, fps), at[-1] + 1)] if at else []
+    return {i: any(air[motion_index(cfg, round(cut["from"] * fps) + k, len(air))] for k in range(i, min(j, i + fps // 4 + 1))) if air else False for i, j in zip(at, ends)}
+
+
+def tell_rush(cfg: dict, out: Path, key_sheets: dict, step: int, names) -> None:
+    """--inbetween: 走り・跳びを、3 コマ打ちより粗く描こうとしているカットを、描かせる前に知らせる"""
+    from .checks import tell_rushes
+    from .previz import shot_frames
+    joints = read_kept(out / "motion.json").get("joints") or []
+    fps, gaps = int(cfg.get("fps", 24)), gaps_of(cfg, key_sheets, step)
+    for c in cfg["cuts"]:
+        if c["name"] not in names:
+            continue
+        mine = [G for G in gaps if G["cut"] == c["name"]]
+        at = sorted({k["i"] for k in key_sheets[c["name"]]["cells"]} | {i for G in mine for i in G["ib"]})
+        hot, two = hot_pics(cfg, c, at, joints), max(1, round(fps / 12))
+        eg = next((G for G in mine if any(hot[i] for i in [G["a"]["i"], *G["ib"]]) and G["b"]["i"] - G["a"]["i"] > two), None)
+        tell_rushes(c["name"], [(i, j - i, hot[i]) for i, j in zip(at, [*at[1:], shot_frames(c, fps)]) if j > i], fps,
+                    f"previz の \"inbetween\": {{\"step\": {two}}} で、どの間も {two} コマおきになります"
+                    + (f"。その間だけなら \"frames\": {{\"{eg['name']}\": {json.dumps(list(range(eg['a']['i'] + two, eg['b']['i'], two)))}}}" if eg else ""))
 
 
 def _rgba_from_green(p: Path) -> Image.Image:
@@ -234,7 +262,7 @@ def place_ib(art: Path, out: Path, S: dict, raw: Path, name: str, before: Before
         color = _apply_fix(canvas, fix) if fix else []
         f = dd / f"{name}_{c['name']}.png"
         before.image(Image.fromarray(canvas), f)
-        figs.append({"name": c["name"], "ok": True, "file": f.name, "color": color, **measure(doll_mask(out, S, c), drawn)})
+        figs.append({"name": c["name"], "ok": True, "file": f.name, "print": print_of([f]), "color": color, **measure(doll_mask(out, S, c), drawn)})
     slide = off_pitch(out, S, got)
     if slide:
         print(f"  ⚠ {S['gap']}: {slide}")
@@ -306,6 +334,8 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
     want = {}
     for G in gaps:
         want.setdefault(G["cut"], set()).update(G["ib"])
+    if not put:
+        tell_rush(cfg, out, key_sheets, step, want)
     mp = ib_dir / "keys.json"
     must_have([p for G in gaps for p in doll_files(out / "keys", G["cut"], (G["a"]["i"], G["b"]["i"]))], "原画の人形の写し",
               "先に python -m celkit previz <場面> --keys を動かしてください（足りないカットだけ、写し直します）")
@@ -429,12 +459,11 @@ def run(scene, only=None, redo=None, nb3: bool = False, dry: bool = False, jobs:
                 wrong.append(G["name"])
                 continue
             report[G["name"]] = R
-            bad = [f for f in R["figs"] if not f["ok"] or f["cover"] < 0.7 or abs(f["dx"]) > 0.08 or abs(f["dy"]) > 0.08]
             print(f"    はしの原画の描き直しと了承した原画の重なり " + " ".join(f"{e['name']} {e['iou']:.2f}" for e in R["ends"])
                   + "。間の絵と人形の重なり " + " ".join(f"{f['name'][-4:]} {f['cover']:.2f}" if f["ok"] else f"{f['name'][-4:]} なし" for f in R["figs"]))
-            for f in bad:
-                print(f"    注意 {f['name']}: " + (f.get("why", "") if not f["ok"] else
-                      f"人形との重なり {f['cover']:.2f}、ずれ 横 {f['dx']:+.2f} 縦 {f['dy']:+.2f}（背の高さに対して）"))
+            for f in R["figs"]:
+                if off_doll(f):
+                    print(f"    注意 {f['name']}: {off_doll(f)}")
             small = tell_up(S, raw, "間に原画を足して、1 枚の紙の絵を減らしてください")
             if small:
                 print(f"    {small}")
