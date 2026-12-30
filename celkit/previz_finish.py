@@ -10,7 +10,8 @@
       "finish": {"tint": {"light": "#ffe4c8", "shadow": "#c4b4d8", "amount": 0.7},   人物に掛ける色（明るい所・影の所・掛ける強さ）
                  "rim": {"color": "#ffd49a", "width": 4, "line": 4, "strength": 0.85},   ふちの光（線の内側に width px。line は線の太さ。0 で消す）
                  "shadow": {"color": "#aba8ca", "soft": 1.0,              人物の影の色（日なたに掛ける）とぼかし（px）
-                            "painted": true}}   背景にもう描かれた影の所を、二重に暗くしない。暗い色の模様の床で影がとぎれるなら false
+                            "painted": true}}   背景にもう描かれた影の所を、二重に暗くしない（影の色 color に近い色みの暗さだけを、描かれた影とみなす。床の目地や模様は、ふつうに影の中に入る）。
+                                                          影がとぎれるなら false
     }
 
 同じ色・ふちの光・影は、撮影と編集（--edit。celkit/previz_edit.py）の動画にも入る（Look が、両方の入れ方）。
@@ -249,15 +250,32 @@ def shadow_mask(a, pos, fw, rt, up, lens, W, H, J, sun, floors, mid=None):
     return np.asarray(Image.fromarray((out * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)), np.float32) / 255
 
 
-def lit_factor(bg) -> np.ndarray:
+def lit_factor(bg, shade=None) -> np.ndarray:
     """背景の床で、もう影に描かれている所は 0、日なたは 1（影を二重に暗くしないため）。
-    まわり（約 1/12 の幅）でいちばん明るい所とくらべて、0.72 倍より暗ければ影とみなす"""
-    L = bg @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    まわり（約 1/12 の幅）でいちばん明るい所とくらべて、0.72 倍より暗ければ影とみなす。
+    shade（影の色。日なたに掛ける 0〜1 の 3 色）を渡すと、暗くなり方の色みが影の色に近い所だけを数える。床の目地・汚れ・模様は、
+    暗くても影ではないので、影の中に明るく抜けて残らないように 1 のまま。影の色に色みがない（灰色）ときは見分けられないので、半分だけ弱める"""
+    lum = np.array([0.2126, 0.7152, 0.0722], np.float32)
+    L = bg @ lum
     H, W = L.shape
-    sm = Image.fromarray((L * 255).astype(np.uint8)).resize((W // 4, H // 4), Image.BILINEAR)
-    ref = sm.filter(ImageFilter.MaxFilter(11)).filter(ImageFilter.GaussianBlur(3)).resize((W, H), Image.BILINEAR)
-    r = L / np.maximum(np.asarray(ref, np.float32) / 255, 1e-3)
-    return np.clip((r - 0.72) / 0.18, 0, 1)
+
+    def around(a):                                         # まわりでいちばん明るい所
+        sm = Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).resize((W // 4, H // 4), Image.BILINEAR)
+        ref = sm.filter(ImageFilter.MaxFilter(11)).filter(ImageFilter.GaussianBlur(3)).resize((W, H), Image.BILINEAR)
+        return np.maximum(np.asarray(ref, np.float32) / 255, 1e-3)
+    lit = np.clip((L / around(L) - 0.72) / 0.18, 0, 1)
+    if shade is None or lit.min() >= 1:
+        return lit
+    c = np.asarray(shade, np.float32)
+    c = c / max(float(c @ lum), 1e-3) - 1                  # 影の色みの、灰色からのずれ
+    n = float(c @ c)
+    like = np.full((H, W), 0.5, np.float32)
+    if n > 0.06 ** 2:
+        q = bg / around(bg)                                # 日なたに、どんな色が掛かって暗くなったか
+        q = q / np.maximum(q @ lum, 1e-3)[..., None] - 1
+        s = np.clip((q @ c / n - 0.1) / 0.5, 0, 1)
+        like = np.asarray(Image.fromarray((s * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(W / 960)), np.float32) / 255
+    return 1 - (1 - lit) * like
 
 
 def solids_of(items: list[dict]) -> list[tuple]:
@@ -348,13 +366,23 @@ def sun_side(pos, fw, rt, sun) -> int:
     return -1 if s @ rt < 0 else 1
 
 
-def sun_turn(yaw: float, sun) -> float:
-    """向き yaw（度。0 で +y を見て、左回りに増える）のカメラから見た日の向き（度）: 0 は画面の奥（逆光）、+ は画面の右、±180 はカメラのうしろ"""
-    return (yaw + 90 - sun[0] + 180) % 360 - 180
+def sun_seen(rot, sun) -> tuple[float, float]:
+    """カメラ（rot: Blender の XYZ の回し方、rad）から見た (日の向き, カメラの向き)。度。
+    日の向き: 0 は画面の奥（逆光）、+ は画面の右、±180 はカメラのうしろ。カメラの向き: 0 で +y を見て、左回りに増える。
+    カメラの向きに rot の 3 つ目をそのまま使わない（同じ向きに 2 通りの書き方があり、上を向いたカメラでは 180 度ちがうことがある）"""
+    (sx, sy, sz), (cx, cy, cz) = ([fn(float(v)) for v in rot] for fn in (math.sin, math.cos))
+    right = cz * cy, sz * cy, -sy                                            # 画面の右の向き
+    fx, fy = -(cz * sy * cx + sz * sx), -(sz * sy * cx - cz * sx)           # 見ている向きの、床にそった分
+    if math.hypot(fx, fy) < 1e-3:                                           # 真上か真下を見ている。画面の右から決める
+        fx, fy = -right[1], right[0]
+    az, el = (math.radians(v) for v in sun)
+    x = right[0] * math.cos(az) + right[1] * math.sin(az) + right[2] * math.tan(min(el, math.radians(80)))      # 横に倒した画面（roll）では、日の高さも左右に効く
+    y = (fx * math.cos(az) + fy * math.sin(az)) / math.hypot(fx, fy)
+    return math.degrees(math.atan2(x, y)), math.degrees(math.atan2(-fx, fy))
 
 
 def sun_words(d: float) -> tuple[str, str]:
-    """日の向き d（sun_turn）の言い方（知らせの日本語、渡す文の英語）"""
+    """日の向き d（sun_seen）の言い方（知らせの日本語、渡す文の英語）"""
     a, (jp, en) = abs(d), ("右", "right") if d >= 0 else ("左", "left")
     if a < 10:
         return "画面の奥の、ほぼまん中", "from far behind the scene, near the center of the picture"
@@ -410,7 +438,8 @@ class Look:
         if not self.painted:
             return 1.0
         wide = set_shade(bg, cam, self.sun, self.floors, self.solids, mid) if cam is not None else None
-        return lit_factor(bg) if wide is None else lit_factor(bg) * (1 - wide)
+        lit = lit_factor(bg, self.dark)
+        return lit if wide is None else lit * (1 - wide)
 
     def ground(self, bg, sm, lit=None):
         """背景に影 sm を落とす（lit: self.lit(bg)）"""

@@ -3,7 +3,8 @@
 カットごとに、背景・人・机・小道具の絵を奥から順に重ね、露出の表（どの絵を何コマ見せるか）で差し替え、
 溜め・おばけ・沈み・集中線・黒コマ・反転・画面の揺れ・寄り引きを入れてつなぎ、音をコマに合わせて混ぜる。
 お金はかからない（コードだけ。絵の中身は変えない）。できるもの: build/<場面の名前>.mp4、build/film/（表と、確かめるためのコマ）
---frames 40-60 なら、動画は書き出さずに、続きのコマだけを 1 枚に並べる（build/film/frames_*.jpg。--only でカットを選べば、その中の番号）
+となり合うカットの「前の終わり」と「次の始まり」を並べた、つなぎ目の一覧（build/film/joins.jpg）も出す。
+--frames 40-60 なら、動画は書き出さずに、続きのコマだけを 1 枚に並べる（build/film/frames_*.jpg。0-191:24 なら 24 コマおき。--only でカットを選べば、その中の番号）
 
 art/art.json の "film":
   "size": [1920, 1080], "fps": 24,
@@ -19,6 +20,7 @@ art/art.json の "film":
          "sheet": "wait 10, obake 1, hit 21",             露出の表。「絵 コマ数」。「a/b 2 16」は 2 枚を 2 コマずつ交互に 16 コマ。「- 5」は 5 コマ出さない。「白 1」「黒 1」は画面ぜんぶ
          "width": 1.3,                                    絵の幅が、画面の幅の何倍か（既定 1）
          "at": [0.5, 0.5],                                絵の真ん中を置く所（画面の横・縦 0〜1。既定は真ん中）
+         "mix_key": {"obake": "#e1c38c"},                 半分すけた絵（速い動きの尾・煙・かすれた線）の、もとの色。緑のまじった所が、黄緑に残らない（下の「すけた絵」）
          "arms": "src/cels/ko_{}_arm.png",               机より手前に出す所（腕・手・持つ物）の型。下の「体 → 机 → 腕」
          "arms_for": ["wait", "hit"]},                    型のある絵（書かなければ全部の絵に型が要る。腕が机にかからない絵には要らない）
         {"name": "desk", "book": "src/bg/c1_desk.png"},   手前の物（机など）。背景と同じ所に重ねる。下の「体 → 机 → 腕」
@@ -26,7 +28,10 @@ art/art.json の "film":
         {"name": "ball", "file": "src/cels/ball.png", "width": 0.05,
          "path": [[0, 0.5, 0.6], [21, 0.5, 0.6], [32, 0.5, -0.1, 0.05, 200]]},
                                                動かす小道具。[コマ, 横, 縦, 幅, 右回りの角度] をまっすぐつなぐ（横・縦は絵の真ん中。
-                                               幅と角度は省ける。省くと前のキーと同じ、はじめのキーなら層の width と 0 度）
+                                               幅と角度は省ける。省くと前のキーと同じ、はじめのキーなら層の width と 0 度）。
+                                               キーの終わりに動き方を書くと、前のキーからそのキーまでが変わる: [12, 0.5, 0.2, "out"]。
+                                               linear（一定）・in（だんだん速く）・out（だんだんゆっくり）・inOut（両方）・step（そのコマまで止めて、急に替わる）。
+                                               path・angle・alpha・zoom・bg_gain で同じ（書かなければ、path は一定、ほかはなめらか）
         {"name": "hane", "file": "src/cels/hane.png", "width": 0.1, "pivot": [0.9, 0.5],
          "path": [[0, 0.4, 0.6, 0.1, 0], [6, 0.4, 0.6, 0.1, -50], [12, 0.4, 0.6, 0.1, 20]]},
                                                支点（翼の付け根・振り子の釘・ドアの蝶番など）で回す小道具。pivot は、絵の中の場所（絵の横・縦 0〜1。左上が [0, 0]、
@@ -43,9 +48,15 @@ art/art.json の "film":
                                                足や手から決める動き。kutsu を置いた所へ届くように、もも（momo）とすね（sune。on は momo）の角度が決まる
                                                （2 つとも pivot と tip を書く）。bend: 足が付け根の真下にあるとき、ひざが画面の右（right）か左（left）のどちらへ出るか
         {"name": "hashiru", "file": "src/cels/hashiru_{}.png", "sheet": "1 2, 2 2, 3 2, 4 2", "loop": 8}
-                                               1 周だけ書いて、カットの終わりまでくり返す（loop: 1 周のコマ数。sheet・path・angle の並びに効く。カットに frames が要る）。
+                                               1 周だけ書いて、カットの終わりまでくり返す（loop: 1 周のコマ数。sheet・path・angle・alpha の並びに効く。カットに frames が要る）。
+                                               カットの終わりまで書いた並びは、くり返さずにそのまま使う（場所はカット全体の path で横切り、角度だけを 1 周ぶん書いて揺らす、など）。
                                                {"every": 8, "times": 3, "delay": 4, "carry": true}: 3 回くり返す（8 コマより後ろに書いた分は、そのあとに続く）・
                                                4 コマ遅らせる（反対の足など）・1 周で進んだ分を足していく（画面を横切る人など）
+        {"name": "akari", "file": "src/fx/akari.png", "on": "gaito", "at": [0.5, 0.2], "width": 0.6, "blend": "add",
+         "alpha": [[24, 0], [36, 1], [40, 0.8], [46, 1]]},
+                                               明かりをともす。alpha: 層の濃さ（0 で見えない、1 でそのまま。数 1 つか [コマ, 濃さ] の並び。間はなめらかに）。
+                                               つないだ部品には、親の濃さもかかる。blend: "add" は、下の絵に光として足す（透過光。暗い所ほどよく光り、下の絵を隠さない）、
+                                               "screen" は、重なっても白くとびにくい足し方。黒い地に光だけを描いた絵は、"solid": true と一緒に書けば、黒い所は何も足さない
         {"name": "machi", "file": "src/bg/machi.png", "solid": true, "width": 2.4, "path": [[0, 1.2, 0.5], [47, 0.3, 0.5]]}
                                                横に流す背景（並びでは、いちばん奥に書く）。solid: 地を抜かずに、そのまま見せる。要る広さは celkit bgguide で分かる
       ],
@@ -56,6 +67,7 @@ art/art.json の "film":
       "fx": [...],  "sfx": [...]                          下
     }
   },
+  "loudness": -14,                             書き出す音の、全体の大きさ（LUFS）。書いたときだけそろえる（書かなくても、測って知らせる。celkit/loudness.py）
   "sound": [{"at": "c1+0", "file": "sound/room.wav", "loop": true, "dur": 20, "gain_db": -24}]   カットをまたぐ音（at は「カット+コマ」。
                                                同じカットを 2 度並べたら、「c1+0」は 1 回目、「c1#2+0」は 2 回目）
 
@@ -65,6 +77,9 @@ art/art.json の "film":
   - "book" と "arms" の絵は、透明度つきの PNG か、「机だけ（腕と手と持つ物だけ）残し、ほかは 1 色で塗りつぶす」と画像 AI に描かせた絵。
     1 色の地は自分で見つける。描かせた絵は型にだけ使い、見せるのは元の背景・元の絵の画素（描き直された所は出ない）。
   - 地の色は、その人や机にない色にする（緑の服ならマゼンタ #FF00FF）。
+
+すけた絵（mix_key）: 緑の上に描かせた、速い動きの尾・煙・かすれた線は、緑とまじって描ける。ふつうの抜きでは黄緑のまま残るので、その物の色を層に書く。
+  絵ごとに {"絵の名前": "#rrggbb"}、層の全部の絵なら "mix_key": "#ffffff"。書いた色と色合いのちがう緑の物（緑の服・目）は、そのまま残る（previz --edit の mix_key と同じ）
 
 fx（at はカットの中のコマ。「ko:hit」なら、ko がその絵になる最初のコマ。「ko:hit+2」のように足せる）:
   {"white": 1, "at": 10}   {"black": 1, "at": 20}         白コマ・黒コマ（数はコマ数）
@@ -100,17 +115,30 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E, optics
-from .util import Steps, alpha_of, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
+from .util import EASE, Steps, alpha_of, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
 
+def _word(k: list) -> str | None:
+    """キー [コマ, 値, ..., "out"] の、終わりに書いた動き方（なければ None）"""
+    return k[-1] if isinstance(k[-1], str) else None
+
+
+def _nums(k: list) -> list:
+    """キーの、数の所だけ"""
+    return k if _word(k) is None else k[:-1]
+
+
 def _rows(where: str, a, n: int, eg: str) -> list:
-    """コマごとの値の並び（zoom・bg_gain・path）の点検。値が 1 つの並びは、数 1 つでもよい（ずっとその値）"""
+    """コマごとの値の並び（zoom・bg_gain・path・angle）の点検。値が 1 つの並びは、数 1 つでもよい（ずっとその値）"""
     if n == 2 and is_num(a):
         return [[0, a]]
-    if not isinstance(a, list) or not all(isinstance(k, list) and len(k) >= n and all(map(is_num, k)) for k in a):
+    if not isinstance(a, list) or not all(isinstance(k, list) and k and len(_nums(k)) >= n and all(map(is_num, _nums(k))) for k in a):
         raise SystemExit(f"film の {where} は、{eg} の並び{'か、数 1 つ' if n == 2 else ''}で書いてください（いまは {json.dumps(a, ensure_ascii=False)}）")
+    if odd := next((w for k in a if (w := _word(k)) is not None and w not in EASE), None):
+        raise SystemExit(f"film の {where} に、「{odd}」という動き方はありません。使えるのは、linear（一定）・in（だんだん速く）・out（だんだんゆっくり）・"
+                         "inOut（両方）・step（そのコマまで止めて、急に替わる）です")
     return a
 
 
@@ -125,7 +153,7 @@ def _check_links(n: str, layers: list) -> None:
         up, limb = L.get("on"), L.get("limb")
         if "book" in L and (bad := [k for k in ("on", "tip", "follow", "limb", "bend") if L.get(k) is not None]):
             stop(L, f"book（手前の物）は動かさないので、{'・'.join(bad)} は使えません。動かす物は、file の層にしてください")
-        if isinstance(L.get("angle"), list) and any(len(k) > 4 for k in L.get("path") or []):
+        if isinstance(L.get("angle"), list) and any(len(_nums(k)) > 4 for k in L.get("path") or []):
             stop(L, "角度が、angle の並びと path の両方にあります。どちらか 1 つに書いてください（path は [コマ, 横, 縦, 幅] まで）")
         if up:
             must_know([up], by, f"film の {n} の層 {L.get('name')} の on", "層")
@@ -175,7 +203,8 @@ def _check_links(n: str, layers: list) -> None:
 
 
 def _unroll(n: str, c: dict, L: dict) -> None:
-    """1 周だけ書いた層 L の動き（loop）を、カットの長さまで書き広げる。露出の表・path・angle の並びをここで直すので、撮る所も bgguide も、くり返しを知らなくてよい"""
+    """1 周だけ書いた層 L の動き（loop）を、カットの長さまで書き広げる。露出の表・path・angle・alpha の並びをここで直すので、撮る所も bgguide も、くり返しを知らなくてよい。
+    カットの終わりまで書いてある並びは、カット全体の動きとみて、そのまま使う"""
     o = {"every": L["loop"]} if is_num(L["loop"]) else L["loop"]
     every, times, delay, carry = int(o["every"]), int(o.get("times") or 0), int(o.get("delay") or 0), bool(o.get("carry"))
 
@@ -185,20 +214,25 @@ def _unroll(n: str, c: dict, L: dict) -> None:
         stop("book（手前の物）は動かさないので、使えません。動かす物は、file の層にしてください")
     if not c.get("frames"):
         stop("どこまでくり返すかを決めるので、カットに frames（長さ）も書いてください")
-    if not (L.get("sheet") or L.get("path") or isinstance(L.get("angle"), list)):
-        stop("くり返す動きがありません。同じ層に、1 周ぶんの sheet（絵の差し替え）か path（場所）か angle の並び（角度）を書いてください")
     N, gap = int(c["frames"]), []
+    rows = [k for k in ("path", "angle", "alpha") if L.get(k) and isinstance(L[k], list)]
+    if not (L.get("sheet") or rows):
+        stop("くり返す動きがありません。同じ層に、1 周ぶんの sheet（絵の差し替え）か path（場所）か angle（角度）か alpha（濃さ）の並びを書いてください")
+    whole = [] if times else [k for k in rows if max(r[0] for r in L[k]) >= max(N - 1, every + 1)]        # カットの終わりまで書いた並び
+    if whole and len(whole) == len(rows) and not L.get("sheet"):
+        stop(f"{'・'.join(whole)} がカットの終わりまで書いてあるので、くり返す物がありません。1 周ぶん（0〜{every} コマ目）だけを書くか、loop を消してください")
 
     def spread(what: str, ks: list, base: tuple, adds: tuple) -> list:
         """1 周ぶんのキー → カットの長さまでのキー。adds: carry で足していく値（path の横・縦・角度など）"""
         full = _fill(ks, base)
-        one, rest = [k for k in full if k[0] <= every], [k for k in full if k[0] > every]
+        one, rest = [k for k in full if k[0] <= every], [k for k in full if k[0] > every]       # (コマ, 値, 動き方)
         if not one or full[0][0] < 0 or times and full[0][0] > 0:
             stop(f"{what} は、0 コマ目から書いてください（1 周は 0〜{every} コマ目。いまのはじめのキーは {full[0][0]:g} コマ目）")
         if rest and not times:
             stop(f"{what} の {rest[0][0]:g} コマ目は、1 周（{every} コマ）より後ろです。1 周ぶんだけを書いてください。"
-                 "くり返したあとに続ける動きなら、くり返す回数（times）も書きます")
-        (f0, first), (f1, last) = one[0], one[-1]
+                 "くり返したあとに続ける動きなら、くり返す回数（times）も書きます。"
+                 f"くり返さずに、カット全体で 1 回だけ動かす並びなら、カットの終わり（{N - 1} コマ目）まで書いてください")
+        (f0, first, _), (f1, last, _) = one[0], one[-1]
         closed, step = f0 == 0 and f1 == every, [0.0] * len(first)
         if carry and closed:
             step = [b - a if j in adds else 0.0 for j, (a, b) in enumerate(zip(first, last))]
@@ -208,16 +242,18 @@ def _unroll(n: str, c: dict, L: dict) -> None:
             stop(f"carry（進んだ分を足す）では、1 周でどれだけ進むかを見るので、path に 0 コマ目と {every} コマ目の両方のキーを書いてください")
         elif closed:
             gap.append((what, [b - a for a, b in zip(first, last)]))
-        put = lambda f, v, m: [f + m * every + delay, *(x + s * (m + delay / every) for x, s in zip(v, step))]      # 遅らせても、進む量は同じにする
-        out = [put(f, v, m) for m in range(-(delay // every) - 2, times or (N - delay) // every + 2) for f, v in one]
+        put = lambda f, v, w, m: [f + m * every + delay, *(x + s * (m + delay / every) for x, s in zip(v, step)), *([w] if w else [])]      # 遅らせても、進む量は同じにする
+        out = [put(f, v, w, m) for m in range(-(delay // every) - 2, times or (N - delay) // every + 2) for f, v, w in one]
         if times:                                      # 終わりのキーがなければ、はじめの形へ戻って終わる
-            out += [put(every, last if closed else first, times - 1), *(put(f, v, times - 1) for f, v in rest)]
+            out += [put(every, last if closed else first, one[-1 if closed else 0][2], times - 1), *(put(f, v, w, times - 1) for f, v, w in rest)]
         return out
-    if L.get("path"):
+    if L.get("path") and "path" not in whole:
         turn = 0.0 if isinstance(L.get("angle"), list) else float(L.get("angle", 0.0))
         L["path"] = spread("path", L["path"], (None, None, float(L.get("width", 1.0)), turn), (0, 1, 3))
-    if isinstance(L.get("angle"), list):
+    if isinstance(L.get("angle"), list) and "angle" not in whole:
         L["angle"] = spread("angle", L["angle"], (), (0,))
+    if isinstance(L.get("alpha"), list) and "alpha" not in whole:
+        L["alpha"] = spread("alpha", L["alpha"], (), ())
     if L.get("sheet"):
         from .previz_edit import parse_sheet
         s = parse_sheet(L["sheet"], "")
@@ -251,7 +287,7 @@ def load_cfg(scene: Path) -> dict:
     for n in order:
         if n not in cfg["cuts"]:
             raise SystemExit(f"film の order のカット {n} が cuts にありません")
-    checks.values(cfg, checks.SHOW_VALUES, "film")
+    checks.values(cfg, {**checks.SHOW_VALUES, "loudness": checks.LOUDNESS}, "film")
     for n, c in cfg["cuts"].items():
         checks.values(c, checks.FILM_CUT_VALUES, f"film の {n}")
         c.update(optics.settings(cfg, c, f"film の {n}", "film"))
@@ -271,6 +307,10 @@ def load_cfg(scene: Path) -> dict:
                 raise SystemExit(f"film の {n} の層 {L.get('name')}: book（手前の物）は回さないので、pivot は使えません。回す小道具は、file の層にしてください")
             if isinstance(L, dict) and L.get("path") is not None:
                 _rows(f"{n} の {L.get('name')} の path", L["path"], 3, "[[コマ, 横, 縦], ...]")
+            if isinstance(L, dict) and isinstance(L.get("angle"), list):
+                _rows(f"{n} の {L.get('name')} の angle", L["angle"], 2, "[[コマ, 度], ...]")
+            if isinstance(L, dict) and isinstance(L.get("alpha"), list):
+                _rows(f"{n} の {L.get('name')} の alpha", L["alpha"], 2, "[[コマ, 濃さ], ...]")
         _check_links(n, c.get("layers") or [])
         for L in c.get("layers") or []:
             if L.get("loop") is not None:
@@ -282,29 +322,29 @@ def _smooth(u: float) -> float:
     return u * u * (3 - 2 * u)
 
 
-def _fill(ks, base: tuple = ()) -> list[tuple[float, list]]:
-    """[[コマ, 値, ...], ...] をコマの順に並べ、省いた値を埋める → [(コマ, [値, ...]), ...]。省いた値は前のものを使う。
+def _fill(ks, base: tuple = ()) -> list[tuple[float, list, str | None]]:
+    """[[コマ, 値, ...], ...] をコマの順に並べ、省いた値を埋める → [(コマ, [値, ...], 動き方か None), ...]。省いた値は前のものを使う。
     はじめのキーで省いた値は base のもの（path の幅と角度なら、層の width と angle）"""
     full, last = [], None
     for k in sorted(ks, key=lambda r: r[0]):
-        v = [float(x) for x in k[1:]]
+        v = [float(x) for x in _nums(k)[1:]]
         if last is not None and len(v) < len(last):
             v += last[len(v):]
-        full.append((float(k[0]), v))
+        full.append((float(k[0]), v, _word(k)))
         last = v
-    m = max(len(v) for _, v in full)
-    return [(f, v + [base[j] if j < len(base) else None for j in range(len(v), m)]) for f, v in full]
+    m = max(len(v) for _, v, _ in full)
+    return [(f, v + [base[j] if j < len(base) else None for j in range(len(v), m)], w) for f, v, w in full]
 
 
 def _keys(ks, i: float, ease: bool = False, base: tuple = ()) -> list[float]:
-    """[[コマ, 値, ...], ...] のコマ i の値。間はまっすぐ（ease ならなめらかに）。省いた値は _fill のとおり"""
+    """[[コマ, 値, ...], ...] のコマ i の値。間は、キーに書いた動き方（EASE）で。書いていなければまっすぐ（ease ならなめらかに）。省いた値は _fill のとおり"""
     full = _fill(ks, base)
     if i <= full[0][0]:
         return full[0][1]
-    for (f0, a), (f1, b) in zip(full, full[1:]):
+    for (f0, a, _), (f1, b, w) in zip(full, full[1:]):
         if i < f1:
             u = (i - f0) / max(1e-9, f1 - f0)
-            u = _smooth(u) if ease else u
+            u = EASE[w](u) if w else _smooth(u) if ease else u
             return [y if x is None else x if y is None else x + (y - x) * u for x, y in zip(a, b)]
     return full[-1][1]
 
@@ -313,6 +353,12 @@ def angle_at(L: dict, i: int) -> float:
     """層 L の angle の、コマ i の値（数 1 つか、[[コマ, 度], ...]。並びの間はなめらかに）"""
     a = L.get("angle", 0.0)
     return _keys(a, i, ease=True)[0] if isinstance(a, list) else float(a)
+
+
+def alpha_at(L: dict, i: int) -> float:
+    """層 L の濃さ（alpha）の、コマ i の値（0〜1。数 1 つか、[[コマ, 濃さ], ...]。並びの間はなめらかに）"""
+    a = L.get("alpha")
+    return 1.0 if a is None else _keys(a, i, ease=True)[0] if isinstance(a, list) else float(a)
 
 
 class Pictures:
@@ -359,9 +405,9 @@ class Pictures:
         p = self.path(f)
         return self._keep(("rgb", f), lambda: Image.open(p).convert("RGB"))
 
-    def cel(self, f: str, solid: bool = False) -> Image.Image:
+    def cel(self, f: str, solid: bool = False, mix: str | None = None) -> Image.Image:
         """人・小道具の絵（RGBA）。透明度がなければ、緑を抜く。solid（その層の印。横に流す背景など）なら、そのまま使う。
-        同じ絵を、抜く層と抜かない層の両方で使うことがあるので、絵の名前だけでは決めない"""
+        mix: 半分すけた物の、もとの色（mix_key）。同じ絵を、抜く層と抜かない層の両方で使うことがあるので、絵の名前だけでは決めない"""
         p = self.path(f)
         if solid:
             return self._keep(("solid", f), lambda: Image.open(p).convert("RGBA"))
@@ -370,16 +416,19 @@ class Pictures:
             im = Image.open(p)
             if self._has_alpha(im):
                 return im.convert("RGBA")
-            from .greenkey import HOW, cut_green
+            from .greenkey import cut_green, to_rgba
+            from .previz_edit import mix_how, mix_key
 
             def key():
+                if mix:
+                    return to_rgba(*mix_key(np.asarray(im.convert("RGB")), mix))
                 got = cut_green(im)
                 if got is None:
                     raise SystemExit(f"{p} は、透明度つきの PNG でも、緑（#00FF00）の上の絵でもありません。\n"
                                      "  地を抜かずにそのまま見せる絵（横に流す背景など）なら、その層に \"solid\": true を書いてください")
                 return got
-            return self._cached(f"cel_{f}", [p], key, HOW).convert("RGBA")
-        return self._keep(("cel", f), make)
+            return self._cached(f"mix{mix.strip('#').lower()}_{f}" if mix else f"cel_{f}", [p], key, mix_how(mix)).convert("RGBA")
+        return self._keep(("cel", f, mix), make)
 
     def check_cel(self, f: str, solid: bool = False) -> None:
         """透明でも緑の地でもない絵を、書き出す前に知らせる（小さくして見て、怪しいときだけ元の大きさで見る）"""
@@ -391,12 +440,12 @@ class Pictures:
         if key_green(np.asarray(s))[1].min() > 0.5:
             self.cel(f)
 
-    def arms(self, f: str, cel_f: str, solid: bool = False) -> Image.Image:
+    def arms(self, f: str, cel_f: str, solid: bool = False, mix: str | None = None) -> Image.Image:
         """腕の所だけ残した、元の絵（RGBA）"""
         p, c = self.path(f), self.path(cel_f)
 
         def make():
-            im, cel = Image.open(p), self.cel(cel_f, solid)
+            im, cel = Image.open(p), self.cel(cel_f, solid, mix)
             m = alpha_of(im)
             if m is not None:
                 m = m if m.size == cel.size else m.resize(cel.size, Image.LANCZOS)
@@ -411,7 +460,7 @@ class Pictures:
             out = cel.copy()
             out.putalpha(Image.fromarray(a))
             return out
-        return self._keep(("arm", f, cel_f, solid), make)
+        return self._keep(("arm", f, cel_f, solid, mix), make)
 
     def on_ground(self, f: str) -> bool:
         """手前の物の絵 f が、1 色の地に描かせた絵か（背景の絵の画素を使う。透明度つきの絵なら使わない）"""
@@ -501,6 +550,10 @@ class Cut:
                 raise SystemExit(f"{name}: layers に name のない層があります")
             if L.get("sheet"):
                 self.sheets[L["name"]] = parse_sheet(L["sheet"], "")
+            if isinstance(L.get("mix_key"), dict) and (odd := [k for k in L["mix_key"] if k not in self.sheets.get(L["name"], [])]):
+                raise SystemExit(f"{name}: 層 {L['name']} の mix_key の {'・'.join(odd)} は、露出の表（sheet）にない絵です。層の全部の絵に効かせるなら、\"mix_key\": \"#ffffff\" のように色だけを書きます")
+            if L.get("mix_key") and L.get("solid"):
+                raise SystemExit(f"{name}: 層 {L['name']} の mix_key は、緑を抜く絵に使います。solid（地を抜かずに見せる）と一緒には使えません")
             if not isinstance(L.get("solid", False), bool):
                 raise SystemExit(f"{name}: 層 {L['name']} の solid は、引用符を付けずに true か false で書いてください（いまは {json.dumps(L['solid'], ensure_ascii=False)}）")
         self.cover = {k: x for s in self.sheets.values() for k, x in enumerate(s) if x in E.COVER}    # コマ → 画面ぜんぶを 1 色に（"白"・"黒"）
@@ -542,6 +595,9 @@ class Cut:
                 if w not in names:
                     raise SystemExit(f"{name}: fx の層 {w} が layers にありません")
         self.by = {L["name"]: L for L in self.layers}
+        for _, _, tgt, by in self.overs:
+            if lit := [w for w in (tgt, by) if self.by[w].get("blend") in ("add", "screen")]:
+                raise SystemExit(f"{name}: fx の over に、光として足す層（blend）の {'・'.join(lit)} は使えません。物を隠さないので、前後はありません")
         self.limbs = {x: (*L["limb"], L["name"]) for L in self.layers if L.get("limb") for x in L["limb"]}      # 曲げる層 → (付け根の側, 先の側, 届かせる層)
         self.spots = threading.local()                  # いま作っているコマの {層: 置く所}（いくつかのコマを同時に作るので、別々に持つ）
         self.shine = {k: spec.get(k) for k in ("light", "bloom")}          # 撮影の仕上げ（load_cfg が、全部のカットの設定と合わせてある）
@@ -562,6 +618,19 @@ class Cut:
                 return True
             nm = self.by[nm].get("on")
         return False
+
+    def dense(self, name: str, i: int) -> float:
+        """層 name の、コマ i の濃さ（0〜1）。つないだ部品には、親の濃さもかかる"""
+        k, nm = 1.0, name
+        while nm:
+            k *= alpha_at(self.by[nm], i)
+            nm = self.by[nm].get("on")
+        return k
+
+    def mix_of(self, L: dict, i: int) -> str | None:
+        """層 L の、コマ i の絵の mix_key の色"""
+        m = L.get("mix_key") or None
+        return m.get(self.sheets[L["name"]][i] if L["name"] in self.sheets else "") if isinstance(m, dict) else m
 
     def lines_at(self, i: int) -> list[tuple[dict, str]]:
         """コマ i に出す集中線の [(fx, 絵)]"""
@@ -693,7 +762,13 @@ class Cut:
         return y0, y1, x0, x1, a[..., :3], a[..., 3:4]
 
     @staticmethod
-    def _comp(fr: np.ndarray, t, mul: np.ndarray | None = None) -> None:
+    def _thin(t, k: float):
+        """置いた絵 t の濃さを k 倍（0〜1）にする"""
+        return t if t is None or k >= 1 else (*t[:5], np.float32(k) * (np.ones((*t[4].shape[:2], 1), np.float32) if t[5] is None else t[5]))
+
+    @staticmethod
+    def _comp(fr: np.ndarray, t, mul: np.ndarray | None = None, blend: str | None = None) -> None:
+        """置いた絵 t を画面 fr に重ねる。blend: "add"・"screen" は、光として足す（透過光）"""
         if t is None:
             return
         y0, y1, x0, x1, rgb, a = t
@@ -702,7 +777,12 @@ class Cut:
             return
         if mul is not None:
             a = a * mul[y0:y1, x0:x1, None]
-        fr[y0:y1, x0:x1] = fr[y0:y1, x0:x1] * (1 - a) + rgb * a
+        if blend == "add":
+            fr[y0:y1, x0:x1] = np.minimum(fr[y0:y1, x0:x1] + rgb * a, 1)
+        elif blend == "screen":
+            fr[y0:y1, x0:x1] = 1 - (1 - fr[y0:y1, x0:x1]) * (1 - rgb * a)
+        else:
+            fr[y0:y1, x0:x1] = fr[y0:y1, x0:x1] * (1 - a) + rgb * a
 
     def _bg(self, i: int):
         """コマ i の背景の (絵, 幅, 真ん中)"""
@@ -716,7 +796,7 @@ class Cut:
         """層 L が、カットの中でいちばん大きく映るときの幅（画面の幅の何倍か）"""
         w = float(L.get("width", 1.0))
         if L.get("path"):
-            w = max(v[2] if len(v) > 2 else w for _, v in _fill(L["path"], (None, None, w)))
+            w = max(v[2] if len(v) > 2 else w for _, v, _ in _fill(L["path"], (None, None, w)))
         return w * (self._wide(self.by[L["on"]]) if L.get("on") else 1.0)
 
     def _soft(self, blur, key: tuple, im: Image.Image, wide: float, width: float, pivot=None):
@@ -790,7 +870,7 @@ class Cut:
 
     def seen(self, nm: str, i: int) -> bool:
         """層 nm の絵が、コマ i に、画面に少しでもかかるか（寄る前の画面で。絵の対角線を半径にして、おおまかに）"""
-        if i in self.cover or self.off(nm, i):
+        if i in self.cover or self.off(nm, i) or self.dense(nm, i) <= 0:
             return False
         (x, y), width, ang, (dx, dy) = self.spot(nm, i)
         a, b = self._inside(nm, i, (0.5, 0.5), width, ang)
@@ -838,6 +918,7 @@ class Cut:
                 tuple(s[i] for s in self.sheets.values()),
                 tuple(tuple(self._path(L, i)) for L in self.layers if L.get("path")),
                 tuple(angle_at(L, i) for L in self.layers if isinstance(L.get("angle"), list)),
+                tuple(alpha_at(L, i) for L in self.layers if isinstance(L.get("alpha"), list)),
                 tuple(E.nudge_at(e, a, i) for a, _, e in self.nudges),
                 tuple(a <= i < z for a, z, *_ in self.overs), tuple(a <= i < z for a, z, _ in self.inverts),
                 tuple(E.turn(i, a, z, every, len(fs)) for a, z, every, fs, _ in self.lines),
@@ -870,23 +951,25 @@ class Cut:
         shown = {}
         for L, fn, af in self.stack(i):
             nm = L["name"]
+            if (k := self.dense(nm, i)) <= 0:                               # 消えている
+                continue
             if "book" in L:
                 w = float(L.get("width", bw))
                 key, im, w, _ = self._soft(L.get("blur"), ("book", fn), self.p.book(fn, f), w, w)
                 t = self._put(key, im, w, L.get("at", bat), i)
                 if gain is not None and t is not None:                      # 手前の物は背景の絵の一部なので、背景と同じ明るさにする
                     t = (*t[:4], np.clip(t[4] * gain, 0, 1), t[5])
-                self._comp(fr, t, None if hole is None else 1 - hole)
+                self._comp(fr, self._thin(t, k), None if hole is None else 1 - hole, L.get("blend"))
                 continue
-            solid = bool(L.get("solid"))
-            im = self.p.cel(fn, solid)
+            how = bool(L.get("solid")), self.mix_of(L, i)
+            im = self.p.cel(fn, *how)
             at, width, ang, d = self.spot(nm, i)
-            key, im, w, pivot = self._soft(L.get("blur"), ("cel", fn, solid), im, self._wide(L), width, L.get("pivot"))
-            t = shown[nm] = self._put(key, im, w, at, i, ang, d, pivot)
-            self._comp(fr, t)
+            key, im, w, pivot = self._soft(L.get("blur"), ("cel", fn, *how), im, self._wide(L), width, L.get("pivot"))
+            t = shown[nm] = self._thin(self._put(key, im, w, at, i, ang, d, pivot), k)
+            self._comp(fr, t, blend=L.get("blend"))
             if af:
-                key, im, w, pivot = self._soft(L.get("blur"), ("arm", af, fn, solid), self.p.arms(af, fn, solid), self._wide(L), width, L.get("pivot"))
-                q = self._put(key, im, w, at, i, ang, d, pivot)
+                key, im, w, pivot = self._soft(L.get("blur"), ("arm", af, fn, *how), self.p.arms(af, fn, *how), self._wide(L), width, L.get("pivot"))
+                q = self._thin(self._put(key, im, w, at, i, ang, d, pivot), k)
                 if q is not None:
                     hole = np.zeros((H, W), np.float32) if hole is None else hole.copy()
                     s = hole[q[0]:q[1], q[2]:q[3]]
@@ -916,6 +999,11 @@ class Cut:
             from .previz_edit import _shift
             fr = _shift(fr, *self.shake[i])
         return np.clip(fr, 0, 1)
+
+    def ends(self) -> tuple[int, int] | None:
+        """つなぎ目で見る、はじめと終わりのコマ（白コマ・黒コマは飛ばす。それしかないカットは None）"""
+        ks = [i for i in range(self.n) if i not in self.cover]
+        return (ks[0], ks[-1]) if ks else None
 
     def rows(self) -> list[tuple[str, list[str]]]:
         """露出の表の帯に描く行（層ごと。白コマ・黒コマは、どの行にも出す）"""
@@ -958,6 +1046,9 @@ def _tell_loops(c: "Cut", width: int) -> None:
         w = width * (c.spot(up, t)[1] if up else 1.0)            # path の 1.0 が何 px か（つないだ部品なら、親の絵の幅）
         h, say = w * b / a, []
         for what, d in o["gap"]:
+            if what == "alpha":
+                say += [f"濃さが {abs(d[0]):.0%}"] if abs(d[0]) > 0.02 else []
+                continue
             px, turn = (math.hypot(d[0] * w, d[1] * h), d[3] if len(d) > 3 else 0.0) if what == "path" else (0.0, d[0])
             say += [f"場所が {px:.0f} px"] if px > 2 else []
             say += [f"大きさが {abs(d[2]) / float(L.get('width', 1.0)):.0%}"] if what == "path" and len(d) > 2 and abs(d[2]) > 0.02 * float(L.get("width", 1.0)) else []
@@ -1109,13 +1200,27 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
         print(f"  --only で書き出さない所の sound は、鳴らしません: {'、'.join(out_of)}")
     for c in made.values():
         sheet_chart(c.rows(), "", 1920, 160 + 130 * len(c.rows())).save(work / f"sheet_{c.name}.png")
+    lone, pos = f"{picked(made) if only else ''}{tail}", []
+    for c, k in order:                                # カットが、作品の中の何番目か（--only で、となりでないカットを組にしない）
+        pos.append([i for i, n in enumerate(full) if n == c][k - 1])
+    blank, faces = {pos[q] for q, c in enumerate(cuts) if not c.ends()}, {}      # faces: つなぎ目で見るコマ {(カットの名前, コマ): 小さな絵}
+
+    def tell_joins():
+        at = lambda q, i: (i, start[q] + i, faces[cuts[q].name, i])
+        ends = [(pos[q], c.name, *(at(q, i) for i in c.ends())) for q, c in enumerate(cuts) if c.ends()]
+        contact.joins(contact.pair_up(ends, blank), fps, work / f"joins{lone}.jpg")
     if dry:
         def still(j):
             c, i = j
-            Image.fromarray((c.frame(i) * 255 + 0.5).astype(np.uint8)).save(work / f"still_{c.name}_{i:03d}{tail}.png")
-        ks = {c: {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []} for c in made.values()}
-        for _ in in_turn(still, [(c, i) for c in ks for i in sorted(ks[c]) if 0 <= i < c.n], _hands(W, H)):
-            pass
+            px = (c.frame(i) * 255 + 0.5).astype(np.uint8)
+            Image.fromarray(px).save(work / f"still_{c.name}_{i:03d}{tail}.png")
+            return contact.small(px) if i in (c.ends() or ()) else None
+        ks = {c: {0, c.n // 2, c.n - 1} | {k for k in c.cover} | {*(c.ends() or ())} | {c.at(e.get("at", 0)) for e in c.spec.get("fx") or []} for c in made.values()}
+        js = [(c, i) for c in ks for i in sorted(ks[c]) if 0 <= i < c.n]
+        for (c, i), im in zip(js, in_turn(still, js, _hands(W, H))):
+            if im is not None:
+                faces[c.name, i] = im
+        tell_joins()
         print(f"  確かめるためのコマと露出の表 → {work}")
         return None
     tmp = work / f"_film_{os.getpid()}.mp4"           # 同じ場面を 2 つ同時に書き出しても、ぶつからない
@@ -1132,6 +1237,9 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
                 step = Steps(c.name, c.n)
             step(i)
             lum += [lu] * n
+            for k in c.ends() or ():
+                if i <= k < i + n and (c.name, k) not in faces:
+                    faces[c.name, k] = contact.small(px)
             for _ in range(n):
                 pr.add(px)
             if i + n == c.n:
@@ -1139,7 +1247,8 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
                 if c not in cuts[q + 1:]:             # あとでもう一度出すカットなら、覚えている絵をそのまま使う
                     c.placed.clear()
     E.print_flashes(lum, fps)
-    final = Path(out) if out else scene / "build" / (scene.name + (picked(made) if only else "") + tail + ".mp4")
-    final = _mux(tmp, events, total / fps, scene, final, whole=not only)
+    tell_joins()
+    final = Path(out) if out else scene / "build" / f"{scene.name}{lone}.mp4"
+    final = _mux(tmp, events, total / fps, scene, final, whole=not only, loud=cfg.get("loudness"))
     print(f"  できた動画 → {final}（{total} コマ、{total / fps:.2f} 秒）")
     return final

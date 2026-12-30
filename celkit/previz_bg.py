@@ -33,6 +33,10 @@
     形の外の所と、受ける形どうしで隠れた所は透明（奥の背景が見える）。元の物は背景に写さない。
     "front": ["drum", "drum_stand"] を足すと、そのうち人物より手前に来る物だけを、透明度つきで別に写す
     （src/previz/bg/<カット>_front/0000.png …）。描いた絵は背景の写しと front の間に重なる（下見・仕上げとも）。
+    金網や手すり（set の "fence"）も fg に書ける。カメラが動くと、柵とその向こうの景色はちがう速さで動くので、1 枚の絵に描くと、どちらかが二重に見える。
+    ずれが大きいカットは、描かせる前に ⚠ で知らせる。fg に書くと、下絵が 2 枚（柵のない背景 <カット>_bg_layout.png と、1 色の地の上の柵だけ <カット>_fg_layout.png）になり、
+    `--bg --nb3` は背景 → 柵の順に描かせる（--dry なら bg_<カット>/ と bg_<カット>_fg/ に出す。柵だけ描き直すなら --redo <カット>_fg）。
+    地の色は緑。緑がかった物（柵の色を書かないときも）はマゼンタになり、置く名前も <カット>_fg_magenta.png に変わる（"ground": "green" か "magenta" で決めてもよい）。
     物が背景の絵に描いてあるだけのカット（カメラが止まっていて二重にならない）も、<カット>_fg_green.png と fg を書けば同じに分けられる
    （手とばちが太鼓の向こうに回るときなど）。
     カメラが止まったカットは "shape": "drawn" と書くと、front を場所の形で切らず、描いた切り抜き（<カット>_fg_green の形）のまま写す。
@@ -76,6 +80,8 @@ from .previz import cam_moves, load_cfg, run_blender, shot_frames
 from .util import Before, in_order, is_num, lacking, made_from, must_have, must_know, off_by, print_of, read_kept, save_image, save_made, tell_small, unmark, write_json
 
 TOOL = Path(__file__).resolve().parent / "tools" / "previz_bg_blender.py"
+GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 分けて描く物の地の色（fg と、rooms の parts の "ground"）
+SLIDE = 0.006     # 柵と、その奥の景色のずれを知らせる大きさ（画面の幅に対する割合。1920 px で 12 px）
 
 
 def _sig(obj) -> str:
@@ -114,11 +120,10 @@ def _same_sig(saved, obj) -> bool:
 def tell_sun(cfg: dict, n: str, P: dict) -> str:
     """カット n の下絵で、日がどちらにあるかを出し、bg.say の左右と食い違えば知らせる → 渡す文に入れる英語（set.sun を書いていなければ空）。
     P: 下絵を写したカメラ（<カット>_paint.json）。左右はカットのカメラで変わるので、場所全部の説明の say に書くと、食い違いやすい"""
-    from .previz_finish import sun_of, sun_said, sun_turn, sun_words
+    from .previz_finish import sun_of, sun_said, sun_seen, sun_words
     if not P.get("rot"):
         return ""
-    sun, yaw = sun_of(cfg), float(np.degrees(P["rot"][2]))
-    d = sun_turn(yaw, sun)
+    d, yaw = sun_seen(P["rot"], sun_of(cfg))
     jp, en = sun_words(d)
     wrote = bool((cfg.get("set") or {}).get("sun"))
     if wrote:
@@ -133,11 +138,66 @@ def tell_sun(cfg: dict, n: str, P: dict) -> str:
     return en if wrote else ""
 
 
-def bg_prompt(B: dict, has_style: bool, has_first: bool, light: str = "") -> str:
+APART = ("Some things of this place are painted separately on another layer and laid over this painting later: {what}. They are not in image 1. "
+         "Do not paint them, even if the words above or another image show them; paint the scenery that is seen where they would stand, complete and unbroken. "
+         "Their shadows on the floor and the walls in image 1 stay in the painting. ")
+FRONT = ("Image 1 is a 3D layout of only these things on a flat pure {g} background (plain colored shapes): {what}. Repaint them as finished hand-painted "
+         "background art for a hand-drawn Japanese TV anime (cel animation). LAYOUT: everything keeps exactly the same place, size, outline, camera "
+         "angle and perspective as in image 1, so that the painting lies exactly on top of image 1. Do not zoom, do not crop, do not move the camera. "
+         "Keep the background one flat pure {g} ({hex}) with no shadow, no gradient, no floor, no wall and no sky, and use no {g} on the things themselves. ")
+GAPS = ("The fence is open: every gap between its posts, rails and wires shows the same flat pure {g}. "
+        "Draw the wires as crisp, evenly spaced lines, as large as in image 1. ")
+
+
+def fg_words(items: list, names) -> str:
+    """分けて描く物を、渡す文に書く英語の言葉（柵は、金網か手すりか）"""
+    out = []
+    for nm in names:
+        it = next((i for i in items if i.get("name") == nm), {})
+        w = nm.replace("_", " ")
+        if it.get("type") == "fence":
+            w += " (a railing of posts and rails)" if not float(it.get("mesh", 0.1)) > 0 else " (a chain-link fence with its posts and rails)"
+        out.append(w)
+    return ", ".join(out)
+
+
+def fg_ground(F: dict, items: list) -> str:
+    """分けて描く物の地の色。書いていなければ、緑がかった物があるときだけマゼンタ"""
+    if F.get("ground"):
+        return F["ground"]
+    for it in items:
+        if it.get("name") in F.get("items", []):
+            h = (it.get("color") or ("#4f7d5e" if it.get("type") == "fence" else "#cccccc")).lstrip("#")
+            r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+            if g - max(r, b) > 12:
+                return "magenta"
+    return "green"
+
+
+def fg_prompt(F: dict, items: list, has_back: bool, has_style: bool, light: str = "") -> str:
+    g = fg_ground(F, items)
+    k = {"g": g, "hex": "#%02X%02X%02X" % GROUND[g]}
+    s = FRONT.format(what=fg_words(items, F["items"]), **k)
+    if any(i.get("type") == "fence" and i.get("name") in F["items"] for i in items):
+        s += GAPS.format(**k)
+    if light:
+        s += f"In image 1 the light comes {light}: paint the lit sides to match it. "
+    if has_back:
+        s += ("Image 2 is the finished painting of the rest of the same shot, which will lie behind. Match its light, its colors and its painting style; "
+              "do not copy anything that is in it. ")
+    elif has_style:
+        s += ("Image 2 shows the look to follow: the colors, the light, the time of day and the hand-painted style. Use only its look; "
+              "do not copy its composition or anything that is in it. ")
+    if F.get("say"):
+        s += F["say"].strip() + " "
+    return s + "No people, no characters, no animals, no new objects, no text, no letters, no logos, no border, no frame."
+
+
+def bg_prompt(B: dict, has_style: bool, has_first: bool, light: str = "", apart: str = "") -> str:
     n = 2
     s = ("Image 1 is a 3D layout render of one shot's background for a hand-drawn Japanese TV anime (cel animation). "
          "Repaint image 1 as the finished background painting of this shot. Keep the layout exactly: every object stays at the same "
-         "position, size and perspective; keep the horizon, the floor joint lines, the fence posts and rails, the walls, the building "
+         "position, size and perspective; keep the horizon, the floor joint lines, " + ("" if apart else "the fence posts and rails, ") + "the walls, the building "
          "edges and the far skyline exactly where they are in image 1, so the painting lines up with image 1 pixel for pixel. "
          "Keep the light of image 1: the same lit faces, shaded faces and cast shadows, warmed and softened like a painting. ")
     if light:
@@ -153,6 +213,8 @@ def bg_prompt(B: dict, has_style: bool, has_first: bool, light: str = "") -> str
         n += 1
     if B.get("say"):
         s += B["say"].strip() + " "
+    if apart:
+        s += APART.format(what=apart)
     s += ("There are no people, characters or animals in the painting. No text, no letters, no signs with letters, no logos. "
           "Keep the middle of the floor plain and uncluttered (the characters will be added there later). "
           "Fill the whole picture edge to edge; no border, no frame.")
@@ -217,14 +279,14 @@ def lines_over(lay: Path, img: Path, dst: Path, w: int = 1600) -> None:
     save_image(Image.fromarray(((im * 0.6 + 255 * 0.4) * (1 - k) + np.array([230, 30, 30], np.float32) * k).round().astype(np.uint8)), dst)
 
 
-def compare(bgd: Path, n: str, img: Path, sigs: dict, cam: dict, usage: dict | None = None) -> None:
-    """描けた絵 img を、下絵 <n>_layout.png と比べて、ずれと、重ねた図 <n>_paint_check.png を出す。
+def compare(bgd: Path, n: str, img: Path, sigs: dict, cam: dict, usage: dict | None = None, lay: Path | None = None) -> None:
+    """描けた絵 img を、下絵 <n>_layout.png（lay があれば、それ）と比べて、ずれと、重ねた図 <n>_paint_check.png を出す。
     Flow で描いて置いた絵も、置いたあとのはじめの 1 回で比べる（同じ絵なら、もう比べない）"""
     chk, pic, now = bgd / f"{n}_paint_check.json", bgd / f"{n}_paint_check.png", _file_sig(img)
     was = read_kept(chk)
     if was and not usage and ("img" not in was or _same_file(was["img"], img)):      # img のない控えは、前の版が描かせた絵のもの
         return
-    lay = bgd / f"{n}_layout.png"
+    lay = lay or bgd / f"{n}_layout.png"
     with Image.open(lay) as a, Image.open(img) as b:
         off, got, wide = off_by(b.size, a.size), shift(a, b), a.width
     lines_over(lay, img, pic)
@@ -295,18 +357,38 @@ def douga_seq(cfg: dict, out: Path, cuts=None) -> dict:
     return {k: sorted(v) for k, v in seq.items()}
 
 
+def fg_drawn(bg_dir: Path, name: str) -> Path | None:
+    """1 色の地の上に描いた、手前の層の絵 src/bg/<name>_fg_green（か _fg_magenta）.png / .jpg"""
+    return next((p for g in GROUND for ext in (".png", ".jpg") if (p := bg_dir / f"{name}_fg_{g}{ext}").exists()), None)
+
+
 def fg_image(bg_dir: Path, name: str) -> Path | None:
-    """手前の層の絵 src/bg/<name>_fg.png（透明度つき）。緑の上に描いた <name>_fg_green.png / .jpg があれば、抜いて作る"""
-    out = bg_dir / f"{name}_fg.png"
-    for ext in (".png", ".jpg"):
-        src = bg_dir / f"{name}_fg_green{ext}"
-        if src.exists() and not made_from(out, [src]):
-            from .greenkey import key_green, to_rgba
-            fg, a, _ = key_green(np.asarray(Image.open(src).convert("RGB")))
-            before = Before(bg_dir.parents[1])
-            save_made(to_rgba(fg, a), out, [src], before)
-            print(f"  {name}: 緑を抜いた（残した所 {a.mean() * 100:.1f}%）→ {out.name}")
+    """手前の層の絵 src/bg/<name>_fg.png（透明度つき）。1 色の地の上に描いた絵（fg_drawn）があれば、地を抜いて作る"""
+    out, src = bg_dir / f"{name}_fg.png", fg_drawn(bg_dir, name)
+    if src and not made_from(out, [src]):
+        from .greenkey import key_ground, to_rgba
+        g = src.stem.rsplit("_", 1)[1]
+        fg, a = key_ground(np.asarray(Image.open(src).convert("RGB")), g)
+        before = Before(bg_dir.parents[1])
+        save_made(to_rgba(fg, a), out, [src], before)
+        print(f"  {name}: {'緑' if g == 'green' else 'マゼンタ'}を抜いた（残した所 {a.mean() * 100:.1f}%）→ {out.name}")
     return out if out.exists() else None
+
+
+def tell_fences(n: str, slides: dict, W: int, layered: bool, apart, painted: bool, named) -> None:
+    """カメラが動くと、柵と、その奥の景色がずれて動くカットで、分けて描くようにすすめる（描かせる前に）"""
+    bad = {k: v for k, v in (slides or {}).items() if v >= W * SLIDE and k not in apart}
+    if not bad or layered:
+        return
+    ks = list(bad)
+    print(f"  ⚠ {n}: カメラが動くと、柵（{'・'.join(ks)}）の向こうの景色が、柵に対して 最大 {max(bad.values()):.0f} px ずれて動きます。1 枚の絵に一緒に描くと、"
+          "柵や景色が二重に見えます。")
+    bare = [k for k in ks if k not in named]
+    if bare:
+        print(f"    set.items の柵（{'・'.join(bare)}）に \"name\" を付けてください（どの柵かを、fg に名前で書きます）")
+    line = json.dumps({n: {"items": ks}}, ensure_ascii=False)
+    print(f"    previz.bg に \"fg\": {line} を書くと、「柵のない背景」と「柵だけ」の 2 枚を頼む形になり、別々に動きます"
+          + ("（もう描いた絵を使うなら、celkit split で 2 層に分けて、bg の layers に書きます）" if painted else ""))
 
 
 def drawn_front(fg_png: Path, P: dict, cut: dict, W: int, H: int, plate_png: Path, out: Path) -> None:
@@ -897,7 +979,8 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
     known = list(dict.fromkeys([c["name"] for c in cfg.get("cuts") or []] + list(pans)))
     must_know(only, known, what="previz の cuts と bg の pans ")
     rooms = list(B.get("rooms") or {})                 # 部屋の絵の名前（<部屋>_<絵>）は、部屋の絵を数えたあとで確かめる（previz_room）
-    must_know([n for n in redo or [] if not any(n.startswith(f"{r}_") for r in rooms)], [*known, *(f"{r}_<絵>" for r in rooms)], "--redo", "背景の名前")
+    must_know([n for n in redo or [] if not any(n.startswith(f"{r}_") for r in rooms)],
+              [*known, *(f"{n}_fg" for n in B.get("fg") or {}), *(f"{r}_<絵>" for r in rooms)], "--redo", "背景の名前")
     B = {**B, "pans": {k: v for k, v in pans.items() if not only or k in only}}
     same = [c["name"] for c in cfg.get("cuts") or [] if c["name"] in pans]
     if same:                                           # 同じ名前だと、下絵 <名前>_layout.png を互いに上書きする
@@ -923,18 +1006,31 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
     cards = [i for i in S.get("items", []) if i.get("type") == "card"]   # 板は下絵に写らないので、下絵の印に入れない
     shape = {"set": {**S, "items": [i for i in S.get("items", []) if i.get("type") != "card"]}, "size": [W, H], "layout_size": lsize}
     nest_shape = {c: [{k: v for k, v in x.items() if k in ("u", "from", "until", "max_over")} for x in L] for c, L in B.get("nest", {}).items()}
-    lsig = _sig({**shape, "cuts": cuts, "margins": B.get("margins", {}), "nest": nest_shape,
-                 **({"paint": B["paint"]} if B.get("paint") else {})})
+    items = [i for i in S.get("items", []) if not i.get("cel")]
+    fences = [i.get("name") for i in items if i.get("type") == "fence"]
+    layered = B.get("layers") or {}
+    FG = {c["name"]: F for c in cuts if (F := (B.get("fg") or {}).get(c["name"])) and F.get("items") and not layered.get(c["name"])}
+    for n, F in FG.items():
+        lost = [x for x in F["items"] if x not in [i.get("name") for i in [*items, *F.get("extra", [])]]]
+        if lost and n in names:
+            print(f"  ⚠ {n}: fg の items の {'・'.join(lost)} は、set.items に、その name の物がありません（写りません）")
+        if F.get("ground", "green") not in GROUND:
+            raise SystemExit(f"{n}: fg の \"ground\" は green か magenta です")
+    apart = {n: v for n, F in FG.items() if (v := [x for x in F["items"] if x in fences])}      # 別の絵に描く柵。背景の絵には、柵の奥まで入れる
+    plan = {**shape, "cuts": cuts, "margins": B.get("margins", {}), "nest": nest_shape, **({"paint": B["paint"]} if B.get("paint") else {})}
+    psig = _sig(plan)
+    lsig = _sig({**plan, "apart": apart}) if apart else psig
     ssig = _sig(shape)   # 場所の形だけの印（描いた背景が古いかは、これと paint カメラで決める。カットを足しても古くならない）
     meta_p = bgd / "layout.json"
     meta = read_kept(meta_p, need=("sig", "cuts"))
     keys = [c["name"] for c in cuts] + [f"{c['name']}_n{k}" for c in cuts for k in range(len(B.get("nest", {}).get(c["name"], [])))]
-    if meta.get("sig") != lsig or lacking(bgd / f"{n}_layout.png" for n in keys):
+    if meta.get("sig") != lsig or lacking(bgd / f"{n}_layout.png" for n in keys) or fences and "fences" not in meta:
         print(f"[previz --bg] 場所の形を Blender に組んで、カットごとの下絵を写す（{len(cuts)} カット）")
         unmark(meta_p)                                 # 写しているとちゅうで止まったら、次に写し直す
-        run_blender({**base, "mode": "layout", "out": str(bgd), "only": None, "layout_size": lsize}, bgd, "job_bg_layout.json", TOOL)
+        run_blender({**base, "mode": "layout", "out": str(bgd), "only": None, "layout_size": lsize, "fences_apart": apart}, bgd, "job_bg_layout.json", TOOL)
         must_have([bgd / f"{n}_layout.png" for n in keys], "カットの下絵")
-        meta = {"sig": lsig, "cuts": {n: read_kept(bgd / f"{n}_paint.json", "もう一度動かしてください", need=("over", "frames")) for n in keys}}
+        meta = {"sig": lsig, "cuts": {n: read_kept(bgd / f"{n}_paint.json", "もう一度動かしてください", need=("over", "frames")) for n in keys},
+                "fences": read_kept(bgd / "fences.json")}
         write_json(meta_p, meta)
         for n in keys:
             frames_overlay(bgd / f"{n}_layout.png", meta["cuts"][n], bgd / f"{n}_layout_frames.png")
@@ -951,6 +1047,34 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
     raw_dir = art / "src" / "draw" / "raw"
     bg_dir = art / "src" / "bg"
     bg_dir.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        tell_fences(n, (meta.get("fences") or {}).get(n), W, n in layered, apart.get(n, []), (bg_dir / f"{n}.png").exists(), fences)
+
+    def undrawn(n):                                    # 分けて描く物（fg）の絵が、まだない
+        return n in FG and not fg_drawn(bg_dir, n) and not (bg_dir / f"{n}_fg.png").exists()
+
+    # 分けて描くカットの下絵（その物を抜いた背景 <カット>_bg_layout.png と、その物だけを 1 色の地に置いた <カット>_fg_layout.png）
+    sigs = {n: _sig([meta["cuts"][n], shape, F["items"], F.get("keep"), fg_ground(F, items)]) for n, F in FG.items()}
+    split = {n: (bgd / f"{n}_bg_layout.png", bgd / f"{n}_fg_layout.png") for n in FG}
+    was_apart = meta.get("apart") or {}
+    want = [n for n in names if n in FG and (undrawn(n) or not (bg_dir / f"{n}.png").exists() or {n, f"{n}_fg"} & set(redo or []))
+            and (was_apart.get(n) != sigs[n] or lacking(split[n]))]
+    if want:
+        print(f"[previz --bg] 分けて描く下絵を写す（{', '.join(want)}）")
+        run_blender({**base, "mode": "apart", "out": str(bgd), "only": None, "layout_size": lsize,
+                     "apart": {n: {"cam": meta["cuts"][n], "items": FG[n]["items"], "keep": FG[n].get("keep", [])} for n in want}}, bgd, "job_bg_apart.json", TOOL)
+        for n in want:
+            must_have([split[n][0], bgd / f"{n}_fg_alpha.png"], "分けて描く下絵")
+            with Image.open(bgd / f"{n}_fg_alpha.png") as im:
+                flat = Image.new("RGBA", im.size, (*GROUND[fg_ground(FG[n], items)], 255))
+                save_image(Image.alpha_composite(flat, im.convert("RGBA")).convert("RGB"), split[n][1])
+            was_apart = {**was_apart, n: sigs[n]}
+            print(f"  {n}: {'・'.join(FG[n]['items'])}のない背景 → {split[n][0]}、それだけの下絵 → {split[n][1]}")
+        meta = {**meta, "apart": was_apart}
+        write_json(meta_p, meta)
+
+    def lay_of(n):                                     # 背景の絵 n を比べる下絵
+        return split[n][0] if n in FG and was_apart.get(n) == sigs[n] and not lacking(split[n]) else None
     style = (art / B["style"]) if B.get("style") else None
     if style is not None and not style.exists():
         raise SystemExit(f"見本の絵がありません: {style}")
@@ -959,27 +1083,61 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
         from . import nb3 as NB
         raw_dir.mkdir(parents=True, exist_ok=True)
         todo = [n for n in names if redo and n in redo or not (raw_dir / f"bg_{n}_4k.png").exists()]
-        if not todo:
+        fgs = [n for n in names if undrawn(n) or redo and f"{n}_fg" in redo]
+        if not todo and not fgs:
             print("  描いた背景はもうある（描き直すときは --redo カット）")
         total, before = 0.0, Before(art)
+
+        def hand(kd, ims, prompt):                     # 渡す絵と文を置く（--dry）
+            kd.mkdir(parents=True, exist_ok=True)
+            for i, im in enumerate(ims, 1):
+                im.save(kd / f"image{i}.png")
+            (kd / "prompt.txt").write_text(prompt, encoding="utf-8")
+
+        def paint_fg(n):                               # 分けて描く物だけを、1 色の地に描かせる
+            if down["why"]:
+                return
+            F, back = FG[n], bg_dir / f"{n}.png"
+            what, to = "・".join(F["items"]), bg_dir / f"{n}_fg_{fg_ground(F, items)}.png"
+            look = back if back.exists() else style
+            ims = [Image.open(split[n][1]).convert("RGB")] + ([Image.open(look).convert("RGB")] if look is not None else [])
+            prompt = fg_prompt(F, items, look == back, look is not None, light[n])
+            if dry:
+                kd = art / "src" / "draw" / "nb3" / f"bg_{n}_fg"
+                hand(kd, ims, prompt)
+                print(f"  {n}: {what}だけの絵に渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
+                print(f"    描けたら {to} に置いて、もう一度 --bg（地の色は抜いて、別々に動かします）")
+                if look != back:
+                    print(f"    先に、{what}のない背景を描いて {back} に置いてから、もう一度 --bg --nb3 --dry を動かすと、その背景が見本に加わり、光と色がそろいます")
+                return
+            print(f"  {n}: {what}だけの絵を Nano Banana 3 に描かせる（{B.get('size', '4K')}）…", flush=True)
+            try:
+                got, usage = NB.generate(prompt, [NB.png_bytes(im) for im in ims], size=B.get("size", "4K"), aspect=NB.nearest_aspect(W, H), thinking="high")
+            except SystemExit as e:
+                down["why"] = str(e)
+                print(f"  ✗ {n}: {what}だけの絵を描けなかった（{e}）")
+                return
+            im = got[-1].convert("RGB")
+            before.image(im, raw_dir / f"bg_{n}_fg_4k.png", prompt)
+            before.image(im, to)
+            print(f"  {n}: {what} {im.width}×{im.height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル → {to}")
+            return usage["dollars"]
 
         def paint(n):
             if down["why"]:
                 return
             has_first = n != first and (bg_dir / f"{first}.png").exists()
-            ims = [Image.open(bgd / f"{n}_layout.png").convert("RGB")]
+            ims = [Image.open(lay_of(n) or bgd / f"{n}_layout.png").convert("RGB")]
             if style is not None:
                 ims.append(Image.open(style).convert("RGB"))
             if has_first:
                 ims.append(Image.open(bg_dir / f"{first}.png").convert("RGB"))
-            prompt = bg_prompt(B, style is not None, has_first, light[n])
+            out_of = [x for x in FG[n]["items"] if x not in FG[n].get("keep", [])] if n in FG else []
+            prompt = bg_prompt(B, style is not None, has_first, light[n], fg_words(items, out_of))
             if dry:
                 kd = art / "src" / "draw" / "nb3" / f"bg_{n}"
-                kd.mkdir(parents=True, exist_ok=True)
-                for i, im in enumerate(ims, 1):
-                    im.save(kd / f"image{i}.png")
-                (kd / "prompt.txt").write_text(prompt, encoding="utf-8")
-                print(f"  {n}: 渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
+                hand(kd, ims, prompt)
+                print(f"  {n}: {'・'.join(out_of) + 'のない背景に' if out_of else ''}渡す絵 {len(ims)} 枚と文 → {kd}（{in_order(kd)}）")
                 print(f"    描けたら {bg_dir / f'{n}.png'} に置いて、もう一度 --bg（下絵とのずれも見ます）")
                 if n != first and not has_first:
                     print(f"    先に描くカット {first}（bg.first）の絵がまだないので、色と形をそろえる見本は入っていません。"
@@ -998,7 +1156,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
             before.image(im, raw, prompt)
             before.image(im, bg_dir / f"{n}.png")
             print(f"  {n}: {im.width}×{im.height}、{usage['seconds']} 秒、およそ {usage['dollars']:.2f} ドル")
-            compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, meta["cuts"][n], usage)
+            compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, meta["cuts"][n], usage, lay_of(n))
             return usage["dollars"]
 
         if first in todo:
@@ -1007,6 +1165,9 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
         if rest and not down["why"]:
             with ThreadPoolExecutor(max(1, jobs)) as ex:
                 total += sum(x or 0.0 for x in ex.map(paint, rest))
+        if fgs and not down["why"]:                    # 背景を見本に渡すので、背景のあとに描かせる
+            with ThreadPoolExecutor(1 if dry else max(1, jobs)) as ex:
+                total += sum(x or 0.0 for x in ex.map(paint_fg, fgs))
         if total:
             print(f"  この回でかかったお金 およそ {total:.2f} ドル")
         if dry:
@@ -1024,7 +1185,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
     paints, stale, files = {}, [], {}
     for n in have:
         P = meta["cuts"][n]
-        compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, P)
+        compare(bgd, n, bg_dir / f"{n}.png", {"layout_sig": lsig, "set_sig": ssig}, P, lay=lay_of(n))
         C = read_kept(bgd / f"{n}_paint_check.json")
         if C:
             old = (C.get("set_sig") != ssig or C.get("paint_cam") != paint_cam(P)) if "paint_cam" in C else C.get("layout_sig") != lsig
@@ -1062,7 +1223,12 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
                                          "fg": _file_sig(Path(x["fg"])) if x.get("fg") else None} for x in nests]}
         F = (B.get("fg") or {}).get(n)   # 手前の層（太鼓など。描いた物を背景から外して、太らせた形に映す）
         fimg = fg_image(bg_dir, n) if F else None
+        if n in apart and not fimg:
+            print(f"  ⚠ {n}: {'・'.join(FG[n]['items'])}だけの絵（{bg_dir / (n + '_fg_' + fg_ground(F, items) + '.png')}）がまだないので、写しに入りません。"
+                  "渡す絵と文は --bg --nb3 --dry で出ます")
         if F and fimg and not Ly:
+            if lay_of(n) and (src := fg_drawn(bg_dir, n)):
+                compare(bgd, f"{n}_fg", src, {"layout_sig": lsig, "set_sig": ssig}, P)
             paints[n]["fg"] = {**F, "image": str(fimg)}
             extra = {**extra, "fg": {**F, "img": _file_sig(fimg)}}
         inset = nests if not Ly else []                # 入れ子の絵が受け持つコマは、もとの絵の引きのばしに数えない
@@ -1073,7 +1239,7 @@ def make(scene: Path, only, redo, nb3: bool, dry: bool, jobs: int, down: dict) -
             small = tell_small(f, up, more="寄る所だけを別に描くか（bg の nest）、カメラの寄りを小さくしてください")
             if small:
                 print(f"  {small}")
-        s = {"img": _file_sig(bg_dir / f"{n}.png"), "cam": P, "lsig": lsig, **extra, **({"ver": PLATES_VER} if extra.get("fg") else {})}
+        s = {"img": _file_sig(bg_dir / f"{n}.png"), "cam": P, "lsig": psig, **extra, **({"ver": PLATES_VER} if extra.get("fg") else {})}
         want_front = bool(F and fimg and not Ly and F.get("front"))
         files[n] = plate_files(bgd, next(c for c in cuts if c["name"] == n), fps, want_front)
         if not _same_sig(pl.get(n), s) or lacking(files[n]):

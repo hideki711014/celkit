@@ -8,6 +8,7 @@
   python -m celkit film    <場面フォルダ> [--dry --only カット --scale 0.5 --frames 40-60 --plain]  描いた絵と背景だけで撮る（Blender は要らない。art.json の film の露出の表で、溜め・おばけ・沈み・集中線・黒コマ・反転を入れてつなぐ）
   python -m celkit bgguide <場面フォルダ> [--only 層 --redo 層 --nb3]  カメラの動きから、背景を描く範囲・要る px・画像 AI に渡す文を出す。描けた絵の置き方も出す（無料。--nb3 で描かせるとお金がかかる）
   python -m celkit voicecut <音のファイル> [--split --gap 0.1]  まとめて録った（作った）声を、台詞ごとの秒に分ける（コマに置くため。--split で、先に声だけを抜き出す）
+  python -m celkit cells   <紙> --grid 3x2 --names a b c [--out フォルダ]  何枚も並べた紙を、ます目のまま切り分ける（足や頭でそろえられない、動物・小道具・煙・大きな寄りに。無料）
   python -m celkit previz  <場面フォルダ> --bg [--nb3 --dry --only カット --redo カット]  プリビズのカメラに合う背景（場所の形の下絵 → Nano Banana 3 が描く → 形に映して 1 コマずつ写す。人のまわりを回るカメラは previz.bg.rooms）
   python -m celkit previz  <場面フォルダ> --inbetween [--nb3 --dry --only 原画-原画 --redo 原画-原画 --jobs 2]  原画の間（中割り）を、プリビズどおりの割りで描かせる
   python -m celkit draw    <場面フォルダ> [--dry --only 名前 --redo 人_ポーズ --place --clean --nb3 --jobs 2 --retry 1 --check]  原画と中割りを描かせる（art.json の poses[].draw。中割りの紙は --nb3 で Nano Banana 3）
@@ -43,7 +44,7 @@ def main(argv=None):
         chara_main(args[1:])
         return
     p = argparse.ArgumentParser(prog="celkit", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("cmd", choices=["doctor", "demo", "previz", "bgguide", "draw", "puppet", "art", "voice", "lipsync", "render", "all", "contact", "facecrops", "cutout", "faces", "split", "lights", "stills", "play", "live", "vowels", "narrate", "film", "voicecut", "chara"])
+    p.add_argument("cmd", choices=["doctor", "demo", "previz", "bgguide", "draw", "puppet", "art", "voice", "lipsync", "render", "all", "contact", "facecrops", "cutout", "faces", "split", "lights", "stills", "play", "live", "vowels", "narrate", "film", "voicecut", "cells", "chara"])
     p.add_argument("scene", nargs="?", help="場面のフォルダ（contact は mp4、play は場面をまとめたフォルダでもよい。doctor・demo は要らない）")
     p.add_argument("--force", action="store_true", help="voice: 同じ台詞も作り直す")
     p.add_argument("--from", dest="t0", type=float, default=None, help="render: ここ（秒）から書き出す。contact: ここから並べる（48 コマまでなら 1 コマずつ全部）")
@@ -57,7 +58,7 @@ def main(argv=None):
     p.add_argument("--dry", action="store_true", help="draw・cutout・faces・split: 描かずに、次に描く絵（指示）を出す。previz: Blender を動かさずに、カットとカメラだけ出す。film: 確かめるためのコマだけ出す")
     p.add_argument("--only", nargs="+", default=None, help="draw: このポーズだけ描く。cutout・faces・split: この名前だけ。bgguide: この層だけ。previz・film: このカットだけ")
     p.add_argument("--redo", nargs="+", default=None, help="draw: 描き直す絵（人_ポーズ。例 neko_look）。cutout: 切り抜き直す名前。faces: 名前.キー（例 hikari_mouth.A）。split: 分け直す名前。bgguide: 描き直す背景の層")
-    p.add_argument("--frames", default=None, metavar="40-60", help="film・previz --edit: 動画を書き出さずに、このコマだけを 1 枚に並べる（48 コマまでは 1 コマずつ。--only でカットを 1 つ選べば、そのカットの中の番号。書かなければ、つないだ 1 本の通しの番号）")
+    p.add_argument("--frames", default=None, metavar="40-60", help="film・previz --edit: 動画を書き出さずに、このコマだけを 1 枚に並べる（48 コマまでは 1 コマずつ。0-191:24 なら 24 コマおき。--only でカットを 1 つ選べば、そのカットの中の番号。書かなければ、つないだ 1 本の通しの番号）")
     p.add_argument("--jobs", type=int, default=2, help="draw・cutout: 同時に描く枚数")
     p.add_argument("--place", action="store_true", help="draw・previz --keys・previz --inbetween: 描かずに、もう描けた絵（src/draw/raw/）だけを置き直す・切り分ける（Google Flow で描いた絵を置いたとき、lock や色の直しを変えたとき）")
     p.add_argument("--retry", type=int, default=1, help="draw: 中割りがねらった位置からずれていたら、描き直す回数")
@@ -73,6 +74,8 @@ def main(argv=None):
     p.add_argument("--no-open", action="store_true", help="play・live: ブラウザを開かない")
     p.add_argument("--fake", action="store_true", help="live: Gemini につながず、借りた場面の台詞の声と決めた命令の並びを流す（仕組みの見直し用）")
     p.add_argument("--record", action="store_true", help="live: 返事の声と文字起こしを、フォルダの rec/ に残す（vowels の見本や、口の見直しに使う）")
+    p.add_argument("--grid", default=None, metavar="3x2", help="cells: 紙に並んだ絵の、横の数x縦の数")
+    p.add_argument("--names", nargs="+", default=None, help="cells: 切り分けた絵の名前。左上から右へ、次に下の段の順（何も描いていないます目は -）")
     p.add_argument("--plain", action="store_true", help="film・previz --edit: 撮影の仕上げ（差し込む光・にじみ・ボケ）を入れずに撮る（設定は書いたままでよい。名前に .plain が付くので、入れた版と見比べられる）")
     p.add_argument("--compose", action="store_true", help="narrate: 声・口パク・人の書き出しはせずに、解説の画面と重ねるところだけやり直す")
     p.add_argument("--split", action="store_true", help="voicecut: 効果音や音楽がまざった音から、先に声だけを抜き出す（Demucs を自分で入れておく）")
@@ -101,7 +104,7 @@ def main(argv=None):
     if not a.scene:
         p.error(f"{a.cmd} には場面のフォルダ（contact は mp4）を渡してください")
     target = Path(a.scene).resolve()   # Blender は別のフォルダで動くので、場面はフルパスで渡す
-    if a.cmd in ("contact", "voicecut"):
+    if a.cmd in ("contact", "voicecut", "cells"):
         if a.cmd == "contact" and target.is_dir():   # 場面のフォルダなら、その場面を書き出した mp4 を並べる
             made = sorted((target / "build").glob("*.mp4"), key=lambda p: (p.stem != target.name, -p.stat().st_mtime))
             if not made:
@@ -110,7 +113,7 @@ def main(argv=None):
             a.scene = str(target)
             print(f"  {target} を並べます")
         elif target.is_dir():
-            raise SystemExit(f"{target} はフォルダです。voicecut には、音のファイルを渡してください")
+            raise SystemExit(f"{target} はフォルダです。{a.cmd} には、{'絵を並べた紙' if a.cmd == 'cells' else '音'}のファイルを渡してください")
         if not target.is_file():
             raise SystemExit(f"{target} がありません")
     elif a.cmd == "narrate":
@@ -120,7 +123,7 @@ def main(argv=None):
           and not (a.cmd in ("split", "art", "draw", "bgguide", "lights", "cutout", "faces", "facecrops", "puppet") and (target / "art" / "art.json").is_file())):   # art/art.json だけを読む命令は、scene.json を書く前（絵だけ先に用意するとき、film で撮るとき）にも使う
         raise SystemExit(f"{target} は場面のフォルダではありません（scene.json がありません）")
 
-    if a.cmd not in ("contact", "voicecut", "narrate", "vowels"):       # 書きまちがいの名前は、何も起きないまま無視されるので、始めに知らせる
+    if a.cmd not in ("contact", "voicecut", "cells", "narrate", "vowels"):       # 書きまちがいの名前は、何も起きないまま無視されるので、始めに知らせる
         from .checks import tell_names
         tell_names(target)
 
@@ -152,6 +155,10 @@ def main(argv=None):
     if a.cmd == "voicecut":
         from . import voicecut
         voicecut.run(target, split=a.split, gap=a.gap)
+        return
+    if a.cmd == "cells":
+        from . import cells
+        cells.run(target, grid=a.grid, names=a.names, out=a.out)
         return
     if a.cmd == "previz":
         from . import previz

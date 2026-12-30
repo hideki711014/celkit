@@ -93,6 +93,14 @@ def key_green(rgb: np.ndarray, t0: float = T0, t1: float = T1, bg: np.ndarray | 
     return fg, a, bg
 
 
+def key_ground(rgb: np.ndarray, ground: str = "green") -> tuple[np.ndarray, np.ndarray]:
+    """1 色の地（green か magenta）の上に描いた絵 → (色, 透明度 0〜1)。色を反対にすると、マゼンタは緑になる"""
+    if ground == "green":
+        return key_green(rgb)[:2]
+    fg, a, _ = key_green(255 - rgb, flip=True)
+    return 255 - fg, a
+
+
 def _bleed(c: np.ndarray, al: np.ndarray) -> np.ndarray:
     """透明な所の色を、近くの絵の色で埋める（拡大・なめらかな補間で、縁に透明な所の色がにじまないように）"""
     hole = al < 1 / 255

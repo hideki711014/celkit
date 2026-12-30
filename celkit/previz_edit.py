@@ -24,6 +24,7 @@ art.json の previz.edit:
       "fx": [...],                                撮影の効果（下）
       "sfx": [{"at": "k05", "file": "builtin:taiko", "gain": 1.0}],  音（celkit/sfx.py の builtin か、場面フォルダの音声）
           音声ファイルには start・dur・fade_in・fade_out・gain_db・env [[秒, dB]]・lowpass [[秒, Hz]] も書ける（48 kHz のステレオで混ぜる。_sfx_clip）。
+          {"at": "steps", "file": "builtin:step", "gain": 0.8} は足音。previz の steps で歩かせた人の、足の着くコマごとに鳴る（強く着く足ほど大きく）
           "align": "voice" は声の立ち上がりを at のコマの頭に合わせる。"level": -20 は鳴っている所の大きさをそろえる。"loop": true は dur までくり返す
       "book": {"image": "src/draw/c3_desk.png", "at": 0, "arms": "src/draw/{}_arm.png", "arms_for": ["k01", "k02"]},
           主の人より手前にある机など（0〜255 の濃さか、1 色の地に「机だけ残して」描かせた絵。絵の台紙と同じ大きさ、at のコマのカメラ）。人はその後ろに入る。
@@ -677,6 +678,11 @@ class CutEditor:
         jobs = {j[1]: j for who, fr in pics for i in frames if self.frames[i] not in COVER for j in [cel_job(self, fr[i], who)]}
         return {made: j for made, j in jobs.items() if not has_made(made, [j[0]], mix_how(j[2]))}
 
+    def ends(self) -> tuple[int, int] | None:
+        """つなぎ目で見る、はじめと終わりのコマ（白コマ・黒コマは飛ばす。それしかないカットは None）"""
+        ks = [i for i, nm in enumerate(self.frames) if nm not in COVER]
+        return (ks[0], ks[-1]) if ks else None
+
     def stills(self) -> list[int]:
         """決めるためのコマ（--dry）: はじめ・真ん中・終わりと、画面動のコマ"""
         return sorted({0, self.n // 2, self.n - 1} | set(self.shake))
@@ -1294,12 +1300,13 @@ def _chopped(s: np.ndarray, at: int) -> bool:
     return bool(r.max() > 0 and (r[min(len(r) - 1, at // w)] > r.max() * 10 ** (-30 / 20) or r[at // w:].max(initial=0) > r.max() * 10 ** (-14 / 20)))
 
 
-def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, whole: bool = True) -> Path:
+def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, whole: bool = True, loud: float | None = None) -> Path:
     """音（events）を混ぜて動画に付ける（48 kHz のステレオ）。events がなければ無音を付ける。video は途中の動画で、済んだら消す。
     align が "voice" の音は、声の立ち上がりを時刻に合わせ、置いた所を表示する（カットの終わりを越えたら知らせる）。
     whole: 作品の全部か。一部だけ（--only・見比べの案）なら、終わりで音が切れても、終わりより後に始まっても知らせない
-    （全部をつなげば、次のカットで鳴る音なので）"""
+    （全部をつなげば、次のカットで鳴る音なので）。loud: 全体の音の大きさ（LUFS）。書いてあれば、そろえる（celkit/loudness.py）"""
     import soundfile as sf
+    from . import loudness
     from .render import write_movie
     from .sfx import lost
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1328,10 +1335,7 @@ def _mux(video: Path, events: list[dict], dur: float, scene: Path, out: Path, wh
             b = min(len(y), a + len(s))
             y[a:b] += s[: b - a]
     y = y[: int(round(dur * SR_OUT))]
-    pk = np.abs(y).max()
-    if pk > 0.98:
-        print(f"  音: いちばん大きい所が {20 * np.log10(pk):+.1f} dB → 全体を {20 * np.log10(0.98 / pk):.1f} dB 下げた")
-        y *= 0.98 / pk
+    y = loudness.finish(y, loud, whole)
     wav = out.with_name(f"_{out.stem}_{os.getpid()}.wav")      # 途中の音。同じ名前の音のファイルを消さないように
     try:
         sf.write(wav, y.astype(np.float32), SR_OUT, subtype="PCM_24")
@@ -1497,6 +1501,7 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
     E = cfg.get("edit")
     if not E:
         raise SystemExit("art.json の previz に \"edit\"（露出の表と撮影の効果）がありません（書き方は celkit/previz_edit.py の先頭）")
+    checks.values(E, {"loudness": checks.LOUDNESS}, "previz の edit")
     art = scene / "art"
     out = art / "src" / "previz"
     ed = out / "edit"
@@ -1701,29 +1706,51 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
     if not names:
         print(f"  {'・'.join(only)} は edit の film に入れていないので、つないだ 1 本は作りません")
         return
+    from . import contact
+    pos, ends, blank = [i for i, nm in enumerate(film) if not only or nm in only], [], set()      # つなぎ目の一覧（contact.joins）に並べる、カットごとの始まりと終わり
+    lone = f"{picked(names) if only else ''}{tail}"
     if dry:
-        for nm in names:
+        at, away = 0, []
+        for q, nm in zip(pos, names):
             if (E.get("cuts") or {}).get(nm, {}).get("follow"):
+                away.append(nm)
+                at += _length(cfg, E, cuts, out / "bg", nm, True)
                 continue
             e = editor(nm)
             checks.tell_head(nm, e.head_tops(), "描いた", HEAD_FIX)
-            for i in e.stills():
-                Image.fromarray((e.frame(i) * 255 + 0.5).astype(np.uint8)).save(ed / f"still_{nm}_{i:03d}{tail}.png")
+            see, got = e.ends(), {}
+            for i in sorted({*e.stills(), *(see or ())}):
+                px = (e.frame(i) * 255 + 0.5).astype(np.uint8)
+                Image.fromarray(px).save(ed / f"still_{nm}_{i:03d}{tail}.png")
+                if i in (see or ()):
+                    got[i] = (i, at + i, contact.small(px))
+            if see:
+                ends.append((q, nm, got[see[0]], got[see[1]]))
+            else:
+                blank.add(q)
             sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
+            at += e.n
+        contact.joins(contact.pair_up(ends, blank), fps, ed / f"joins{lone}.jpg")
+        if away and len(names) > 1:
+            print(f"    （層を流すカット {'・'.join(dict.fromkeys(away))} の前後は、--dry を付けずに書き出したときに並べます）")
         print(f"  決めるためのコマ → {ed}")
         return
     tmp = ed / "_edit.mp4"
     t0, events, total, lum = 0.0, [], 0, []
     with Frames(tmp, W, H, fps) as pr:
-        for nm in names:
+        for q, nm in zip(pos, names):
             sp = (E.get("cuts") or {}).get(nm) or {}
             if sp.get("follow"):
-                k, step = 0, Steps(nm, len(read_kept(out / "bg" / f"{sp['follow']}_follow.json").get("travel") or []))
+                k, step, first, px = 0, Steps(nm, len(read_kept(out / "bg" / f"{sp['follow']}_follow.json").get("travel") or [])), None, None
                 for fr in follow_iter(nm):
                     step(k)
                     lum.append(EF.luma(fr))
-                    pr.add((fr * 255 + 0.5).astype(np.uint8))
+                    px = (fr * 255 + 0.5).astype(np.uint8)
+                    first = px if first is None else first
+                    pr.add(px)
                     k += 1
+                if k:
+                    ends.append((q, nm, (0, total, contact.small(first)), (k - 1, total + k - 1, contact.small(px))))
                 for s in sp.get("sfx", []):
                     if not is_num(s["at"]):
                         raise SystemExit(f"{nm}: 層を流すカットの sfx の at は、コマ番号（数）で書いてください（いまは {s['at']}）")
@@ -1732,9 +1759,16 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
             else:
                 e = editor(nm)
                 checks.tell_head(nm, e.head_tops(), "描いた", HEAD_FIX)
-                for light, px in shoot(e, nm):
+                see, got = e.ends(), {}
+                for i, (light, px) in enumerate(shoot(e, nm)):
                     lum.append(light)
                     pr.add(px)
+                    if i in (see or ()):
+                        got[i] = (i, total + i, contact.small(px))
+                if see:
+                    ends.append((q, nm, got[see[0]], got[see[1]]))
+                else:
+                    blank.add(q)
                 events += e.sfx_events(t0)
                 sheet_chart([(nm, e.frames)], nm, 1920, 300).save(ed / f"sheet_{nm}.png")
                 k = e.n
@@ -1742,5 +1776,6 @@ def run(scene: Path, only=None, dry: bool = False, frames: str | None = None, ou
             t0 += k / fps
             total += k
     EF.print_flashes(lum, fps)
-    final = _mux(tmp, events, total / fps, scene, ed / f"edit{picked(names) if only else ''}{tail}.mp4", whole=not only)        # 選んだカットだけの動画で、つないだ 1 本を消さない
+    contact.joins(contact.pair_up(ends, blank), fps, ed / f"joins{lone}.jpg")
+    final = _mux(tmp, events, total / fps, scene, ed / f"edit{lone}.mp4", whole=not only, loud=E.get("loudness"))        # 選んだカットだけの動画で、つないだ 1 本を消さない
     print(f"  つないだ 1 本 → {final}（{total} コマ、{total / fps:.2f} 秒）")

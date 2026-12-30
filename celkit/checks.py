@@ -19,7 +19,8 @@ from typing import Callable, NamedTuple
 from .util import is_num, strip_comments
 
 HOLD = 0.5            # 秒。同じ絵がこれより長く続けば「止め」とみる（24 コマなら 12 コマ）
-ROUGH = 4 / 24        # 秒。動く間の 1 枚の平均がこれより長ければ粗い（24 コマなら 4 コマ打ちより粗い）
+ROUGH = 4 / 24        # 秒。動く間の 1 枚の平均がこれ以上なら粗い（24 コマなら 4 コマ打ちから）
+SLOW = 6 / 24         # 秒。動きのはじめと終わりで、ゆっくり見せる絵の長さ（溜めと、収まり）
 RUSH = 2.5 / 24       # 秒。走り・跳びは、1 枚の平均がこれより長ければ知らせる（24 コマなら 3 コマ打ち）
 TURN = 10.0           # 度。同じ絵を見せている間に、カメラが人のまわりをこれより回れば、床や壁と合わなくなる
 TURN_OK = 5.0         # 度。1 枚で回ってよい目安
@@ -48,9 +49,9 @@ KNOWN = {
     "draw.moves": _w("guide grid names say prompt align ends ref refs clean head marks copy"),
     "draw.cycles": _w("count perSheet sheets facing guide prompt from head swing step holds glue puppet details names ease size quality move foot_y head_top head_x height"),
     "draw.between": _w("from to n at names moves hint ease blink mid head lock"),
-    "film": _w("size fps order cuts sound light bloom"),
+    "film": _w("size fps order cuts sound loudness light bloom"),
     "film.cut": _w("frames bg bg_gain layers zoom zoom_at fx sfx light bloom"),
-    "film.layer": _w("name file sheet width at arms arms_for book path angle pivot solid on tip follow limb bend loop blur"),
+    "film.layer": _w("name file sheet width at arms arms_for book path angle alpha blend pivot solid on tip follow limb bend loop blur mix_key"),
     "film.layer.blur": _w("r shine area"),
     "film.bg": _w("file width at blur"),
     "light": _w("at color strength size rays sway"),
@@ -65,7 +66,7 @@ KNOWN = {
     "previz.bg": _w("say style size rooms cuts set first layers layout_size margins nest fg paint pans"),
     "previz.draw": _w("""name who pronoun model trails prompt action notes trail_at camera_words size aspects clean_prompt"""),
     "previz.props": _w("bone length radius grip tilt grip_at palm color axis say"),
-    "previz.edit": _w("film cuts try tried light bloom"),
+    "previz.edit": _w("film cuts try tried loudness light bloom"),
     "previz.edit.cut": _w("sheet src finish motion fx sfx book others mix_key follow push layer_files light bloom"),
     "previz.edit.others": _w("name sheet src keys motion book"),
     "previz.edit.book": _w("image at arms arms_for"),
@@ -98,14 +99,16 @@ MEANT = {
     "draw.between": {"count": "n", "moves_hint": "moves"},
     "film.cut": {"camera": "zoom・zoom_at", "duration": "frames", "length": "frames", "background": "bg", "sound": "sfx", "effects": "fx", "glow": "bloom", "diffusion": "bloom", "flare": "light", "rays": "light", "blur": "層（か、{ } で書いた bg）の blur"},
     "film.layer": {"size": "width", "scale": "width", "pos": "at", "position": "at", "x": "at", "y": "at", "image": "file", "src": "file", "cel": "file",
-                   "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path",
+                   "id": "name", "frames": "sheet", "poses": "sheet", "rotation": "angle", "rot": "angle", "move": "path", "keys": "path", "ease": '動き方は、path・angle・alpha のキーの終わりに書く（[12, 0.5, 0.2, "out"]）', "easing": '動き方は、path・angle・alpha のキーの終わりに書く（[12, 0.5, 0.2, "out"]）', "key": "mix_key", "color": "mix_key（半分すけた絵の、もとの色）",
                    "anchor": "pivot", "origin": "pivot", "center": "pivot（回す支点）か at（置く所）", "axis": "pivot",
                    "parent": "on", "attach": "on", "attach_to": "on", "bone": "on", "joint": "tip", "end": "tip", "ik": "limb", "chain": "limb", "knee": "bend", "elbow": "bend",
                    "defocus": "blur", "bokeh": "blur", "focus": "blur",
+                   "opacity": "alpha", "fade": "alpha", "fade_in": "alpha", "fade_out": "alpha", "transparency": "alpha（濃さ。0 で見えない、1 でそのまま）",
+                   "blend_mode": "blend", "mode": "blend", "composite": "blend", "additive": 'blend（"add"）', "glow": 'blend（"add" で光を足す）', "light": 'blend（"add" で光を足す）',
                    "repeat": "loop", "cycle": "loop", "period": "loop", "every": 'loop（"loop": 16）', "delay": 'loop の delay（"loop": {"every": 16, "delay": 8}）'},
     "film.layer.loop": {"period": "every", "cycle": "every", "length": "every", "frames": "every", "count": "times", "repeat": "times", "n": "times",
                         "offset": "delay（遅らせるコマ）か carry（進んだ分を足す）", "shift": "delay", "phase": "delay", "start": "delay", "add": "carry", "accumulate": "carry"},
-    "film": {"scenes": "cuts", "frame": "size"},
+    "film": {"scenes": "cuts", "frame": "size", "volume": "loudness（全体の音の大きさ）", "lufs": "loudness", "gain_db": "loudness（全体の音の大きさ）"},
     "film.layer.blur": {"radius": "r", "size": "r", "px": "r", "strength": "r", "amount": "r", "gain": "shine", "bokeh": "shine", "sparkle": "shine", "box": "area", "region": "area"},
     "light": {"from": "at", "pos": "at", "position": "at", "dir": "at（光の元の場所）", "amount": "strength", "gain": "strength", "radius": "size", "beams": "rays"},
     "bloom": {"strength": "amount", "gain": "amount", "radius": "size", "blur": "size", "threshold": "start"},
@@ -301,6 +304,7 @@ def previz_cut(c: dict) -> None:
 
 
 SHOW_VALUES = {"size": _SIZE, "fps": _WHOLE}        # film と previz の、画面の大きさと 1 秒のコマ数
+LOUDNESS = Val(lambda v: is_num(v) and -40 <= v <= -5, "-14 のような、-40〜-5 の数で（全体の音の大きさ、LUFS。0 に近いほど大きい）")
 _ROLL = '（1 コマずつ替わる絵は、番号の所だけを "src/bg/{i:04d}.png" のように {i:04d} にして）'
 FILM_CUT_VALUES = {"frames": _num(0, whole=True)._replace(blank=True), "zoom_at": _XY, "layers": _maps_of('[{"name": "ko", "file": "src/ko_{}.png", "sheet": "a 6"}] のように、{ } を [ ] に並べて'),
                    "bg": Val(lambda v: _numbered(v) or isinstance(v, dict) and _numbered(v.get("file")) and _num(above=0).ok(v.get("width", 1)) and _nums(v.get("at", [0, 0]), 2),
@@ -334,8 +338,14 @@ def _loop(v) -> bool:
 _IN_PICTURE = Val(lambda v: _nums(v, 2) and all(-3 <= x <= 4 for x in v),
                   "[0.9, 0.5] のように、絵の横と縦（0〜1。左上が 0, 0）の数を 2 つ並べて（px ではありません。px なら、絵の幅と高さで割って）", True)
 FILM_LAYER_VALUES = {"file": _PATH, "book": Val(_numbered, _PATH.how + _ROLL), "sheet": _SHEET._replace(blank=True), "width": _num(above=0), "at": _XY,
-                     "angle": Val(lambda v: is_num(v) or isinstance(v, list) and len(v) > 0 and all(_nums(r, 2) for r in v),
+                     "angle": Val(lambda v: is_num(v) or isinstance(v, list) and len(v) > 0 and all(isinstance(r, list) and _nums(r[:2], 2) and (len(r) == 2 or len(r) == 3 and isinstance(r[2], str)) for r in v),
                                   "15 のような数（度。右回りが正）か、[[0, -30], [8, 25]] のように、[コマ, 度] を並べて"),
+                     "alpha": Val(lambda v: is_num(v) and 0 <= v <= 1 or isinstance(v, list) and len(v) > 0 and all(
+                         isinstance(r, list) and _nums(r[:2], 2) and 0 <= r[1] <= 1 and (len(r) == 2 or len(r) == 3 and isinstance(r[2], str)) for r in v),
+                                  "0.5 のような 0〜1 の数（濃さ。0 で見えない、1 でそのまま）か、[[0, 0], [12, 1]] のように、[コマ, 濃さ] を並べて"),
+                     "blend": Val(lambda v: v in ("add", "screen", "normal"), '"add"（光を足す）か "screen"（光を足す。白くとびにくい）で', True),
+                     "mix_key": Val(lambda v: _COLOR.ok(v) or isinstance(v, dict) and all(_COLOR.ok(x) for k, x in v.items() if not _memo(k)),
+                                    '"#e1c38c" のような、物のもとの色か、{"obake": "#e1c38c"} のように、絵の名前ごとの色で', True),
                      "on": Val(_word, "つなぐ相手（親）の層の名前で", True), "tip": _IN_PICTURE,
                      "follow": Val(lambda v: is_num(v) and 0 <= v <= 1, "0〜1 の数で（1 は親と同じだけ回る、0 は親が回っても傾かない）"),
                      "limb": Val(lambda v: _NAMES.ok(v) and len(v) == 2 and v[0] != v[1], '["momo", "sune"] のように、曲げる 2 つの層の名前を、付け根の側から順に並べて', True),
@@ -557,17 +567,58 @@ def runs(frames: list, skip=()) -> list[tuple]:
     return [tuple(r) for r in out]
 
 
+def _pace(ks: list[int], fps: float) -> float:
+    """1 枚の平均のコマ数。終わりの絵が、カットの終わりで短く切れているだけなら、その絵は数えない（4 コマ打ちのくり返しの、終わりの 3 コマなど）"""
+    n = len(ks) - (len(ks) > 3 and ks[-1] < ROUGH * fps)
+    return sum(ks[:n]) / n
+
+
+def _rough(ks: list[int], fps: float) -> bool:
+    """コマ数の並び ks が粗いか。溜めてから動く・動いてから収まって止まる表は、そのぶん平均が長くなるだけなので、粗いとみない"""
+    if len(ks) < 3:
+        return False
+    top, each = ROUGH * fps - 1e-6, _pace(ks, fps)
+    if each < top or each <= 1:                    # 1 コマに 1 枚より細かくは、できない
+        return False
+    if ks == sorted(ks) and ks[0] < top and sum(ks[:3]) <= 3 * top + 1e-3:      # だんだんゆっくり
+        return False
+    slow = lambda part: not part or min(part) >= top and max(part) >= SLOW * fps
+    return not any(slow(ks[:a]) and slow(ks[len(ks) - b:]) and _pace(ks[a:len(ks) - b], fps) < top
+                   for a in range(3) for b in range(4) if a + b and len(ks) - a - b >= 3)
+
+
 def coarse(frames: list, fps: float, skip=()) -> list[dict]:
-    """絵が 3 枚以上続けて替わる所のうち、1 枚の平均が ROUGH より長い所。長い止め（HOLD 以上）と、白コマ・黒コマで区切る"""
-    out, cur = [], []
+    """絵が 3 枚以上続けて替わる所のうち、1 枚の平均が ROUGH 以上の所。長い止め（HOLD 以上）と、白コマ・黒コマで区切る。
+    3 枚までの同じ絵を、6 回以上続けて行き来している所は、分けて出す（swing: その絵の名前）"""
+    out = []
+
+    def look(part: list, swing=None) -> None:
+        ks = [k for *_, k in part]
+        if swing or _rough(ks, fps):
+            out.append({"from": part[0][1], "to": part[0][1] + sum(ks), "pics": len(ks), "each": _pace(ks, fps), "swing": swing})
+
+    def stretch(cur: list) -> None:
+        i = done = 0
+        while i <= len(cur) - 6:
+            j, few = i, []
+            while j < len(cur) and (cur[j][0] in few or len(few) < 3):
+                few += [cur[j][0]] * (cur[j][0] not in few)
+                j += 1
+            each = _pace([k for *_, k in cur[i:j]], fps)
+            if j - i >= 6 and each > 1 and each >= ROUGH * fps - 1e-6:
+                look(cur[done:i])
+                look(cur[i:j], few)
+                i = done = j
+            else:
+                i += 1
+        look(cur[done:])
+    cur: list = []
     for r in [*runs(frames, skip), (None, len(frames), 0)]:
         if r[0] is not None and r[2] < HOLD * fps:
             cur.append(r)
-            continue
-        n = sum(k for *_, k in cur)
-        if len(cur) >= 3 and n / len(cur) > ROUGH * fps + 1e-6:
-            out.append({"from": cur[0][1], "to": cur[0][1] + n, "pics": len(cur), "each": n / len(cur)})
-        cur = []
+        else:
+            stretch(cur)
+            cur = []
     return out
 
 
@@ -592,6 +643,12 @@ def tell_coarse(where: str, frames: list, fps: float, skip=()) -> list[dict]:
     for b in bad:
         two = max(1, round(fps / 12))                      # 1 枚に 1 コマは要る（1 秒のコマ数が少ない動画）
         three = max(two, round(fps / 8))
+        if b["swing"]:
+            a, z = b["swing"][0], b["swing"][-1]
+            print(f"  ⚠ {where}: {b['from']}〜{b['to'] - 1} コマ目は、同じ絵 {len(b['swing'])} 枚（{'・'.join(map(str, b['swing']))}）の行き来が、平均 {b['each']:.1f} コマ打ちで続きます。パタパタして見えます。\n"
+                  f"    揺れて止まる動きなら、1〜2 回で、だんだんゆっくりにして止めてください（{fps:g} コマなら、{a} {two}, {z} {three}, {a} {round(fps / 4)}, {z} {round(fps / 4)}, {a} {round(fps / 2)} のように）。"
+                  f"続ける動きなら、間の絵（中割り）を足します。息・口・火のような小さい動きは、このままでかまいません")
+            continue
         print(f"  ⚠ {where}: {b['from']}〜{b['to'] - 1} コマ目は、絵 {b['pics']} 枚で平均 {b['each']:.1f} コマ打ち（1 秒に {fps / b['each']:.1f} 枚）です。動きがぎくしゃくして見えます。\n"
               f"    この枚数なら {b['pics'] * two}" + (f"〜{b['pics'] * three} コマ（1 秒 8〜12 枚）" if three > two else " コマ（1 コマに 1 枚）") + "が目安です。尺を短くするか、間の絵（中割り）を足してください。"
               f"止めて見せる絵なら、{math.ceil(HOLD * fps)} コマ以上にするか、このままでかまいません")

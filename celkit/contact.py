@@ -1,5 +1,6 @@
 """書き出した mp4 から等間隔にコマを抜いて、1 枚の一覧画像にする（見直し用）。ffmpeg は使わない（OpenCV で読む）。
-film と previz --edit の --frames（動画を書き出さずに、続きのコマを 1 枚に並べる）も、コマの選び方（chosen）と並べ方（lay）をここから使う。"""
+film と previz --edit の --frames（動画を書き出さずに、続きのコマを 1 枚に並べる）も、コマの選び方（chosen）と並べ方（lay）をここから使う。
+となり合うカットの「前の終わり」と「次の始まり」を並べる、つなぎ目の一覧（joins）もここにある。"""
 from __future__ import annotations
 
 import re
@@ -13,10 +14,12 @@ MOST = 48                                  # 1 枚に並べるコマの、いち
 def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tuple[int, int, int | None]], str, list[tuple[int, int, int | None]]]:
     """--frames（text）→ (並べるコマ [(cuts の何番目か, カットの中のコマ, 通しのコマ)], ファイルの名前に付ける字, 間引く前の、頼まれたコマの全部)。
     cuts: つなぐ順の [(名前, 長さ)]。長さ 0 は、まだ決まっていないカット（それより後ろは、通しのコマが分からないので None）。
-    --only でカットを 1 つ選んだら、番号はそのカットの中のコマ（同じカットを何度も並べる作品では、1 回目）。選ばなければ、つないだ 1 本の通しのコマ"""
-    m = re.fullmatch(r"\s*(\d+)\s*(?:[-~〜～]\s*(\d+)\s*)?", str(text))
-    if not m or int(m[2] or m[1]) < int(m[1]):
-        raise SystemExit(f"--frames は、40-60 のように、はじめのコマと終わりのコマを - でつないで書いてください（1 コマだけなら 40。いまは {text}）")
+    --only でカットを 1 つ選んだら、番号はそのカットの中のコマ（同じカットを何度も並べる作品では、1 回目）。選ばなければ、つないだ 1 本の通しのコマ。
+    0-191:24 のように書けば、24 コマおき"""
+    m = re.fullmatch(r"\s*(\d+)\s*(?:[-~〜～]\s*(\d+)\s*(?:[:：]\s*(\d+)\s*)?)?", str(text))
+    if not m or int(m[2] or m[1]) < int(m[1]) or m[3] and int(m[3]) < 1:
+        raise SystemExit("--frames は、40-60 のように、はじめのコマと終わりのコマを - でつないで書いてください"
+                         f"（1 コマだけなら 40、24 コマおきなら 0-191:24。いまは {text}）")
     a, b, names = int(m[1]), int(m[2] or m[1]), list(dict.fromkeys(only or []))
     if len(names) > 1:
         raise SystemExit("--frames と一緒に書く --only は、カット 1 つにしてください（番号は、そのカットの中のコマになります）。"
@@ -34,10 +37,12 @@ def chosen(text: str, cuts: list[tuple[str, int]], only=None) -> tuple[list[tupl
     if b >= len(every):
         print(f"  {what} は {len(every)} コマなので、{len(every) - 1} までを並べます")
         b = len(every) - 1
-    step = -(-(b - a + 1) // MOST)
-    if step > 1:
-        print(f"  {b - a + 1} コマあるので、{step} コマおきに並べます（1 コマずつ見るなら、{MOST} コマまでにしてください）")
-    return every[a:b + 1:step], (f"{names[0]}_" if names else "") + (f"{a}-{b}" if b > a else f"{a}"), every[a:b + 1]
+    most, asked = -(-(b - a + 1) // MOST), int(m[3] or 1)
+    step = max(most, asked)
+    if step > asked:
+        print(f"  {b - a + 1} コマあるので、{step} コマおきに並べます（1 コマずつ見るなら、{MOST} コマまでにしてください）" if asked == 1 else
+              f"  {asked} コマおきだと {MOST} 枚を超えるので、{step} コマおきに並べます")
+    return every[a:b + 1:step], (f"{names[0]}_" if names else "") + (f"{a}-{b}" if b > a else f"{a}") + (f"_{step}" if asked > 1 else ""), every[a:b + 1]
 
 
 def tile(n: int) -> int:
@@ -88,6 +93,49 @@ def lay(shots: list[tuple[int, int, int | None]], names: list[str], pics, sounds
         print("  音: " + "、".join(f"{call(f)} {'・'.join(ss)}" for f, ss in sorted(at.items())))
     (q0, i0, _), (q1, i1, _) = shots[0], shots[-1]
     print(f"  {label[q0]}+{i0}" + (f" 〜 {label[q1]}+{i1}" if len(shots) > 1 else "") + f"（{len(shots)} コマ）→ {out}")
+    return out
+
+
+def pair_up(ends: list[tuple], blank=()) -> list[tuple]:
+    """ends: つなぐ順の [(作品の中の何番目か, ...)] → となり合う 2 つの組。間に、書き出さないカットがあれば組にしない。
+    blank: 白コマ・黒コマだけのカットの番号（絵がないので、前と後ろのカットを組にする）"""
+    return [(a, b) for a, b in zip(ends, ends[1:]) if all(k in blank for k in range(a[0] + 1, b[0]))]
+
+
+PAIR = 480                                 # つなぎ目の一覧の、1 コマの幅（px）
+
+
+def small(px):
+    """つなぎ目の一覧に使う大きさにした画面（px: 0〜255）"""
+    from PIL import Image
+    im = Image.fromarray(px)
+    return im.resize((PAIR, round(im.height * PAIR / im.width)), Image.LANCZOS)
+
+
+def joins(pairs: list[tuple], fps: int, out: Path) -> Path | None:
+    """つなぎ目ごとに、前のカットの終わりのコマと、次のカットの始まりのコマを、左右に並べた 1 枚。
+    pairs: [((何番目か, カットの名前, _, 終わり), (何番目か, カットの名前, 始まり, _))]。始まりと終わりは (カットの中のコマ, 通しのコマ, small の絵)"""
+    from PIL import Image, ImageDraw
+    from .previz_edit import _font
+    if not pairs:
+        return None
+    cols, gap, bar = min(len(pairs), 2 if len(pairs) <= 24 else 3), 28, 30
+    w, h = 2 * PAIR + 4, max(e[-1].height for a, b in pairs for e in (a[3], b[2])) + bar
+    sheet = Image.new("RGB", (cols * (w + gap) - gap, -(-len(pairs) // cols) * (h + gap) - gap), "black")
+    d, ft = ImageDraw.Draw(sheet), _font(19)
+    for k, (a, b) in enumerate(pairs):
+        for m, (name, what, (i, g, im)) in enumerate([(a[1], "の終わり", a[3]), (b[1], "の始まり", b[2])]):
+            x, y = k % cols * (w + gap) + m * (PAIR + 4), k // cols * (h + gap)
+            d.rectangle((x, y, x + PAIR - 1, y + bar - 1), fill=((34, 44, 66), (70, 44, 34))[m])
+            tail = f"   #{g}   {g / fps:.2f} 秒"
+            s = f"{name} {what}"
+            while len(s) > 1 and d.textlength(s + tail, font=ft) > PAIR - 14:
+                s = s[:-2] + "…"
+            d.text((x + 7, y + 3), s + tail, fill="white", font=ft)
+            sheet.paste(im, (x, y + bar))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out, quality=90)
+    print(f"  つなぎ目の一覧（左が前のカットの終わり、右が次のカットの始まり。{len(pairs)} か所）→ {out}")
     return out
 
 

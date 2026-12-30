@@ -455,11 +455,15 @@ if PLACED:
             r[n][0], r[n][1] = _c * x - _s * y + AT[0], _s * x + _c * y + AT[1]
 STEPPED = {}
 if WALK:                                         # 足の着く所（足音と、絵を置くコマを決めるのに使う）と、足すべりの点検
-    slip = 0.0
-    for foot, a, b in WALK["G"].slip(0.0, (F1 - F0) / FPS):
-        ps = [Vector(rows[i][("Left" if foot == "L" else "Right") + "ToeBase"][:2]) for i in range(math.ceil(a * FPS), math.floor(b * FPS) + 1) if i < len(rows)]
-        slip = max([slip] + [(p - ps[0]).length for p in ps])
-    say(f"着いている足のすべり: いちばん大きい所で {slip * 1000:.1f} mm")
+    slip, at = 0.0, ""                           # カットに映る間だけを、カットごとに測る（カットの間で、doll の move で別の所へ移るのは、すべりではない）
+    for c in job.get("cuts") or [{"name": "", "from": 0.0, "to": (F1 - F0) / FPS}]:
+        for foot, a, b in WALK["G"].slip(max(0.0, c["from"]), min(c["to"], (F1 - F0) / FPS)):
+            ks = [i for i in range(math.ceil(a * FPS - 1e-6), math.floor(b * FPS + 1e-6) + 1) if i < len(rows)]
+            ps = [Vector(rows[i][("Left" if foot == "L" else "Right") + "ToeBase"][:2]) for i in ks]
+            for i, p in zip(ks, ps):
+                if (p - ps[0]).length > slip:
+                    slip, at = (p - ps[0]).length, f"{c['name']} の {i / FPS - c['from']:.2f} 秒"
+    say(f"着いている足のすべり（カットに映る間）: いちばん大きい所で {slip * 1000:.1f} mm" + (f"（{at}）" if at and slip >= 0.001 else ""))
     STEPPED = {"steps": {"spans": WALK["G"].spans, "contacts": WALK["G"].contacts}}
 write_json({"fps": FPS, "f0": F0, "f1": F1, "joints": rows, **STEPPED}, os.path.join(OUT, "motion.json"))
 A.location.z -= FLOOR

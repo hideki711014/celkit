@@ -42,6 +42,16 @@ def strip_comments(text: str) -> str:
     return _COMMENT.sub(lambda m: m.group(1) or "", text)
 
 
+# 動きのつなぎ方（player/stage.js の EASE と同じ式）
+EASE = {
+    "linear": lambda x: x,
+    "in": lambda x: x ** 3,
+    "out": lambda x: 1 - (1 - x) ** 3,
+    "inOut": lambda x: 4 * x ** 3 if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2,
+    "step": lambda x: 0.0,
+}
+
+
 def is_num(v) -> bool:
     """数か（true・false と、NaN・無限は数にしない）"""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf")

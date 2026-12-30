@@ -14,9 +14,11 @@ job.json（celkit/previz_bg.py が書く）:
      "layout_size": [w, h], "paints": {カット: {"image": 描いた絵, "cam": <カット>_paint.json の中身}}（plates のとき）}
 
 layout: カットごとに、背景の絵を描かせるカメラ（paint カメラ）を決め、セットを色の箱で写す
-        → <カット>_layout.png（描かせる下絵）、<カット>_paint.json（paint カメラ）、layout.json（隠れていた所の割合など）
+        → <カット>_layout.png（描かせる下絵）、<カット>_paint.json（paint カメラ）、layout.json（隠れていた所の割合など）、
+          fences.json（カメラが動くと、柵の向こうの景色が柵に対して何 px ずれるか）
         paint カメラは、カットの中のどのコマに写る所も入るように選ぶ（カメラの動きの、はじめ・まん中・終わりから、
         いちばん広げなくてよいもの）。
+apart: 手前の層（fg）を別に描くカットの下絵（その物を抜いた背景と、その物だけ）
 plates: 描いた絵を paint カメラの位置から、セットに映写機のように映して、カットのカメラで 1 コマずつ写す
         → <カット>/0000.png …（カメラが動かないカットは 0000.png の 1 枚だけ）
 
@@ -463,6 +465,53 @@ def ndc(pc, p):
     return (q.x / -q.z) * f, (q.y / -q.z) * f
 
 
+def fence_names():
+    """場所の形の、向こうが透ける柵（fence）: {何番目か: 名前}"""
+    return {k: it.get("name", f"fence{k}") for k, it in enumerate(SET.get("items", [])) if it["type"] == "fence" and not it.get("cel")}
+
+
+def fence_objs(names):
+    """names の柵を作っている物（柱・横木・網）"""
+    ks = {k for k, nm in fence_names().items() if nm in names}
+    return [o for o in sc.objects if o.get("item") in ks and o.get("role") != "fg"]
+
+
+def seen(objs, on):
+    for o in objs:
+        o.hide_render = o.hide_viewport = not on
+    bpy.context.view_layer.update()
+
+
+def fence_slide(cut):
+    """カメラの位置が動くカットで、柵のすき間から見える奥の景色が、柵に対して画面で何 px ずれて動くか（いちばん大きい所）: {柵の名前: px}。
+    1 枚の絵に柵と奥の景色を一緒に描くと、このずれの分だけ、どちらかが合わなくなる。roles("plates") のあとで呼ぶ（網は板、空は丸屋根）"""
+    fs = fence_names()
+    if not fs or not (cut.get("to_camera") or cut["camera"].get("follow")):
+        return {}
+    fr = cut_frames(cut)
+    ks = sorted({0, len(fr) // 2, len(fr) - 1})
+    cams = [pose_dict(cut, fr[k][2], fr[k][1]) for k in ks]
+    objs, rays, out = fence_objs(set(fs.values())), [], {}
+    for a, k in enumerate(ks):
+        i, f, u = fr[k]
+        set_cut_cam(cut, i, f, u)
+        bpy.context.view_layer.update()
+        for _, o, d in screen_points(33, 19):
+            hit, p, _, _, ob, _ = sc.ray_cast(bpy.context.evaluated_depsgraph_get(), o, d, distance=1e7)
+            if hit and ob.get("item") in fs:
+                rays.append((a, o, d, p.copy(), fs[ob["item"]]))
+    seen(objs, False)
+    for a, o, d, p, nm in rays:
+        q = ray(o, d)
+        q = q if q is not None else o + d * DOME_R * 0.99
+        for b, pc in enumerate(cams):
+            s, t = ndc(pc, p), ndc(pc, q)
+            if b != a and s and t and abs(s[0]) <= 0.5 and abs(s[1]) <= 0.5 * H / W:
+                out[nm] = max(out.get(nm, 0.0), math.hypot(s[0] - t[0], s[1] - t[1]) * W)
+    seen(objs, True)
+    return {nm: round(v, 1) for nm, v in out.items()}
+
+
 def pose_dict(cut, u, f):
     pos, rot, lens = previz_cam.pose(cut["camera"], cut.get("to_camera"), u,
                                     hips_avg(f, FPS // 2) if cut["camera"].get("follow") else None)
@@ -470,35 +519,44 @@ def pose_dict(cut, u, f):
 
 
 # ---------------------------------------------------------------- layout: paint カメラを決めて、下絵を写す
-def plan_paint(cut, at=None, until=None, max_over=1.6, since=None, pin=None):
+def plan_paint(cut, at=None, until=None, max_over=1.6, since=None, pin=None, apart=()):
     """カットのコマに写る所（光線の当たる点）を集め、paint カメラの候補（はじめ・まん中・終わり）ごとに、
     全部入れるのに要る広げ方を測って、いちばん小さいものを選ぶ。隠れていた所（paint カメラから見えない点）の割合も測る。
     at（入れ子）: paint カメラをカメラの動きの at の所に決め、カットのはじめ〜until（u）のコマに写る所のうち、
     paint カメラの前にある所だけを入れる（後ろに回る所は、外側の絵から取る）
     since（入れ子の "from"）: はじめからではなく、カメラの動きの since〜until のコマに写る所を入れる（途中の高さの絵）
     pin: {"u", "over"}。もう描いた絵の paint カメラ。計算し直さずに、この所と広げ方を使う
-    （カットのカメラをあとで変えても、絵は描いたときのカメラから映す）。コマに写る所が絵の外に出るときは知らせる"""
+    （カットのカメラをあとで変えても、絵は描いたときのカメラから映す）。コマに写る所が絵の外に出るときは知らせる
+    apart: 別の絵に描く柵の名前（fg）。背景の絵には、柵のすき間から見える奥まで入れ、隠れていた所も、柵がないものとして測る"""
     fr = cut_frames(cut)
     if since is not None:
         fr = [x for x in fr if x[2] >= since - 1e-6] or fr[-1:]
     if until is not None:
         fr = [x for x in fr if x[2] <= until + 1e-6] or fr[:1]
     pick = sorted(set([0, len(fr) - 1] + list(range(0, len(fr), 6))))
-    pts = []   # (コマ, 点)
-    for k in pick:
-        i, f, u = fr[k]
-        set_cut_cam(cut, i, f, u)
-        bpy.context.view_layer.update()
-        for _, o, d in screen_points(33, 19):
-            p = ray(o, d)
-            pts.append((k, p if p is not None else o + d * DOME_R * 0.99))
-        if not moving(cut):
-            break
+
+    def look():
+        pts = []   # (コマ, 点)
+        for k in pick:
+            i, f, u = fr[k]
+            set_cut_cam(cut, i, f, u)
+            bpy.context.view_layer.update()
+            for _, o, d in screen_points(33, 19):
+                p = ray(o, d)
+                pts.append((k, p if p is not None else o + d * DOME_R * 0.99))
+            if not moving(cut):
+                break
+        return pts
+    pts, near, objs = look(), [], fence_objs(set(apart))
+    if objs:
+        near = pts
+        seen(objs, False)
+        pts = look()
     best = None
     for uu in ([float(pin["u"])] if pin else [at] if at is not None else [0.0, 0.5, 1.0] if moving(cut) else [0.0]):
         pc = pose_dict(cut, uu, fr[min(len(fr) - 1, round(uu * (len(fr) - 1)))][1])
         need = 0.0
-        for _, p in pts:
+        for _, p in pts + near:
             q = ndc(pc, p)
             if q is None:
                 if at is not None:
@@ -529,6 +587,8 @@ def plan_paint(cut, at=None, until=None, max_over=1.6, since=None, pin=None):
             hid[k] = hid.get(k, 0) + 1
     per = len(pts) // max(1, len(set(k for k, _ in pts)))
     pc["hidden_max"] = round(max(hid.values()) / per, 4) if hid else 0.0
+    if objs:
+        seen(objs, True)
     return pc
 
 
@@ -579,23 +639,8 @@ def sky_world():
     L.new(bg.outputs[0], out.inputs[0])
 
 
-def layout():
-    roles("plates")
-    plans = {}
-    for cut in job["cuts"]:
-        if job.get("only") and cut["name"] not in job["only"]:
-            continue
-        plans[cut["name"]] = plan_paint(cut, pin=job.get("paint", {}).get(cut["name"]))
-        p = plans[cut["name"]]
-        say(f"{cut['name']}: paint カメラ = カメラの動きの {p['u']:.1f} の所、{p['over']:.2f} 倍に広げる。"
-            f"隠れていた所 最大 {p['hidden_max'] * 100:.1f}%")
-        for k, ns in enumerate(job.get("nest", {}).get(cut["name"], [])):
-            q = plan_paint(cut, at=float(ns.get("u", 0.0)), until=float(ns.get("until", 1.0)), max_over=float(ns.get("max_over", 1.6)),
-                           since=float(ns["from"]) if "from" in ns else None)
-            q.update({"nest_of": cut["name"], "until": float(ns.get("until", 1.0)), "from": float(ns.get("from", 0.0))})
-            plans[f"{cut['name']}_n{k}"] = q
-            say(f"{cut['name']}_n{k}（入れ子）: paint カメラ = カメラの動きの {q['u']:.2f} の所、{q['from']:.2f}〜{q['until']:.2f} を "
-                f"{q['over']:.2f} 倍に広げて入れる。隠れていた所 最大 {q['hidden_max'] * 100:.1f}%")
+def layout_look():
+    """下絵の写し方（空・日・影・大きさ）"""
     roles("layout")
     sky_world()
     ld = bpy.data.lights.new("sun", "SUN")
@@ -611,10 +656,61 @@ def layout():
             setattr(ee, k, v)
     lw, lh = job.get("layout_size", [2720, 1530])
     sc.render.resolution_x, sc.render.resolution_y = int(lw), int(lh)
+
+
+def paint_from(p):
+    """paint カメラ p の所にカメラを置く"""
+    CAM.location = Vector(p["loc"])
+    CAM.rotation_euler = p["rot"]
+    cd.lens, cd.sensor_width = p["lens"], p["sensor"]
+
+
+def apart():
+    """手前の層（fg）に分けて描くカットの下絵。job の "apart": {カット: {"cam": paint カメラ, "items": [名前], "keep": [名前]}}
+    → <カット>_bg_layout.png（その物を抜いた背景。その物が床に落とす影は残す）と <カット>_fg_alpha.png（その物だけ。まわりは透明）"""
+    layout_look()
+    for name, A in job["apart"].items():
+        paint_from(A["cam"])
+        cd.shift_x = cd.shift_y = 0.0
+        shown = [o for o in sc.objects if o.type == "MESH" and not o.hide_render]
+        named = lambda o: SET["items"][int(o["item"])].get("name") if o.get("item") is not None else None
+        mine = [o for o in shown if named(o) in A["items"]]
+        for off, tail, clear in (([o for o in mine if named(o) not in A.get("keep", [])], "bg_layout", False),
+                                 ([o for o in shown if o not in mine], "fg_alpha", True)):
+            for o in off:
+                o.visible_camera = False
+            sc.render.film_transparent = clear
+            sc.render.image_settings.color_mode = "RGBA" if clear else "RGB"
+            sc.render.filepath = os.path.join(OUT, f"{name}_{tail}.png")
+            bpy.ops.render.render(write_still=True)
+            for o in off:
+                o.visible_camera = True
+        sc.render.film_transparent = False
+        sc.render.image_settings.color_mode = "RGB"
+        say(f"{name}: 分けて描く下絵 → {name}_bg_layout.png（{'・'.join(A['items'])} のない背景）")
+
+
+def layout():
+    roles("plates")
+    json.dump({c["name"]: fence_slide(c) for c in job["cuts"]}, open(os.path.join(OUT, "fences.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    plans = {}
+    for cut in job["cuts"]:
+        if job.get("only") and cut["name"] not in job["only"]:
+            continue
+        plans[cut["name"]] = plan_paint(cut, pin=job.get("paint", {}).get(cut["name"]), apart=job.get("fences_apart", {}).get(cut["name"], ()))
+        p = plans[cut["name"]]
+        say(f"{cut['name']}: paint カメラ = カメラの動きの {p['u']:.1f} の所、{p['over']:.2f} 倍に広げる。"
+            f"隠れていた所 最大 {p['hidden_max'] * 100:.1f}%")
+        for k, ns in enumerate(job.get("nest", {}).get(cut["name"], [])):
+            q = plan_paint(cut, at=float(ns.get("u", 0.0)), until=float(ns.get("until", 1.0)), max_over=float(ns.get("max_over", 1.6)),
+                           since=float(ns["from"]) if "from" in ns else None)
+            q.update({"nest_of": cut["name"], "until": float(ns.get("until", 1.0)), "from": float(ns.get("from", 0.0))})
+            plans[f"{cut['name']}_n{k}"] = q
+            say(f"{cut['name']}_n{k}（入れ子）: paint カメラ = カメラの動きの {q['u']:.2f} の所、{q['from']:.2f}〜{q['until']:.2f} を "
+                f"{q['over']:.2f} 倍に広げて入れる。隠れていた所 最大 {q['hidden_max'] * 100:.1f}%")
+    layout_look()
     for name, p in plans.items():
-        CAM.location = Vector(p["loc"])
-        CAM.rotation_euler = p["rot"]
-        cd.lens, cd.sensor_width = p["lens"], p["sensor"]
+        paint_from(p)
         sc.render.filepath = os.path.join(OUT, f"{name}_layout.png")
         bpy.ops.render.render(write_still=True)
         # 枠: はじめと終わりのコマに写る所（paint の絵の中の位置。0〜1、左上から）
@@ -836,6 +932,9 @@ def _grow_of(grow, nm):
     return float(grow)
 
 
+FENCE_ROOM = 0.15   # 描いた柵を受ける板を、柵のまわりに広げる幅（m）。何も描いていない所は透明なので、広くても写らない
+
+
 def fg_proxies(names, grow, extra=(), only=None):
     """手前の層（太鼓など）を受ける形: 場所の形の names の物と、手前の層だけの形 extra（場所の形と同じ書き方の物のリスト）を、
     grow（m。数か {名前: m, "*": m}）だけ太らせて組み直す（role "fg"）。only があれば、場所の形はその名前の物だけ（extra は全部）。
@@ -887,8 +986,13 @@ def fg_proxies(names, grow, extra=(), only=None):
                     ln = float(bd.get("length", 0.3))
                     made.append(tube(f"{pn}_b{i}", p - Vector((0, 0, 0.02 - g)), p - Vector((0, 0, 0.02 + ln + g)),
                                      float(bd.get("radius", 0.12)) + g, "#ff00ff", 16, "fg"))
+        elif t == "fence":   # 柵は、1 枚のうすい板で受ける（すき間は、絵の透ける所から奥が見える）。描いた柱の頭や端が切れないように、板は柵より少し広い
+            a, b = Vector((*it["from"], 0)), Vector((*it["to"], 0))
+            d = (b - a).normalized() * (g + FENCE_ROOM)
+            made.append(seg_box(pn, a - d, b + d, (float(it.get("base", 0.5)) - g - FENCE_ROOM, float(it.get("top", 2.4)) + g + FENCE_ROOM),
+                                0.02 + 2 * g, "#ff00ff", "fg"))
         else:
-            say(f"手前の層: {nm}（{t}）は受ける形を作れない（box・wall・cylinder・person・rope だけ）")
+            say(f"手前の層: {nm}（{t}）は受ける形を作れない（box・wall・fence・cylinder・person・rope だけ）")
         for o in made:
             if o is None:
                 continue
@@ -1450,6 +1554,8 @@ def follow():
 
 if job["mode"] == "layout":
     layout()
+elif job["mode"] == "apart":
+    apart()
 elif job["mode"] == "pano":
     pano()
 elif job["mode"] == "follow":

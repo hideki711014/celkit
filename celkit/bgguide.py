@@ -35,7 +35,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .scene import Scene, make_time, unset
 from .previz_bg import _file_sig, _same_file
-from .util import LONG_4K, Before, alpha_of, in_order, is_num, off_by, read_json, write_json
+from .util import EASE, LONG_4K, Before, alpha_of, in_order, is_num, off_by, read_json, write_json
 
 LONG_4K = 4096 ** 2          # 4K の絵の広さ（px）。縦横比が変わっても、およそ同じ広さで返る
 GROUND = {"green": "#00FF00", "magenta": "#FF00FF"}
@@ -43,18 +43,6 @@ SLIP = 8                     # 足もとのずれを知らせる大きさ（1920
 
 
 # ---------------------------------------------------------------- カメラをたどる
-def _ease(name: str, x: float) -> float:   # player/stage.js の EASE と同じ
-    if name == "linear":
-        return x
-    if name == "in":
-        return x ** 3
-    if name == "out":
-        return 1 - (1 - x) ** 3
-    if name == "step":
-        return 0.0
-    return 4 * x ** 3 if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2
-
-
 def _sample(keys: list, t: float, dflt: float) -> float:
     if not keys:
         return dflt
@@ -62,7 +50,7 @@ def _sample(keys: list, t: float, dflt: float) -> float:
         return keys[0][1]
     for (t0, v0, _), (t1, v1, e) in zip(keys, keys[1:]):
         if t < t1:
-            return v0 + (v1 - v0) * _ease(e or "inOut", (t - t0) / max(1e-6, t1 - t0))
+            return v0 + (v1 - v0) * EASE.get(e, EASE["inOut"])((t - t0) / max(1e-6, t1 - t0))
     return keys[-1][1]
 
 
@@ -350,7 +338,8 @@ def film_windows(scene: Path, cfg: dict) -> tuple[list[dict], list[str]]:
                     seen = pics.rgb(f)
                 tall = seen.height / seen.width
                 always = cut is None or all(x == "" or x in COVER for x in cut.shown(L["name"]))        # 反転で消える所があれば、そこは奥が見える
-                if always and not clear and not grow and not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-len(count):]):
+                thru = clear or L.get("alpha") is not None or L.get("blend") in ("add", "screen")        # うすくする・光として足す層は、奥が見える
+                if always and not thru and not grow and not _over([-w0 * W / 2, -w0 * W * tall / 2, w0 * W, w0 * W * tall], rec["win"][-len(count):]):
                     hidden.add(n)
             rec.setdefault("layers", []).append((n, L["name"], not clear or bool(L.get("solid"))))      # 3 つ目: solid と書いてもらうか（緑の窓を抜いて奥を見せる絵には、書かない）
             if grow:

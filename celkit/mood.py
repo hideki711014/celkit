@@ -56,6 +56,8 @@ import json
 import random
 from pathlib import Path
 
+from .util import EASE
+
 DICT = Path(__file__).with_name("moods.json")
 EYES_OPEN, EYES_CLOSED, MOUTH_REST, GAZE_CENTER = "o", "c", "X", "c"
 MERGE = ("face", "enter", "body", "axes", "breath")
@@ -224,15 +226,6 @@ def resolve(sc, who: str, region: str, cands) -> tuple[str | None, dict]:
 
 
 # ---------- 骨のキー（player/stage.js の sample と同じ引き方） ----------
-EASE = {
-    "linear": lambda x: x,
-    "in": lambda x: x ** 3,
-    "out": lambda x: 1 - (1 - x) ** 3,
-    "inOut": lambda x: 4 * x ** 3 if x < 0.5 else 1 - (-2 * x + 2) ** 3 / 2,
-    "step": lambda x: 0.0,
-}
-
-
 def sample(keys: list, t: float) -> float:
     if t <= keys[0][0]:
         return keys[0][1]

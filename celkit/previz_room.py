@@ -57,11 +57,10 @@ from PIL import Image, ImageDraw
 
 from . import checks
 from .previz import run_blender
-from .previz_bg import TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
+from .previz_bg import GROUND, TOOL, _file_sig, _same_file, _same_sig, _sig, plate_files
 from .util import Before, alpha_of, broken, in_order, lacking, made_from, must_have, must_know, off_by, read_kept, save_made, tell_small, unmark, write_json
 
 VER = 4                                     # 写し方を変えたら上げる（写しを作り直す）
-GROUND = {"green": (0, 255, 0), "magenta": (255, 0, 255)}     # 切り抜く物の地の色（parts の "ground"）
 
 HEAD = ("{first} Repaint image 1 as one finished hand-painted background painting for a hand-drawn Japanese TV anime (cel animation), "
         "of exactly this view. LAYOUT: keep the projection, the perspective and the framing of image 1 exactly. Every wall corner, edge, "
@@ -151,11 +150,9 @@ def find(bg_dir: Path, stem: str) -> Path | None:
             if g.exists():
                 out = bg_dir / f"{stem}.png"
                 if not made_from(out, [g]):
-                    from .greenkey import key_green, to_rgba
-                    x = np.asarray(Image.open(g).convert("RGB"))
-                    fg, a, _ = key_green(x if ground == "green" else 255 - x, flip=ground != "green")      # 色を反対にすると、マゼンタは緑になる
+                    from .greenkey import key_ground, to_rgba
                     before = Before(bg_dir.parents[1])
-                    save_made(to_rgba(fg if ground == "green" else 255 - fg, a, None), out, [g], before)
+                    save_made(to_rgba(*key_ground(np.asarray(Image.open(g).convert("RGB")), ground)), out, [g], before)
                     print(f"  {stem}: 地の色（{ground}）を抜いた → {out.name}")
                 return out
     for ext in (".png", ".jpg", ".jpeg"):

@@ -70,7 +70,7 @@ celkit で短いアニメを作り、見て、直した結果から、ほかの�
 - **体についた物は、体につなぐ。** 腕・翼・かばんなどは、層に `"on": "体の層"` を書くと、体が動いてもついてきます（[説明書](reference.ja.md)の「部品を体につなぐ」）。体に合わせて、部品の場所を 1 コマずつ書き直さないでください。
   足は、着く場所を先に決めて、ひざの曲がりは `limb` に任せます。ただし、体の向きが変わる動きやアップの芝居は、部品を回すのでなく、原画と中割りの絵で見せます。
 - **同じ動きが続く所は、1 周だけ作る。** 歩きや走りは 1 周ぶんの絵を描いて、層に `"loop": 1 周のコマ数` を書くと、カットの終わりまで続きます（[説明書](reference.ja.md)の「1 周だけ書いて、くり返す」）。
-  同じ表を何度も書き写さないでください。直す所が増えて、食い違いのもとになります。
+  同じ表を何度も書き写さないでください。直す所が増えて、食い違いのもとになります。画面を横切りながら揺れる物は、`path` をカットの終わりまで、揺れの `angle` を 1 周ぶんだけ書きます。
 - **飛ぶ物は、同じ絵 1 枚を回す。** 向きごとに描いた絵を何枚も替えると、コマごとに形が変わって見えます。
 - **カメラのすぐ前を通さない。** 急に大きくなり、こちらへ飛んで来たように見えます。
 - **次のカットの始まりを見る。** 飛んだはずの物が、元の大きさ・元の所にあると、もどってきたように見えます。
@@ -290,6 +290,16 @@ Background art for an over-the-top dramatic moment in a 1980s-90s TV anime, hand
 Edit this picture. Keep ONLY {the two arms (both sleeves, from the shoulders to the wrists), both hands and the chopsticks}, exactly as they are: same position, same outlines, same colors, nothing redrawn or moved. Paint everything else as one flat solid pure green #00FF00: {the head, hair, the body of the sweater, the skirt, legs and socks}, and the background. Same framing and size.
 ```
 
+**動物の設定画**（人の「正面・横・後ろ」では、寝た形や四つ足の体が決まらない。作品で使う姿勢を、そのまま並べて頼む。2 人目からは、1 人目の設定画も渡して「絵柄だけに使う」と書く）
+
+```text
+Draw the model sheet of {a very big, heavy, middle-aged ginger tabby cat}, like an experienced animator who has watched real {cats} all his life, in the style of a hand-drawn Japanese TV anime of the late 1980s to early 1990s (clean dark outlines of slightly varying thickness, flat cel paint colors with exactly one hard-edged shadow tone, no gradients). ONE animal only, drawn THREE times with wide empty space between the drawings:
+1) {FAST ASLEEP}, the largest drawing, seen {from the front at its own eye level}: {where the head, the back, the belly, the legs and the tail lie; which parts are pressed flat against the floor by the weight}.
+2) STANDING on four legs, seen exactly from the side, facing right, whole body.
+3) Head and chest from the front, {awake, looking straight at us}.
+The same animal in all three: {the fur colors; the number and place of the stripes: three short ones on the forehead, two on each cheek, three rings on the tail}. Volume and weight come from lines that overlap ({the haunch in front of the back, one soft fold tucked behind another}) and from markings that wrap around the round body. It must never look like a flat paper cut-out, a sticker or a toy. The background is one perfectly flat pure green #00FF00, no floor, no shadow, no text.
+```
+
 **ぐるりと見回した部屋の絵**（回り込みの部屋の絵。1 枚目に下絵、2 枚目に色と描き方の見本を渡す。縦横比は下絵と同じにする）
 
 ```text
@@ -314,6 +324,35 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 - 人が小さく写っている絵は、その人の所を切り出して大きくしてから渡し、描けた型を元の場所へ戻します。
 - 「はじく」「食べる」のように、ほかの物の名前が入る言葉を書くと、その物まで描かれます。別の絵で重ねる物は「描かない」と書きます。
 
+### 下絵の形や模様を、写させない
+
+場所・大きさ・カメラを決めた簡単な下絵（丸や四角を組んだ人形や動物）を渡すと、画像 AI は、その**単純な形・色・模様まで、そのまま写す**ことがあります。丸を重ねただけの猫、同じ太さの帯のようなしま、下絵の色のままの服、などです。
+頼む文で「本物らしく」と足すだけでは、なかなか直りません。下絵のほうを、次の 3 つのどれかに替えます。上から順に試します。
+
+1. **描けた設定画を切り貼りした下絵にする**。形と模様が、設定画といちばんそろいます。設定画から近い姿勢の絵を切り抜き、決めた場所・大きさに置いて渡します。
+2. **灰色の粘土の下絵にする**。色も、しまも、顔も入れません。3D の人形（`celkit previz`）や、灰色の丸で足ります。設定画も一緒に渡します。
+3. **下絵を渡さず、文だけで頼む**。設定画だけを渡し、姿勢と向きを文で書きます。場所と大きさは、描けたあとに `film` の `at` と `width` で決めます。
+
+切り貼りした下絵を渡すとき（1 枚目に設定画、2 枚目に下絵）:
+
+```text
+Image 2 was put together from the finished drawing of image 1 itself, already at the right size and place. Keep that drawing: the same {cat}, the same proportions, lines, colors and markings. Redraw it cleanly at this size and change ONLY this: {what is different in this pose}.
+```
+
+灰色の下絵を渡すとき:
+
+```text
+The {cat} in image 2 is only a stand-in, lumps of plain grey clay without fur, stripes, colors or anatomy. It shows the camera, the place in the frame, how big it is and the pose; keep those. Do NOT trace the clay: its contours are too smooth and too simple, and grey is not a color of the {cat}. In its place draw the real, living, heavy {cat} of image 1, with bones, muscles and loose skin under the fur; the contour may go a little outside or inside the clay wherever a real body does. Colors, markings and face come only from image 1.
+```
+
+### 乗る人と、乗り物や動物は、別の絵に分ける
+
+猫の背中に子どもが乗る、馬に人が乗る、というカットでは、くっついて一緒に動く間も、**別々の絵で描かせます**。
+
+- 1 枚に描かせると、描くたびに 2 つの大きさの比が変わります。別々なら、`film` の `width` 1 つで、どのカットでも同じ比にそろえられます。
+- 乗る人の層を、`"on"` で乗り物の層につなげば、一緒に動きます（[部品を体につなぐ](reference.ja.md#描いた絵と背景だけで撮るcelkit-film)）。手や足が、乗り物の向こう側へ回る所は、奥の手足だけを別の層にします。
+- 大きさの比がまだ決まっていない下見の段でも、先に分けておけば、絵を描き直さずに変えられます。
+
 ## 段ごとの点検表
 
 段の始めに読み、終わりに確かめます。段ごとに止めて、人が見てから次へ進むと、作り直しが減ります。
@@ -334,6 +373,7 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 
 - **プリビズの人形より先に、設定画を作ったか。** 人形の頭身（`doll.heads`）は、描けた設定画で測って決める。あとから設定画が届いて頭身が違うと、プリビズ・下絵の紙・頼む文が、全部作り直しになる。
 - 正面・横・後ろの全身が、同じ大きさで並んでいるか。字や小物が入っていないか。頼む文は「[画像 AI への頼み方](#画像-ai-への頼み方)」のはじめ。
+- 動物は、正面・横・後ろでなく、作品で使う姿勢（寝る・立つ・顔の寄り）を並べたか。寝た形は、立った絵からは決まらない。頼む文は、同じ所の「動物の設定画」。
 
 ### 下見（プリビズ）
 
@@ -348,6 +388,8 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 ### 原画
 
 - **手に持つ物は、手の所を拡大して 1 枚ずつ見る。** 本数、持ち方、手を突き抜けていないか。1 本ずつ、どこから手に入って、どこへ抜けるかをたどる。
+- **遠くへ手を伸ばす絵は、体ごと伸びているか。** 腕だけが長く伸びていると、腕が抜けたように見える。腰は低く残し、反対の手やひざで体を支え、肩・頭・背中が、手と同じ方へ出る。
+  頼む文にも、「腕を伸ばす」だけでなく「腰は残し、左手で床を支え、肩と頭を前へ出して、右手をいっぱいに伸ばす」のように、体の動きを書く。下絵の棒人間も、背骨から傾ける。
 - **隣の絵と重ねる。** 前のカットの終わり、後のカットの始め。同じ物の所・大きさ・向きが合っているか。
 - **形が大きくちがうポーズ（しゃがむと跳ぶ、など）は、紙を分ける。** 1 枚の紙にまとめると、人の大きさがそろわないことがある。`keys` に `"c1@2"` と書くと、同じカットの 2 枚目の紙になる。
 - **前後の表を作る。** 縦にカット、横に重なる物（人と机、棒と的など）を並べ、どちらが手前かを書く。1 つのカットの前後を直したら、同じ組み合わせのカットを、この表で全部見る。
@@ -378,6 +420,7 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 - **カメラの動きを決めてから描いたか。** `celkit bgguide` の範囲と px で頼んだか（[カメラの動きに合わせた背景](#カメラの動きに合わせた背景)）。
 - はじめ・まん中・終わりのコマで、絵のはしが見えていないか。いちばん寄った所で、ぼけていないか。
 - 動くカットは、最初と最後のコマを見る。物が二重になっていないか。
+- 金網や手すりの向こうに町や空が見えるカットで、カメラを動かすなら、**柵と景色を別々の絵に描いたか**。`previz --bg` の ⚠ が、分けるカットと、書く行を知らせる。
 - `previz --bg` の下絵から描いた絵は、下絵の線を重ねた図（`src/previz/bg/<カット>_paint_check.png`）を見る。色の見本に別の場所の絵を渡すと、構図まで似て、下絵からずれることがある。
 - **となりのカットと、空の色・光の色がそろっているか。** カットごとに描かせると、同じ夕方でも、赤みや明るさがずれる。終わりのコマと始めのコマを並べて見る。ずれるなら、先に決めた 1 枚を、色の見本として渡す。
 - 横に流すカットで、地面が 2 つの層に分かれていないか。
@@ -386,6 +429,8 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 ### 撮影と効果
 
 - 光や集中線や揺れの場所は、下絵の計算の位置でなく、**描いた絵**の上で測って決める。
+- 街灯や窓の灯りは、パッと出さず、10 コマほどで明るくしたか（層の `alpha` と `"blend": "add"`。[説明書](reference.ja.md#描いた絵と背景だけで撮るcelkit-film)の「ふわっと出す・灯りをともす」）。電気がつく瞬間や、当たりの光は、パッと出してよい。
+- 差し込む光（`light`）の前を、暗い服の人が通っていないか。光の筋が人の上にのって、すけたように見える。
 - 明暗の切りかえは、1 秒に 3 回まで。
 - 差し込む光・にじみ・ボケ（`light`・`bloom`・`blur`）は、入れるかどうかを作品ごとに決める。入れるとやわらかく今風になり、線と色のくっきりしたセル画らしさは弱くなる。
   80〜90 年代の見え方をねらうなら、まず入れずに撮る。迷ったら `celkit film <場面> --plain` で入れない版も撮り、並べて見る（[説明書](reference.ja.md#撮影の仕上げlightbloomblur)）。
@@ -393,6 +438,8 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 ### 編集と間
 
 - 大事な動きの前と後に、溜めがあるか。
+- **つなぎ目の一覧（`joins.jpg`）を見たか。** 前のカットの終わりと、次のカットの始まりが並んで出ます。絵を描く前の下見から、毎回見ます。
+  見るのは、姿勢・向き・大きさ・空と光の色・持ち物、それと**気持ち**（前のカットで気づいたことを、次の頭でも知っている顔か）。[見方](reference.ja.md#カットのつなぎ目を見る)。
 - **となりのカットのカメラが、似すぎていないか。** 同じ人を、ほとんど同じ大きさと向きで続けると、絵が一瞬とんだように見える。大きさ（寄りと引き）か、向きをはっきり変える。
 - 物の行き先が、カットをまたいで続いて見えるか。急に別の人の手に渡っていないか。
 - 間を直すときは、絵を描き直す前に、止める長さと順番を変えてみる。`film` の効果と音は「層:絵」で時刻を書けるので、コマ数を変えてもついてくる。
@@ -401,6 +448,7 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 
 - 言い争う・ぶつかる・驚く場面に、声があるか。
 - 台詞は、1 つずつ決めたコマに置く（`celkit voicecut` と `"align": "voice"`）。まとめて作った声は、台詞の間が絵と合わない。
+- 全部をつないだときに出る「音の大きさ」を見たか。小さすぎるなら `"loudness": -14` でそろえる（[説明書](reference.ja.md#全体の音の大きさloudness)）。
 - 当たりが 1 回なら、音も 1 回。台詞の終わりが、カットの終わりを越えていないか。
 - 盛り上げるためだけの音は、うるさいだけのことがある。外した版と聞き比べる。
 
@@ -428,7 +476,14 @@ Image 1 is a 3D layout of one camera view of {the corner of a room with a televi
 | 止まったあとに、しゃがんだように見える | 沈みの原画を、いちばん低いコマより遅い所に置いた | `celkit previz` が出す「腰がいちばん低いコマ」に、沈みの原画を置く |
 | 背景の夕日と、人物に当たる光や影の向きが逆 | 背景の説明（`bg.say`）に書いた日の左右と、下絵の日（`set.sun`）が違う | `say` に左右を書かない。`--bg` が出す日の向きと ⚠ を見る |
 | 1 枚だけ、顔の向きや手の形が飛ぶ | 人形との重なりの数だけを見て、置いた | `_check.png` で、となりの絵と 1 枚ずつ見比べ、飛んだ紙を描き直す |
+| 動物や人が、丸や帯を組んだような単純な形・模様で描かれる | 渡した下絵の形と色を、そのまま写した | 描けた設定画を切り貼りした下絵か、灰色の下絵に替える（[写させない](#下絵の形や模様を写させない)） |
+| 体の揺れが、パタパタして見える | 同じ 2〜3 枚を、同じ間で行き来させている | 1 回ごとに小さく、ゆっくりにして止める（[表の見本](reference.ja.md#動きの表の見本登る揺れて止まる人がはね飛ばされる)） |
+| 登っているのに、すべって上がっていく | 体が、ずっと同じ速さで動いている | 手を伸ばす間は止め、引き上げる間だけ動かす（同じ見本） |
+| 人や動物が、地面から浮いて見える | 緑の地に「影なし」で描かせたまま、重ねた | 影だけの層を、足もとに置く（[足もとの影](reference.ja.md#足もとの影)） |
 | 足音が、同じ間で「タン、タン」と続いて軽い | 全部の足音が同じ大きさ・同じ間 | 走り出しは間を長く、踏み切りと止まりの足は大きく鳴らす |
+| カメラが動くと、金網や手すりと、その向こうの町が、二重に見える | 近い柵と遠い町を、1 枚の絵に描いた。ちがう速さで動くので、どちらかが合わない | 「柵のない背景」と「柵だけ」の 2 枚に分けて描く（`previz.bg` の `fg`。[説明書](reference.ja.md#プリビズのカメラに合う背景celkit-previz---bg)） |
+| 手を伸ばした絵が、腕だけ長く見える | 頼む文と下絵で、腕だけを伸ばした | 腰は残し、反対の手で支え、肩と頭も手の方へ出す。下絵の背骨から直して、描き直す |
+| 灯りが、急にパッとつく。光の絵が、下の絵を白く隠す | 出すコマだけを決めて、濃さを変えていない。ふつうの絵として重ねた | 層に `alpha` の並びと `"blend": "add"` を書く |
 | 回り込みや寄りで、物が二重になる | 隣のカットの絵を別々に描いた。または、描いた場所から見えない面に、手前の物の色が貼られた | 作る前に隣の絵と重ねて合わせる。物だけを別の絵に分ける（どれを分けるかは `celkit previz --bg` が知らせる。[回り込み](#回り込み)） |
 | カメラを振ると、背景のはしが見える。寄ると、背景がぼける | 画面ちょうどの大きさで、カメラを決める前に描いた | カメラを決め、`celkit bgguide` の範囲と px で描き直す（[カメラの動きに合わせた背景](#カメラの動きに合わせた背景)） |
 | 中割りの手足が、紙人形や積み木のように動く | 間の絵を、コードで描いた・原画を曲げて作った | 棒人間の下絵を渡して、Nano Banana 3 に描かせる（[原画と中割り](../README.md#原画と中割りを描かせるcelkit-draw)） |
