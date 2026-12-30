@@ -25,7 +25,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from .util import alpha_of, is_num, read_json, read_kept, write_json
+from .util import alpha_of, art_first, is_num, read_json, read_kept, write_json
 
 
 _warned: set = set()   # 1 回だけ知らせる
@@ -1415,9 +1415,8 @@ def check_art(art: Path, spec: dict, faces_only: bool = False) -> None:
             pic(f"mouths の {n} の base", M.get("base"))
             rect(f"mouths の {n} の box", M.get("box"))
     if lost:
-        mk = art.parent / "make_art.py"
         raise SystemExit("絵がありません（セルは、まだ何も書き出していません）:\n" + "\n".join(lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
-                         + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.is_file() else "\n  art.json に書いた場所（art フォルダから）を確かめてください"))
+                         + (art_first(art.parent) or "\n  art.json に書いた場所（art フォルダから）を確かめてください"))
 
 
 def face_crops(scene_dir: str) -> None:

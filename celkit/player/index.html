@@ -24,6 +24,18 @@
   <select id="view"></select>
 </div>
 <audio id="audio" preload="auto"></audio>
-<script type="module" src="stage.js"></script>
+<pre id="notice" hidden></pre>
+<script>
+  // 知らせ（画面の上に出す）。Three.js を読めないと stage.js は 1 行も動かないので、stage.js の外に置く。空の文で消える
+  window.notice = (text = "") => {
+    clearTimeout(window.noticeSlow);
+    const el = document.getElementById("notice");
+    el.textContent = text;
+    el.hidden = !text;
+  };
+  const CHECK_NET = "ネットにつながっているか、cdn.jsdelivr.net が会社や学校の設定・広告よけなどで止められていないかを確かめて、この画面を読み直してください。";
+  window.noticeSlow = setTimeout(() => window.notice("画面の部品（Three.js）を、ネットから読んでいます…\n\nこのまま変わらないときは、" + CHECK_NET), 6000);
+</script>
+<script type="module" src="stage.js" onerror="notice('画面の部品（Three.js）を、ネットから読めませんでした。\n\n' + CHECK_NET)"></script>
 </body>
 </html>

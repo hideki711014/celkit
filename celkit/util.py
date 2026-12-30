@@ -312,6 +312,12 @@ def hex_rgb(v, where: str = "色", eg: str = "#ffe4c8") -> tuple:
     return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
 
 
+def art_first(scene: Path) -> str:
+    """「絵がありません」に続ける 1 行。場面に絵を作る台本（make_art.py・make_sheets.py）があれば、その動かし方。なければ空"""
+    mk = next((f for f in (Path(scene) / "make_art.py", Path(scene) / "make_sheets.py") if f.is_file()), None)
+    return f'\n  先に python "{mk}" で絵を描いてください' if mk else ""
+
+
 def open_image(p: Path):
     """人が用意した絵・描いた絵を開く（Image.open と同じ）。ない・こわれているときは、名前を知らせて止まる"""
     from PIL import Image

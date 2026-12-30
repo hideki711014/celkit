@@ -5,6 +5,8 @@
 //   &mode=render                 書き出し用（UI なし・stage.seek(t) で 1 コマずつ）
 import * as THREE from "three";
 
+window.notice();   // 部品を読めたので、「読んでいます」の知らせ（index.html）を消す
+
 const Q = new URLSearchParams(location.search);
 // 場面の名前に + # % や日本語があっても読めるよう、区切りごとに URL の形に直す
 const BASE = (Q.get("scene") || "../scene/").replace(/\/?$/, "/").split("/").map((s) => (s === ".." || s === "." ? s : encodeURIComponent(s))).join("/");
@@ -2330,4 +2332,4 @@ async function main() {
   }
 }
 
-main().catch((e) => { document.body.dataset.error = String(e.stack || e); console.error(e); document.body.insertAdjacentHTML("beforeend", `<pre style="color:#f66">${e.stack || e}</pre>`); });
+main().catch((e) => { document.body.dataset.error = String(e.stack || e); console.error(e); window.notice(String(e.stack || e)); });

@@ -77,7 +77,7 @@ The drawing style depends on what you ask the image model for, or how you draw w
 - **Presenters for explainer videos**: put your characters in the lower corners of an explainer screen or of your own video, and have one of them talk or two of them talk to each other (`celkit narrate`). Once a character is set up, you can reuse it for other explainers by changing the lines and what is shown behind.
 - **A character you can talk to** (experimental): talk to a character in the browser by microphone or text. It connects to Gemini Live, and the mouth, expression and body move with the answers (`celkit live`; you can also watch the sample character Akari move without connecting).
 - **Review**: open the scene in a browser and scrub through time (`play`), or make a contact sheet of chosen frames (`stills`).
-- **Reproducible**: the same scene gives a byte-identical mp4, even when the scene folder is moved (checked in testing).
+- **Reproducible**: nothing depends on things that change from run to run (fresh random numbers, the current time), so the same scene gives the same video. With the sample scene we checked that the mp4 from `render` is byte-identical even when the folder is moved. Shorts made with `film` can come out with tiny differences that you cannot see.
 - Frame size and frame rate are set by `size` and `fps` in `scene.json` (default 1920×1080, 24 fps).
 
 ## What it cannot do / limitations
@@ -126,6 +126,11 @@ python -m celkit doctor                   # check that everything needed is ther
 python -m celkit demo                     # draw the sample and render the main cut and the making-of to mp4
 python -m celkit play examples/hello      # open it in a browser and scrub through time (Ctrl+C to stop)
 ```
+
+**If `activate` stops in Windows PowerShell with "running scripts is disabled on this system"**, go on in one of these two ways (if you just carry on, everything is installed into a different Python, not into `.venv`):
+
+- Open Command Prompt (cmd) and run the steps above there.
+- Stay in PowerShell, skip `activate`, and write `.venv\Scripts\python` wherever this README says `python` (for example `.venv\Scripts\python -m pip install -e .`).
 
 Outputs: `examples/hello/build/hello.mp4` (main cut) and `examples/hello/build/hello_making.mp4` (with the making-of, layers placed one by one).
 For a quicker first look, use `python -m celkit demo --scale 0.5` (half size).

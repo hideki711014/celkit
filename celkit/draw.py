@@ -58,7 +58,7 @@ import numpy as np
 from PIL import Image
 
 from .checks import timing
-from .util import Before, half, in_order, is_num, must_know, open_image, print_of, read_json, save_image, swap_in, tell_small, write_json
+from .util import Before, art_first, half, in_order, is_num, must_know, open_image, print_of, read_json, save_image, swap_in, tell_small, write_json
 
 GREEN = "Background: perfectly flat solid pure green #00FF00 everywhere else, no shadows on the background, no gradient, no floor, no furniture."
 STYLE = ("Redraw this exact same picture of {who}: identical art style, line weight, colors, lighting and character design, "
@@ -389,6 +389,13 @@ def pose_cels(art: Path, P: dict) -> tuple[dict, set, dict, list]:
 
 
 # ---------- 描かせる絵の下ごしらえ（切り出して大きくする） ----------
+
+def _check_base(art: Path, P: dict) -> None:
+    """どの絵の見本にもなる、基準の絵（手で用意する）があるか。描かせる前に確かめる"""
+    f = P["cels"].get(P["base"])
+    if f and not (art / f).is_file():
+        raise SystemExit(f"{P['name']} の基準の絵がありません: {art / f}" + (art_first(art.parent) or "\n  この絵は、draw では描きません。先に用意して、この場所に置いてください"))
+
 
 def _crop_box(art: Path, P: dict) -> tuple[list[int], float]:
     D = P["draw"]
@@ -1834,6 +1841,7 @@ def run(scene_dir: str, only: list[str] | None = None, jobs: int = 2, dry: bool 
         return
     for P in people:
         check_draw(P)
+        _check_base(art, P)
     # 描き直す・置き直す絵は、先に消さない。gone（人, ポーズ）は、新しい絵ができるまで「まだない絵」として扱うだけで、前の絵は残しておく。
     # 入れかえるときは、前の絵を src/before/ に写す。again は、描き直す元の絵（raw）
     gone, again, asked, before = set(), set(), {}, Before(art)
@@ -2354,6 +2362,7 @@ def check(scene_dir: str) -> None:
     logp = art / "src" / "draw" / "draw.json"
     log = read_json(logp) if logp.exists() else {}
     for P in [P for P in spec.get("poses", []) if P.get("draw")]:
+        _check_base(art, P)
         box, _ = _crop_box(art, P)
 
         def img(pose):

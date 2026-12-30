@@ -4,6 +4,10 @@ html, body { margin: 0; background: #0b0b0e; color: #ddd; font-family: "Yu Gothi
 #look { pointer-events: none; }
 #hud { pointer-events: none; }
 
+/* 知らせ（部品を読めない・場面の読み込みに失敗）。撮影台の絵は 1920×1080 のままのことがあるので、窓の上に重ねて出す */
+#notice { position: fixed; z-index: 10; left: 0; right: 0; top: 0; max-height: 60vh; overflow: auto; margin: 0; padding: 20px 24px;
+  background: #2a1214; border-bottom: 3px solid #d55; color: #ffd9d4; font: 600 16px/1.7 "Yu Gothic UI", "Hiragino Sans", sans-serif; white-space: pre-wrap; }
+
 /* 字幕: 白い字に黒いふち。動かさない */
 #sub {
   position: absolute; left: 0; right: 0; bottom: 64px; text-align: center;

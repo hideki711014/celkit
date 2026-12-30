@@ -115,7 +115,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from . import checks, effects as E, optics
-from .util import EASE, Steps, alpha_of, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
+from .util import EASE, Steps, alpha_of, art_first, hands, in_turn, is_num, load_made, must_know, off_by, once, out_size, picked, read_json, readable, save_made
 
 NONE = ("-", "なし")
 
@@ -373,8 +373,7 @@ class Pictures:
     def path(self, f: str) -> Path:
         p = self.art / f
         if not p.is_file():
-            mk = self.scene / "make_art.py"
-            raise SystemExit(f"絵がありません: {p}" + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.exists() else ""))
+            raise SystemExit(f"絵がありません: {p}" + art_first(self.scene))
         return p
 
     def _keep(self, key, make):
@@ -1161,9 +1160,10 @@ def run(scene: Path, only=None, dry: bool = False, scale: float | None = None, o
     uses = [(c.name, w, f) for c in made.values() for w, f in c.uses()]
     lost = list(dict.fromkeys((n, f) for n, _, f in uses if not (scene / "art" / f).is_file()))
     if lost:
-        mk = scene / "make_art.py"
+        drawn = all(Path(f).parts[:2] == ("src", "draw") for _, f in lost)      # draw が描く・置く絵だけが、まだない
         raise SystemExit("絵がありません:\n" + "\n".join(f"  {n}: {scene / 'art' / f}" for n, f in lost[:20]) + (f"\n  ほか {len(lost) - 20} 枚" if len(lost) > 20 else "")
-                         + (f"\n  先に python \"{mk}\" で絵を描いてください" if mk.exists() else "\n  絵の場所は、場面の art/ からの場所で書きます"))
+                         + (f'\n  先に python -m celkit draw "{scene}" で描かせてください（描けた紙をもう置いてあれば、--place を付けると、描かずに切り分けます）' if drawn
+                            else art_first(scene) or "\n  絵の場所は、場面の art/ からの場所で書きます"))
     can = {f: readable(scene / "art" / f) for f in dict.fromkeys(f for *_, f in uses)}
     if not all(can.values()):
         raise SystemExit("絵として読めません（こわれているか、とちゅうで切れています）。描き直すか、入れ直してください:\n"
