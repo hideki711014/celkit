@@ -4,10 +4,63 @@
 
 動画を作る AI を使わずに、昔のセルアニメと同じ作り方で短いアニメを撮るための道具です。
 
+[![家より大きい猫が、通学路をふさいで寝ている短編「とおせんぼ」の見どころ](docs/media/toosenbo.webp)](docs/media/toosenbo.mp4)
+
+短編「とおせんぼ」の見どころです（[音つきの 30 秒を見る](docs/media/toosenbo.mp4)）。絵は画像 AI が描き、celkit が重ねて、動かして、撮りました。
+celkit をはじめて使う Claude に、このリポジトリの説明書だけを渡して作らせ、仕上げに 4 か所を直しています。
+
 - 絵を層（空・背景・人物・手前の物）に分けて、**本当に前後の距離をとって** 並べ、Three.js のカメラで撮ります。カメラが動くと、手前の層は大きく、奥の層は少しだけずれて見えます（昔の撮影台のマルチプレーンと同じ見え方）。
 - 台詞の声から 1 音ずつの時刻を取り、24 コマ/秒で口の絵を差し替えます（日本語）。
 - 場面ごとの違いは、すべて場面のフォルダの `scene.json` に書きます。同じ場面からは、何度書き出しても同じ映像になります。
 - 層を斜めから見せる「メイキング」も、同じ場面から書き出せます（層を 1 枚ずつ置いていく、光のあり・なしを比べる、など）。
+
+## celkit で作った作品
+
+AI のエージェントが celkit で作った作品です（人が見て、直しを頼みながら作ったものもあります）。動く絵は、どれも本編から数秒を切り出して小さくしたもので、音は入っていません。
+
+### Claude が作った短編
+
+| **帽子を追いかけて** | **だるまさんがころんだ** | **さいごの一個** |
+|:---:|:---:|:---:|
+| ![海辺の道で、飛ばされた帽子を追いかけて走る女の子](docs/media/boushi.webp) | ![だるまと並んで走る男の子が、急に止まって土煙が上がる](docs/media/daruma.webp) | ![顔を突き合わせてにらみ合う二人が、煙玉の中の取っ組み合いになる](docs/media/karaage.webp) |
+| 走る絵は描いた絵の差し替え、海と道は別々の速さで流しています | 走って、急に止まって、土煙。掛け声の字も動きに合わせて出しています | 最後のからあげをめぐるけんか。80〜90 年代のアニメの大げさな表現を入れました |
+| **はじめの一打** | **屋上のダンス** | **汽車を追いかける** |
+| ![はちまきの女の子が太鼓を打ち、カメラが祭りの町まで引いていく](docs/media/taiko.webp) | ![夕方の屋上で踊る、ポニーテールの女の子](docs/media/odori.webp) | ![夕焼けの鉄橋を走る汽車を、三人の子どもが追いかける](docs/media/kisha.webp) |
+| 太鼓を打つ所から、祭りの町が見えるまでカメラを引きます | 3D の人形で動きを決めて、その上に絵を描かせました | 汽車・煙・子どもを、別々の層で動かしています |
+| **どうぞ、が言えない** | **こたつの猫** | **呼び方** |
+| ![つり革につかまったおばあさんが、笑って返事をする](docs/media/seki.webp) | ![おばあさんが、編み上がった赤いマフラーを猫に巻く](docs/media/kotatsu.webp) | ![夕焼けの川べりで、女の子が男の子を見上げて話しかける](docs/media/yobikata.webp) |
+| 電車で席をゆずる話。台詞に合わせて口の絵を替え、字幕を出しています | 編み物をするおばあさんと猫。台詞と、猫の心の声が入ります | 夕焼けの川べりの、二人の掛け合い |
+| **夜の踏切** | **夕暮れの列車** | |
+| ![雨の夜、傍らに立つ人の前を電車が通りすぎ、踏切の赤い灯りが点滅する](docs/media/fumikiri.webp) | ![列車の窓の夕焼けが流れ、トンネルに入って暗くなる](docs/media/train.webp) |  |
+| 灯りを 1 つずつ層に分けて、警報の赤や街灯を点けたり消したりしています | 窓の外の景色を流して、トンネルに入ると暗くなります |  |
+
+### Codex が作った短編
+
+| **うさぎの星返し** | **ひとすくい** | **雨のおかえし** |
+|:---:|:---:|:---:|
+| ![赤いマフラーのうさぎが、大きな月の前で屋根から屋根へ跳ぶ](docs/media/hoshigaeshi.webp) | ![額の絵から乗り出した黒猫が、金魚をとなりの海の絵へ放る](docs/media/hitosukui.webp) | <img src="docs/media/okaeshi.webp" width="200" alt="フェルトのうさぎが、小鳥に赤い傘を差しかける"> |
+| 切り紙のようなうさぎが屋根の上を走ります。絵もコードで描いています | 額の絵の黒猫が、となりの絵へ金魚を放ります。絵もコードで描いています | フェルトの人形のような絵を、部品ごとに動かしています |
+
+### Antigravity が作った短編
+
+| **紙のクジラ** | **真夜中のラーメン猫** |
+|:---:|:---:|
+| ![月の前を、切り絵のクジラがゆっくり横切る](docs/media/kujira.webp) | ![はちまきの黒猫がラーメンを出し、三毛猫が目を輝かせる](docs/media/ramen.webp) |
+| 切り絵の町の上を、クジラが横切り、窓に灯りがともります | 湯気は、描いた絵の差し替えです |
+
+### キャラクター・ライブ・解説動画（Claude）
+
+| **先生** | **あかり** | **ハルト** |
+|:---:|:---:|:---:|
+| ![先生の表情が、考える顔からためらう顔に変わる](docs/media/sensei.webp) | ![あかりが笑い、それから考える顔になる](docs/media/akari.webp) | ![ハルトが照れて横を向き、それから悲しそうに下を見る](docs/media/haruto.webp) |
+| 目・眉・口・髪を部品に分けて描き、気持ちに合わせて動かします | 喜んで笑い、考えます | 照れて顔をそらし、しょんぼりします |
+| **その場で話す（ハルト）** | **その場で話す（あかり）** | **解説動画** |
+| ![友だちの言葉に、ハルトが笑って返事をする](docs/media/live_haruto.webp) | ![髪どめをほめられたあかりが、照れて笑って返事をする](docs/media/live_akari.webp) | ![先生とあかりが、お辞儀の絵で中割りを説明する](docs/media/kaisetsu.webp) |
+| ブラウザのキャラと話せます（試作、`celkit live`） | 返事に合わせて、口・表情・体が動きます | 作ったキャラ二人の掛け合いで説明します（`celkit narrate`） |
+
+**先生・あかり・ハルトの 3 人は、だれでも自由に使えます**（celkit と同じ MIT ライセンス）。部品に分けた絵が [examples/narration](examples/narration) の `teacher`・`akari`・`haruto` に入っていて、解説動画の話し手にも、その場で話す相手にもできます。
+
+絵柄は、画像 AI への頼み方や、コードでの描き方で変えられます。作り方は、下の「自分の場面を作る」と「大げさな表現の場面を撮る」にあります。
 
 ## できること
 
@@ -304,7 +357,7 @@ python -m celkit narrate my-explainer             # 声 → 口パク → 人の
 python -m celkit narrate my-explainer --compose   # 字幕や後ろの中身だけ直したとき（声と人は作り直さない）
 ```
 
-- 話し手にできるのは、口と目の絵を持つ celkit の場面の人です（作例の `examples/narration/teacher`・`akari` と同じ形。書き方は [docs/reference.ja.md](docs/reference.ja.md) の「解説動画のナレーション役」）。
+- 話し手にできるのは、口と目の絵を持つ celkit の場面の人です（作例の `examples/narration/teacher`・`akari`・`haruto` と同じ形。書き方は [docs/reference.ja.md](docs/reference.ja.md) の「解説動画のナレーション役」）。
 - 声は Gemini の音声合成（お金がかかります）か VOICEVOX で作るか、ほかの道具で作った音を置きます（上の「声と音を作る道具」）。
 - 字幕は日本語の字体（BIZ UDPゴシック・游ゴシック・ヒラギノ角ゴ・Noto Sans CJK JP のどれか）で出します。
 
@@ -329,7 +382,7 @@ python -m celkit live examples/live           # Gemini Live につないで話�
 **作りかけです。** 部品の絵がそろっていれば、場面に入れて、話し、表情が変わるところまで動きます。
 **描いた絵から部品の型（どこを切り抜くかの白黒の絵）を作る道具は、まだありません。** いまは型を自分で作る必要があります。
 
-- すぐに試すなら、作例のキャラ（`examples/narration/teacher`・`akari`）をそのまま使ってください。
+- すぐに試すなら、作例のキャラ（`examples/narration/teacher`・`akari`・`haruto`）をそのまま使ってください。
 - 正面だけ・短い髪なら、いちばん少なくて 11 枚の絵で動き始めます。話してまばたきするには、あと 7 枚です。
 - 要る絵の一覧・順番・大きさは、[docs/reference.ja.md](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara) の「キャラの型とキャラの箱」にあります。
 
@@ -413,5 +466,6 @@ Google の画像 AI「Nano Banana 3」を、声と同じ鍵（`GEMINI_API_KEY`�
 
 - celkit のコードは MIT ライセンスです（[LICENSE](LICENSE)）。
   ただし、Blender の中で動く台本 4 つ（`celkit/tools/` の `previz_blender.py`・`previz_bg_blender.py`・`previz_room_blender.py`・`previz_cam.py`）は、Blender の Python の仕組みを使うので GPL-3.0-or-later です（[LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)）。celkit はこの 4 つを読み込まず、Blender を別に動かして渡すだけなので、ほかの所は MIT のままです。
-- 作例の絵と声（`examples/narration` の先生とあかり・お辞儀の絵・台本の声、お辞儀の絵を使う `examples/nakawari`、`examples/hello` の見本の背景、`examples/oogesa` と `examples/mawari` の絵）も、同じ MIT で、だれでも自由に使えます。`hello`・`oogesa`・`mawari` の絵はコードで描いたもの、ほかは AI で作ったものです。作った道具は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に書きました。
+- 作例の絵と声（`examples/narration` の先生・あかり・ハルト・お辞儀の絵・台本の声、お辞儀の絵を使う `examples/nakawari`、`examples/hello` の見本の背景、`examples/oogesa` と `examples/mawari` の絵）も、同じ MIT で、だれでも自由に使えます。`hello`・`oogesa`・`mawari` の絵はコードで描いたもの、ほかは AI で作ったものです。作った道具は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に書きました。
+- `docs/media` の短編（上の「とおせんぼ」と、Claude・Codex・Antigravity が作った短編の絵・動画・音）は、どんなものが作れるかを見せるために載せています。MIT には含めません。先生・あかり・ハルトが出てくる動く絵は、3 人と同じ MIT です。
 - celkit が使う・呼び出す、ほかの方の道具・部品・サービス（Three.js、FFmpeg、Blender、Gemini API、ElevenLabs、Seed Audio、Irodori-TTS、VOICEVOX、Mixamo など）のライセンスと規約は、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にまとめました。使うとき・配るときは、それぞれに従ってください。

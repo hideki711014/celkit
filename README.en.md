@@ -4,10 +4,63 @@
 
 celkit makes short anime-style videos the way traditional cel animation was shot, without video-generation AI.
 
+[![Highlights of the short film "Toosenbo": a cat bigger than a house sleeps across the road to school](docs/media/toosenbo.webp)](docs/media/toosenbo.mp4)
+
+Highlights of the short film "Toosenbo" ("Blocking the Way") — [watch all 30 seconds with sound](docs/media/toosenbo.mp4). An image model drew the pictures; celkit layered, moved and filmed them.
+It was made by a Claude that had never used celkit and was given only the manual in this repository. Four spots were then fixed to finish it.
+
 - Artwork is split into layers (sky, background, characters, foreground) that are placed **at real distances** and filmed with a Three.js camera. When the camera moves, near layers shift more than far ones, like a multiplane camera stand.
 - Mouth drawings are swapped at 24 frames per second, timed phoneme by phoneme from the recorded or generated voice (Japanese).
 - Everything specific to a scene lives in that scene folder's `scene.json`. Rendering the same scene always gives the same video.
 - The same scene can also be rendered as a "making-of" view that shows the layers from the side (placing them one by one, comparing with and without lighting, and so on).
+
+## Made with celkit
+
+These were made with celkit by AI agents, some of them with a person watching and asking for changes. Each moving picture is a few seconds cut from the full video, made smaller and without sound.
+
+### Made by Claude
+
+| **Chasing the Hat** | **Red Light, Green Light** | **The Last Piece** |
+|:---:|:---:|:---:|
+| ![A girl runs along the seafront after her hat](docs/media/boushi.webp) | ![A boy running beside a daruma doll stops dead in a puff of dust](docs/media/daruma.webp) | ![Two people glare nose to nose, then brawl inside a cloud of smoke](docs/media/karaage.webp) |
+| The run is a set of drawings swapped in turn; the sea and the road slide at different speeds | A run, a sudden stop and a puff of dust; the lettering of the chant is timed to the action | A fight over the last piece of fried chicken, with the exaggerated style of 1980s–90s anime |
+| **The First Strike** | **Rooftop Dance** | **Chasing the Train** |
+| ![A girl in a headband strikes a big drum and the camera pulls back over a festival](docs/media/taiko.webp) | ![A girl with a ponytail dances on a rooftop at dusk](docs/media/odori.webp) | ![Three children chase a steam train crossing a bridge at sunset](docs/media/kisha.webp) |
+| From the strike on the drum, the camera pulls back until the whole festival town is in view | The motion was planned with a 3D figure, then drawn over by an image model | The train, its smoke and the children move on separate layers |
+| **I Can’t Say “Please, Sit”** | **The Cat at the Kotatsu** | **What to Call You** |
+| ![An elderly woman holding a strap smiles and answers](docs/media/seki.webp) | ![A grandmother wraps a newly knitted red scarf around her cat](docs/media/kotatsu.webp) | ![A girl looks up at a boy and talks to him by a river at sunset](docs/media/yobikata.webp) |
+| A story about giving up a seat, with lip-sync and subtitles timed to the lines | A knitting grandmother and her cat, with spoken lines and the cat’s thoughts | Two people talking by a river at sunset |
+| **Night Crossing** | **Evening Train** | |
+| ![A train passes a figure waiting at a crossing on a rainy night as the red lights blink](docs/media/fumikiri.webp) | ![Sunset scenery scrolls past a train window until the train enters a tunnel](docs/media/train.webp) |  |
+| Each light is its own layer, so the red signals and the street lamps can go on and off | The scenery scrolls past the window and the light drops in the tunnel |  |
+
+### Made by Codex
+
+| **The Rabbit Returns a Star** | **One Scoop** | **Thanks for the Rain** |
+|:---:|:---:|:---:|
+| ![A rabbit in a red scarf leaps between rooftops in front of a huge moon](docs/media/hoshigaeshi.webp) | ![A black cat leaning out of its frame tosses a goldfish into a seascape](docs/media/hitosukui.webp) | <img src="docs/media/okaeshi.webp" width="200" alt="A felt rabbit holds a red umbrella over a little bird"> |
+| A paper-cut rabbit runs over the rooftops; the pictures are drawn by code too | A black cat in a painting tosses a goldfish into the next one; the pictures are drawn by code too | Felt-doll pictures, moved part by part |
+
+### Made by Antigravity
+
+| **The Paper Whale** | **Midnight Ramen Cat** |
+|:---:|:---:|
+| ![A paper-cut whale slowly crosses in front of the moon](docs/media/kujira.webp) | ![A black cat in a headband serves ramen to a delighted calico](docs/media/ramen.webp) |
+| A whale crosses above a paper-cut town, and lights come on in the windows | The steam is a set of drawings swapped in turn |
+
+### Characters, live talk and explainer videos (Claude)
+
+| **The teacher** | **Akari** | **Haruto** |
+|:---:|:---:|:---:|
+| ![The teacher’s face changes from thinking to hesitating](docs/media/sensei.webp) | ![Akari laughs, then looks thoughtful](docs/media/akari.webp) | ![Haruto turns away shyly, then looks down sadly](docs/media/haruto.webp) |
+| Eyes, brows, mouth and hair are drawn as parts and move with the mood | She laughs, then thinks | He looks away shyly, then droops |
+| **Talking live (Haruto)** | **Talking live (Akari)** | **Explainer videos** |
+| ![Haruto laughs and answers what a friend said](docs/media/live_haruto.webp) | ![Akari smiles shyly and answers a compliment on her hair clip](docs/media/live_akari.webp) | ![The teacher and Akari explain in-betweens with drawings of a bow](docs/media/kaisetsu.webp) |
+| Talk with a character in the browser (prototype, `celkit live`) | Mouth, face and body follow the reply | Two of your characters explain things in a dialogue (`celkit narrate`) |
+
+**The teacher, Akari and Haruto are free for anyone to use** (MIT License, same as celkit). Their drawings, split into parts, are in [examples/narration](examples/narration) (`teacher`, `akari`, `haruto`), ready to present your explainer videos or to talk live.
+
+The drawing style depends on what you ask the image model for, or how you draw with code. See "Making your own scene" and "Filming exaggerated moments" below for how to make them.
 
 ## What it can do
 
@@ -356,7 +409,7 @@ python -m celkit narrate my-explainer             # voices → lip-sync → rend
 python -m celkit narrate my-explainer --compose   # after changing only subtitles or what is behind (keeps voices and renders)
 ```
 
-- A presenter is a character in a celkit scene with mouth and eye drawings, like `examples/narration/teacher` and `akari` (see "解説動画のナレーション役" in [docs/reference.ja.md](docs/reference.ja.md), Japanese only).
+- A presenter is a character in a celkit scene with mouth and eye drawings, like `examples/narration/teacher`, `akari` and `haruto` (see "解説動画のナレーション役" in [docs/reference.ja.md](docs/reference.ja.md), Japanese only).
 - Voices come from Gemini text-to-speech (paid), VOICEVOX, or audio made with another tool (see "Tools for voices and sound" above). Phoneme-timed mouths are for Japanese; for other languages set `"lipsync": {"mode": "level"}`.
 - Subtitles use a Japanese font (BIZ UDPGothic, Yu Gothic, Hiragino Sans or Noto Sans CJK JP, whichever is installed).
 
@@ -381,7 +434,7 @@ python -m celkit live examples/live           # talk through Gemini Live (GEMINI
 **Unfinished.** If you have the drawn parts, celkit puts them in a scene and the character talks and changes expression.
 **There is no tool yet that makes the part masks (black-and-white pictures that say what to cut out) from your drawings.** For now you have to make the masks yourself.
 
-- To try things right away, use the sample characters (`examples/narration/teacher` and `akari`) as they are.
+- To try things right away, use the sample characters (`examples/narration/teacher`, `akari` and `haruto`) as they are.
 - A front view with short hair starts working from 11 pictures. Seven more let it talk and blink.
 - The list of pictures, their order and sizes: "キャラの型とキャラの箱" in [docs/reference.ja.md](docs/reference.ja.md#キャラの型とキャラの箱celkitchara-と-celkit-chara) (Japanese).
 
@@ -462,5 +515,6 @@ celkit started after seeing a [post](https://x.com/nakazakifam/status/2125117939
 
 - celkit's code is under the MIT License ([LICENSE](LICENSE)).
   The exception is the four scripts that run inside Blender (`previz_blender.py`, `previz_bg_blender.py`, `previz_room_blender.py` and `previz_cam.py` in `celkit/tools/`). They use Blender's Python API, so they are under GPL-3.0-or-later ([LICENSES/GPL-3.0-or-later.txt](LICENSES/GPL-3.0-or-later.txt)). celkit does not import them; it starts Blender as a separate program and hands them over, so everything else stays MIT.
-- The example images and voices (the teacher, Akari, the bow drawings and the script voices in `examples/narration`, `examples/nakawari` which uses the bow drawings, the sample backgrounds in `examples/hello`, and the drawings in `examples/oogesa` and `examples/mawari`) are under the same MIT License. Anyone may use them freely. The artwork in `hello`, `oogesa` and `mawari` is drawn in code; the rest was made with AI; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the tools.
+- The example images and voices (the teacher, Akari, Haruto, the bow drawings and the script voices in `examples/narration`, `examples/nakawari` which uses the bow drawings, the sample backgrounds in `examples/hello`, and the drawings in `examples/oogesa` and `examples/mawari`) are under the same MIT License. Anyone may use them freely. The artwork in `hello`, `oogesa` and `mawari` is drawn in code; the rest was made with AI; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the tools.
+- The short films in `docs/media` (pictures, video and sound of "Toosenbo" and of the films made by Claude, Codex and Antigravity above) are here to show what can be made. They are not covered by the MIT License. The moving pictures of the teacher, Akari and Haruto are under the MIT License, like the characters themselves.
 - The licenses and terms of the third-party tools, packages and services celkit uses or calls (Three.js, FFmpeg, Blender, the Gemini API, ElevenLabs, Seed Audio, Irodori-TTS, VOICEVOX, Mixamo, …) are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Follow each of them when you use or redistribute it.

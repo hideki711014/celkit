@@ -6,7 +6,7 @@ celkit のコードは MIT ライセンスです（[LICENSE](LICENSE)）。Blend
 このファイルには、celkit が使ったり呼び出したりする、ほかの方の道具・部品・サービスと、それぞれのライセンスや規約をまとめました。
 
 - 下の道具や部品は、このリポジトリには入っていません。使う人が `pip install` で入れたとき、または使うときに、それぞれの配り元から入ります。使うときや配るときは、それぞれのライセンスと規約に従ってください。
-- 分かっている範囲では、ほかの方のコードを写してこのリポジトリに入れたところはありません。字体・音楽・3D の形も入れていません。このリポジトリに入っている絵と声は、作例として作ったもの（下の 5）だけです。
+- 分かっている範囲では、ほかの方のコードを写してこのリポジトリに入れたところはありません。ほかの方の字体・音楽・3D の形も入れていません。このリポジトリに入っている絵・声・動画は、作例として作ったものと、README で見せている作品（どちらも下の 5）だけです。
 - ここに書いたことは、2026-12-21〜24 に、入れた部品の情報と配り元の説明で確かめました。ライセンスや規約は変わることがあるので、使う前に配り元で確かめてください。法律の助言ではありません。
 
 ## 1. pip で入る Python の部品
@@ -83,18 +83,29 @@ celkit は字体を同梱していません。字幕や解説の画面は、パ�
 
 ## 5. 作例の絵と声
 
-`examples/narration/`（先生とあかり、お辞儀の 8 枚、台本の声）と `examples/hello/`（見本の背景）・`examples/oogesa/`（だんごを突く子ども）・`examples/mawari/`（子ぐまと部屋）・`examples/nakawari/`（お辞儀の 8 枚を使った、原画と中割りの作例）の絵と声は、celkit と同じ MIT ライセンスで、だれでも自由に使えます。自分の動画やキャラの元にしてもかまいません。
+`examples/narration/`（先生・あかり・ハルト、お辞儀の 8 枚、台本の声）と `examples/hello/`（見本の背景）・`examples/oogesa/`（だんごを突く子ども）・`examples/mawari/`（子ぐまと部屋）・`examples/nakawari/`（お辞儀の 8 枚を使った、原画と中割りの作例）の絵と声は、celkit と同じ MIT ライセンスで、だれでも自由に使えます。自分の動画やキャラの元にしてもかまいません。
 
 作った道具:
 
 | もの | 作った道具 |
 |---|---|
-| 先生とあかりの絵 | OpenAI の gpt-image-2（Codex CLI）と Google の Nano Banana 3（Google Flow と Gemini API）で描かせ、celkit で部品に分けた |
+| 先生・あかり・ハルトの絵 | OpenAI の gpt-image-2（Codex CLI）と Google の Nano Banana 3（Google Flow と Gemini API）で描かせ、celkit で部品に分けた |
 | お辞儀の 8 枚（`examples/narration/bow/`） | gpt-image-2（Codex CLI）で描かせ、fal 経由の gpt-image-2 で清書させた |
 | 台本の声（`examples/narration/voices/`） | Google の Gemini 3.8 Flash TTS |
 | 見本の背景（`examples/hello/`） | コード（`examples/hello/make_art.py`）だけで描いた |
 | だんごを突く場面の絵（`examples/oogesa/`） | コード（`examples/oogesa/make_art.py`）だけで描いた。音も celkit のコードで作った音 |
 | 子ぐまのまわりを回る場面の絵（`examples/mawari/`） | コード（`examples/mawari/make_art.py`）だけで描いた。部屋の形に貼るのに Blender を使う。音も celkit のコードで作った音 |
+
+`docs/media/` の短編の動画と動く絵は、どんなものが作れるかを見せるために載せたもので、MIT には含めません。先生・あかり・ハルトが出てくる動く絵（`sensei`・`akari`・`haruto`・`live_haruto`・`live_akari`・`kaisetsu`）は、3 人と同じ MIT ライセンスです。
+
+| もの | 作った道具 |
+|---|---|
+| Claude の短編・キャラクター・ライブ・解説動画の絵 | OpenAI の gpt-image-2 と、Google の Nano Banana 3 で描かせた。動きの下絵に Adobe Mixamo の人形と動きを使ったものがある（人形そのものは映っていない） |
+| 「うさぎの星返し」「ひとすくい」の絵 | コード（Python）だけで描いた |
+| 「雨のおかえし」の絵 | Codex の画像生成（OpenAI）で描かせた |
+| 「紙のクジラ」の絵 | Google の Nano Banana 3 で描かせた |
+| 「真夜中のラーメン猫」の絵 | 画像 AI で描かせた |
+| 「とおせんぼ」の音 | 音楽と一部の効果音は Stability AI の Stable Audio 3（Stability AI Community License）、足音などは celkit のコード。ほかの動く絵には音を入れていない |
 
 `examples/narration/` の絵と声は AI で作ったので、次のことにも気をつけてください。
 
@@ -110,7 +121,7 @@ celkit's code is under the MIT License ([LICENSE](LICENSE)), except four scripts
 This file lists the third-party tools, packages and services that celkit uses or calls, with their licenses and terms.
 
 - None of them are bundled in this repository. They are installed from their own sources when you run `pip install` or use the feature. Follow each one's license and terms when you use or redistribute it.
-- As far as we know, no third-party code has been copied into this repository, and it contains no third-party fonts, music or 3D models. The only images and voices in it are the examples (section 5).
+- As far as we know, no third-party code has been copied into this repository, and it contains no third-party fonts, music or 3D models. The only images, voices and videos in it are the examples and the works shown in the README (both in section 5).
 - Checked on 2026-12-21 to 24 against the installed package metadata and each project's own pages. Licenses and terms change; check the source before you rely on them. This is not legal advice.
 
 ## 1. Python packages installed by pip
@@ -187,18 +198,29 @@ If you distribute a video with text in it, check the license of the font that wa
 
 ## 5. Example images and voices
 
-The images and voices in `examples/narration/` (the teacher and Akari, the eight bow drawings, the script voices), `examples/hello/` (sample backgrounds), `examples/oogesa/` (a child poking a dumpling), `examples/mawari/` (a little bear and its room) and `examples/nakawari/` (key drawings and in-betweens, using the bow drawings) are under the same MIT License as celkit. Anyone may use them freely, including as a base for your own videos or characters.
+The images and voices in `examples/narration/` (the teacher, Akari and Haruto, the eight bow drawings, the script voices), `examples/hello/` (sample backgrounds), `examples/oogesa/` (a child poking a dumpling), `examples/mawari/` (a little bear and its room) and `examples/nakawari/` (key drawings and in-betweens, using the bow drawings) are under the same MIT License as celkit. Anyone may use them freely, including as a base for your own videos or characters.
 
 How they were made:
 
 | What | Made with |
 |---|---|
-| The teacher and Akari | drawn with OpenAI gpt-image-2 (Codex CLI) and Google Nano Banana 3 (Google Flow and the Gemini API), split into parts with celkit |
+| The teacher, Akari and Haruto | drawn with OpenAI gpt-image-2 (Codex CLI) and Google Nano Banana 3 (Google Flow and the Gemini API), split into parts with celkit |
 | The eight bow drawings (`examples/narration/bow/`) | drawn with gpt-image-2 (Codex CLI), redrawn at a larger size with gpt-image-2 through fal |
 | The script voices (`examples/narration/voices/`) | Google Gemini 3.8 Flash TTS |
 | Sample backgrounds (`examples/hello/`) | drawn by code only (`examples/hello/make_art.py`) |
 | The dumpling scene (`examples/oogesa/`) | drawn by code only (`examples/oogesa/make_art.py`); its sounds are generated by celkit's code |
 | The circling scene (`examples/mawari/`) | drawn by code only (`examples/mawari/make_art.py`); Blender projects the pictures onto the room; its sounds are generated by celkit's code |
+
+The short films in `docs/media/` (video and moving pictures) are here to show what can be made and are not covered by the MIT License. The moving pictures of the teacher, Akari and Haruto (`sensei`, `akari`, `haruto`, `live_haruto`, `live_akari`, `kaisetsu`) are under the MIT License, like the characters themselves.
+
+| What | Made with |
+|---|---|
+| Pictures in the films, characters, live talk and explainer video by Claude | OpenAI gpt-image-2 and Google Nano Banana 3. Some motion guides used Adobe Mixamo characters and motions (the figures themselves do not appear) |
+| Pictures in "The Rabbit Returns a Star" and "One Scoop" | drawn by code (Python) only |
+| Pictures in "Thanks for the Rain" | Codex's image generation (OpenAI) |
+| Pictures in "The Paper Whale" | Google Nano Banana 3 |
+| Pictures in "Midnight Ramen Cat" | an image model |
+| Sound in "Toosenbo" | music and some effects: Stable Audio 3 by Stability AI (Stability AI Community License); footsteps and similar sounds: celkit's code. The other moving pictures have no sound |
 
 Because the images and voices in `examples/narration/` were made with AI:
 

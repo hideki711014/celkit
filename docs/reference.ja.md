@@ -3818,7 +3818,7 @@ python -m celkit vowels my-live --src my-scene          # → my-live/vowels.jso
 
 > **作りかけです。** 部品の絵がそろっていれば、場面に入れて、話し、表情が変わるところまで動きます。
 > まだないのは、**描いた緑の絵から部品の型（`_mask`）を作る道具**です。いまは、型を自分で（画像ソフトか台本で）作る必要があります。
-> すぐに試すなら、作例のキャラ（`examples/narration/teacher`・`akari`）を使うのが早道です。
+> すぐに試すなら、作例のキャラ（`examples/narration/teacher`・`akari`・`haruto`）を使うのが早道です。
 
 ### 何を、何枚、どの順で用意するか
 

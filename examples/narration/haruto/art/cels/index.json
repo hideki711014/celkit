@@ -1,0 +1,375 @@
+{
+ "frame": [
+  2006,
+  1129
+ ],
+ "cels": {
+  "haruto_up": {
+   "file": "cels/haruto_up.png",
+   "box": [
+    438,
+    85,
+    1129,
+    1044
+   ]
+  },
+  "haruto_turnL2": {
+   "file": "cels/haruto_turnL2.png",
+   "box": [
+    440,
+    86,
+    1127,
+    1043
+   ],
+   "face": [
+    0,
+    0
+   ]
+  }
+ },
+ "parts": {
+  "haruto_back": {
+   "files": {
+    "_": "cels/haruto_back.png"
+   },
+   "size": [
+    643,
+    683
+   ],
+   "anchor": [
+    1003.5,
+    426.5
+   ]
+  },
+  "haruto_headbody": {
+   "files": {
+    "_": "cels/haruto_headbody.png"
+   },
+   "size": [
+    1128,
+    1044
+   ],
+   "anchor": [
+    1003.0,
+    607.0
+   ]
+  },
+  "haruto_sideL": {
+   "files": {
+    "_": "cels/haruto_sideL.png"
+   },
+   "size": [
+    98,
+    324
+   ],
+   "anchor": [
+    809.0,
+    472.0
+   ]
+  },
+  "haruto_sideR": {
+   "files": {
+    "_": "cels/haruto_sideR.png"
+   },
+   "size": [
+    96,
+    321
+   ],
+   "anchor": [
+    1198.0,
+    468.5
+   ]
+  },
+  "haruto_bangs": {
+   "files": {
+    "_": "cels/haruto_bangs.png"
+   },
+   "size": [
+    355,
+    254
+   ],
+   "anchor": [
+    1002.5,
+    315.0
+   ]
+  },
+  "haruto_t2_back": {
+   "files": {
+    "_": "cels/haruto_t2_back.png"
+   },
+   "size": [
+    651,
+    692
+   ],
+   "anchor": [
+    1002.5,
+    433.0
+   ]
+  },
+  "haruto_t2_headbody": {
+   "files": {
+    "_": "cels/haruto_t2_headbody.png"
+   },
+   "size": [
+    1125,
+    1042
+   ],
+   "anchor": [
+    1003.5,
+    608.0
+   ]
+  },
+  "haruto_t2_sideL": {
+   "files": {
+    "_": "cels/haruto_t2_sideL.png"
+   },
+   "size": [
+    99,
+    303
+   ],
+   "anchor": [
+    783.5,
+    423.5
+   ]
+  },
+  "haruto_t2_sideR": {
+   "files": {
+    "_": "cels/haruto_t2_sideR.png"
+   },
+   "size": [
+    121,
+    359
+   ],
+   "anchor": [
+    1164.5,
+    450.5
+   ]
+  },
+  "haruto_t2_bangs": {
+   "files": {
+    "_": "cels/haruto_t2_bangs.png"
+   },
+   "size": [
+    339,
+    217
+   ],
+   "anchor": [
+    972.5,
+    344.5
+   ]
+  },
+  "haruto_brow": {
+   "files": {
+    "n": "cels/haruto_brow_n.png",
+    "r": "cels/haruto_brow_r.png",
+    "w": "cels/haruto_brow_w.png",
+    "f": "cels/haruto_brow_f.png",
+    "a": "cels/haruto_brow_a.png"
+   },
+   "size": [
+    375,
+    73
+   ],
+   "anchor": [
+    1004.5,
+    405.5
+   ]
+  },
+  "haruto_eyes": {
+   "files": {
+    "o": "cels/haruto_eyes_o.png",
+    "h": "cels/haruto_eyes_h.png",
+    "c": "cels/haruto_eyes_c.png",
+    "l": "cels/haruto_eyes_l.png",
+    "d": "cels/haruto_eyes_d.png",
+    "s": "cels/haruto_eyes_s.png",
+    "m": "cels/haruto_eyes_m.png",
+    "w": "cels/haruto_eyes_w.png",
+    "g": "cels/haruto_eyes_g.png",
+    "u": "cels/haruto_eyes_u.png",
+    "ol": "cels/haruto_eyes_ol.png",
+    "or": "cels/haruto_eyes_or.png",
+    "ou": "cels/haruto_eyes_ou.png",
+    "od": "cels/haruto_eyes_od.png",
+    "oL": "cels/haruto_eyes_o-L.png",
+    "oR": "cels/haruto_eyes_o-R.png",
+    "oU": "cels/haruto_eyes_o-U.png",
+    "oD": "cels/haruto_eyes_o-D.png",
+    "hl": "cels/haruto_eyes_hl.png",
+    "hr": "cels/haruto_eyes_hr.png",
+    "hu": "cels/haruto_eyes_hu.png",
+    "hd": "cels/haruto_eyes_hd.png",
+    "hL": "cels/haruto_eyes_h-L.png",
+    "hR": "cels/haruto_eyes_h-R.png",
+    "hU": "cels/haruto_eyes_h-U.png",
+    "hD": "cels/haruto_eyes_h-D.png",
+    "wl": "cels/haruto_eyes_wl.png",
+    "wr": "cels/haruto_eyes_wr.png",
+    "wu": "cels/haruto_eyes_wu.png",
+    "wd": "cels/haruto_eyes_wd.png",
+    "wL": "cels/haruto_eyes_w-L.png",
+    "wR": "cels/haruto_eyes_w-R.png",
+    "wU": "cels/haruto_eyes_w-U.png",
+    "wD": "cels/haruto_eyes_w-D.png"
+   },
+   "size": [
+    375,
+    118
+   ],
+   "anchor": [
+    1004.5,
+    493.0
+   ]
+  },
+  "haruto_mouth": {
+   "files": {
+    "X": "cels/haruto_mouth_X.png",
+    "A": "cels/haruto_mouth_A.png",
+    "E": "cels/haruto_mouth_E.png",
+    "I": "cels/haruto_mouth_I.png",
+    "U": "cels/haruto_mouth_U.png",
+    "O": "cels/haruto_mouth_O.png",
+    "S": "cels/haruto_mouth_S.png",
+    "P": "cels/haruto_mouth_P.png",
+    "F": "cels/haruto_mouth_F.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    1004.5,
+    656.0
+   ]
+  },
+  "haruto_cheek": {
+   "files": {
+    "n": "cels/haruto_cheek_n.png",
+    "b": "cels/haruto_cheek_b.png"
+   },
+   "size": [
+    350,
+    87
+   ],
+   "anchor": [
+    1007.0,
+    585.5
+   ],
+   "blend": "multiply"
+  },
+  "haruto_t2_brow": {
+   "files": {
+    "n": "cels/haruto_t2_brow_n.png",
+    "r": "cels/haruto_t2_brow_r.png",
+    "w": "cels/haruto_t2_brow_w.png",
+    "f": "cels/haruto_t2_brow_f.png",
+    "a": "cels/haruto_t2_brow_a.png"
+   },
+   "size": [
+    375,
+    73
+   ],
+   "anchor": [
+    964.5,
+    412.5
+   ]
+  },
+  "haruto_t2_eyes": {
+   "files": {
+    "o": "cels/haruto_t2_eyes_o.png",
+    "h": "cels/haruto_t2_eyes_h.png",
+    "c": "cels/haruto_t2_eyes_c.png",
+    "l": "cels/haruto_t2_eyes_l.png",
+    "d": "cels/haruto_t2_eyes_d.png",
+    "s": "cels/haruto_t2_eyes_s.png",
+    "m": "cels/haruto_t2_eyes_m.png",
+    "w": "cels/haruto_t2_eyes_w.png",
+    "g": "cels/haruto_t2_eyes_g.png",
+    "u": "cels/haruto_t2_eyes_u.png",
+    "ol": "cels/haruto_t2_eyes_ol.png",
+    "or": "cels/haruto_t2_eyes_or.png",
+    "ou": "cels/haruto_t2_eyes_ou.png",
+    "od": "cels/haruto_t2_eyes_od.png",
+    "oL": "cels/haruto_t2_eyes_o-L.png",
+    "oR": "cels/haruto_t2_eyes_o-R.png",
+    "oU": "cels/haruto_t2_eyes_o-U.png",
+    "oD": "cels/haruto_t2_eyes_o-D.png",
+    "hl": "cels/haruto_t2_eyes_hl.png",
+    "hr": "cels/haruto_t2_eyes_hr.png",
+    "hu": "cels/haruto_t2_eyes_hu.png",
+    "hd": "cels/haruto_t2_eyes_hd.png",
+    "hL": "cels/haruto_t2_eyes_h-L.png",
+    "hR": "cels/haruto_t2_eyes_h-R.png",
+    "hU": "cels/haruto_t2_eyes_h-U.png",
+    "hD": "cels/haruto_t2_eyes_h-D.png",
+    "wl": "cels/haruto_t2_eyes_wl.png",
+    "wr": "cels/haruto_t2_eyes_wr.png",
+    "wu": "cels/haruto_t2_eyes_wu.png",
+    "wd": "cels/haruto_t2_eyes_wd.png",
+    "wL": "cels/haruto_t2_eyes_w-L.png",
+    "wR": "cels/haruto_t2_eyes_w-R.png",
+    "wU": "cels/haruto_t2_eyes_w-U.png",
+    "wD": "cels/haruto_t2_eyes_w-D.png"
+   },
+   "size": [
+    375,
+    118
+   ],
+   "anchor": [
+    969.5,
+    500.0
+   ]
+  },
+  "haruto_t2_mouth": {
+   "files": {
+    "X": "cels/haruto_t2_mouth_X.png",
+    "A": "cels/haruto_t2_mouth_A.png",
+    "E": "cels/haruto_t2_mouth_E.png",
+    "I": "cels/haruto_t2_mouth_I.png",
+    "U": "cels/haruto_t2_mouth_U.png",
+    "O": "cels/haruto_t2_mouth_O.png",
+    "S": "cels/haruto_t2_mouth_S.png",
+    "P": "cels/haruto_t2_mouth_P.png",
+    "F": "cels/haruto_t2_mouth_F.png"
+   },
+   "size": [
+    135,
+    100
+   ],
+   "anchor": [
+    956.5,
+    658.0
+   ]
+  },
+  "haruto_t2_cheek": {
+   "files": {
+    "n": "cels/haruto_t2_cheek_n.png",
+    "b": "cels/haruto_t2_cheek_b.png"
+   },
+   "size": [
+    350,
+    87
+   ],
+   "anchor": [
+    967.0,
+    592.5
+   ],
+   "blend": "multiply"
+  }
+ },
+ "view": [
+  167,
+  94,
+  1672,
+  941
+ ],
+ "poseSets": {
+  "haruto": {
+   "poses": {
+    "front": "haruto_front",
+    "turnL2": "haruto_turnL2"
+   },
+   "between": {}
+  }
+ }
+}
