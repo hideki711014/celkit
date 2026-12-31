@@ -6,8 +6,10 @@ celkit makes short anime-style videos the way traditional cel animation was shot
 
 [![Highlights of the short film "Toosenbo": a cat bigger than a house sleeps across the road to school](docs/media/toosenbo.webp)](docs/media/toosenbo.mp4)
 
-Highlights of the short film "Toosenbo" ("Blocking the Way") — [watch all 30 seconds with sound](docs/media/toosenbo.mp4). An image model drew the pictures; celkit layered, moved and filmed them.
+Highlights of the short film "Toosenbo" ("Blocking the Way"). All 30 seconds, with sound, can be played just below (or open the [video file](docs/media/toosenbo.mp4)). An image model drew the pictures; celkit layered, moved and filmed them.
 It was made by a Claude that had never used celkit and was given only the manual in this repository. Four spots were then fixed to finish it.
+
+https://github.com/user-attachments/assets/79b789da-d5a7-43de-9da0-66644b707ed2
 
 - Artwork is split into layers (sky, background, characters, foreground) that are placed **at real distances** and filmed with a Three.js camera. When the camera moves, near layers shift more than far ones, like a multiplane camera stand.
 - Mouth drawings are swapped at 24 frames per second, timed phoneme by phoneme from the recorded or generated voice (Japanese).
