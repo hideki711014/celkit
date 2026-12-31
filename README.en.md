@@ -2,7 +2,7 @@
 
 [日本語](README.md)
 
-celkit makes short anime-style videos the way traditional cel animation was shot, without video-generation AI.
+celkit makes short anime-style videos the way traditional cel animation was shot, without video-generation AI ([why, and how it compares with other tools](#why-make-it-without-video-generation-ai)).
 
 [![Highlights of the short film "Toosenbo": a cat bigger than a house sleeps across the road to school](docs/media/toosenbo.webp)](docs/media/toosenbo.mp4)
 
@@ -61,6 +61,51 @@ These were made with celkit by AI agents, some of them with a person watching an
 **The teacher, Akari and Haruto are free for anyone to use** (MIT License, same as celkit). Their drawings, split into parts, are in [examples/narration](examples/narration) (`teacher`, `akari`, `haruto`), ready to present your explainer videos or to talk live.
 
 The drawing style depends on what you ask the image model for, or how you draw with code. See "Making your own scene" and "Filming exaggerated moments" below for how to make them.
+
+## Why make it without video-generation AI
+
+celkit may have an image model draw the **pictures**, but it does not leave the **movement** to AI (you can also use only your own drawings).
+You write in the scene file which drawing is shown for how many frames and how the camera moves. That gives you:
+
+- **Control of movement and timing, frame by frame.** Hold, burst, stop: each length can be changed in steps of 1/24 second.
+- **Fixes in one place only.** Swap a single mouth drawing or one foreground layer and film again; nothing else changes.
+- **Faces and clothes that rarely change midway**, because the same drawings and parts are reused. You can also look at each new in-between and have it redrawn if it is off.
+- **As many retakes as you like.** Changing the camera, the light or the timing needs no AI.
+- **Things you keep and use again.** Characters, backgrounds and mouths go into the next short or an explainer video.
+- **A making-of.** The same scene can be filmed with the layers being placed one by one.
+
+In return, **it takes work**: you plan the movement and get the drawings together yourself.
+For a whole clip from one sentence, or for water, smoke and cloth that keep flowing smoothly, video-generation AI is the better choice.
+
+### Compared with tools that make in-betweens automatically (RIFE, FILM and others)
+
+Some tools make the pictures between two drawings automatically. Here is the same girl bowing:
+
+![In-betweens of a bow compared. FILM: the head loses its shape. RIFE: the head is doubled and see-through. celkit: the shapes hold](docs/media/nakawari_hikaku.webp)
+
+- **Top two rows (FILM, RIFE)**: each was given the left and right pictures, background included, and made the two in between (run on fal, December 2026). The head moves by about a fifth of her height.
+- **Bottom row (celkit)**: stick-figure guides set the poses, and an image model drew all eight drawings of the bow on one sheet. These are numbers 3 to 6.
+- The left and right pictures differ between the top rows and the bottom row, so the conditions are not identical. Results also depend on the version and settings of each tool.
+
+| Tool | How it makes the in-betweens | Good for | Watch out for |
+|---|---|---|---|
+| **celkit** (`celkit draw`) | stick-figure guides set the poses and an image model draws them (or you do) | large body movement; you decide things like "the head follows an arc" or "it starts slowly" | takes work; some drawings miss, so you have them redrawn and choose |
+| [RIFE](https://github.com/hzwer/Practical-RIFE) | works out what moved where, then shifts and blends the two pictures | adding frames to a finished video to make it smoother; fast, with versions tuned for anime | you cannot choose the pose in between; in our test the head was doubled where the movement was large |
+| [FILM](https://github.com/google-research/frame-interpolation) | also shifts and blends the two pictures | the time between two similar photos | you cannot choose the pose in between; in our test the head lost its shape where the movement was large; the repository was archived in October 2025 |
+| Video-generation AI given a first and a last picture ([ToonCrafter](https://github.com/Doubiiu/ToonCrafter), [AnimeGen](https://huggingface.co/aidealab/AnimeGen-I2V) and others) | the AI makes new video for the part in between | when you want the AI to decide the movement too | hard to decide which pose lands on which frame; in our tests the eye color or the hair clip changed midway (ToonCrafter: see below; AnimeGen: only a light version was tried) |
+
+Where the movement was small (in our test, the head moving up to about a tenth of her height), FILM gave clean in-betweens. You can also split the work: automatic for small movements, drawn for large ones.
+
+As an example of video-generation AI, ToonCrafter was given a left profile, a right profile and a text prompt asking for a turn through the front, and made the frames between them. All 16 frames are shown, with none left out:
+
+![All 16 frames of a head turn made by ToonCrafter. She turns through a front view, but her eyes are brown only while she is turning](docs/media/tooncrafter_furimuki.webp)
+
+- **Good**: she turns through a nearly front view that was never given, and the head neither loses its shape nor doubles.
+- **Watch out**: she turns only in frames 5 to 9 and stays in profile for almost all the rest. During the turn her eyes go from blue-green to brown and back.
+- **With a front view given as well**: in two runs of 31 frames, she stayed facing front for about 20 frames in one and about 10 in the other.
+- Tested at 512×320 in December 2026. The picture shows the smoothest of four runs (with and without the text prompt, two random seeds each).
+
+How to have them drawn with celkit is in "[Having key drawings and in-betweens drawn](#having-key-drawings-and-in-betweens-drawn-celkit-draw)" below.
 
 ## What it can do
 
